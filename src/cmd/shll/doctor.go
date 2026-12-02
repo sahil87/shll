@@ -104,7 +104,7 @@ func newDoctorCmd() *cobra.Command {
 tool, doctor checks that (1) the binary is on PATH, (2) it reports a version (so
 a half-installed/stale brew link is caught), (3) its Homebrew formula is trusted
 (so a future 'brew upgrade' won't be refused on Homebrew 6.0+), and (4) — for
-tools that ship shell integration (wt, tu, hop) — shll's composed shell-init eval
+tools that ship shell integration (hexokit, wt, tu, hop) — shll's composed shell-init eval
 block is present in your rc file. rk-desktop is not a brew formula: its checks
 (1)-(2) run through ` + "`rk desktop status`" + ` instead, and the trust check
 does not apply.
@@ -167,7 +167,7 @@ func runDoctor(ctx context.Context, jsonOut bool, env func(string) string, stdou
 	// shll-first row: shll is the running process, so its binary is always
 	// present and its version comes from the package var (shllSelfVersion, NOT a
 	// `shll --version` self-subprocess). shll ships no shell-init, so — like
-	// idea/rk/fab-kit — no wiring check applies (ShellInit:false). The row IS
+	// idea/fab-kit/gig — no wiring check applies (ShellInit:false). The row IS
 	// checkable for one thing: a placed-but-stale agent skill (WARN — see
 	// shllDoctorResult). It is built directly (never via evaluateTool, which
 	// would spawn a subprocess), and since it can at worst WARN it deliberately
@@ -384,7 +384,7 @@ func evaluateTool(ctx context.Context, tool Tool, fact wiringFact, trust trustFa
 // definitionally on PATH and its version is read from the package var
 // (shllSelfVersion) rather than probed via a `shll --version` self-subprocess.
 // shll ships no shell-init (ShellInit:false), so no wiring check applies — like
-// idea/rk/fab-kit.
+// idea/fab-kit/gig.
 //
 // The one check the row carries is the agent-skill placement (shll owns the
 // placed SKILL.md): a placed skill whose bytes differ from this binary's
@@ -420,7 +420,7 @@ func shllDoctorResult(env func(string) string) doctorResult {
 // explanation); an unreportable probe (clean exit but no parseable status
 // line) → FAIL with the unreportable hint. No trust sub-check (no formula — the whole tap-trust
 // concern is brew's) and no wiring check (ShellInit is empty by construction,
-// so the row reports shell_init:false like idea/hexokit/fab-kit). The exit-code
+// so the row reports shell_init:false like idea/fab-kit/gig). The exit-code
 // contract is unchanged: a FAIL here sets anyFail in the caller exactly like a
 // brew tool's.
 func evaluateDelegatedTool(ctx context.Context, tool Tool) doctorResult {

@@ -47,14 +47,16 @@ func stdErr(msg string) error { return errors.New(msg) }
 func TestShellInit_ZshAllIntegratorsInstalled(t *testing.T) {
 	f := shellInitFake(
 		map[string]bool{
-			formulaPrefix + "tu":  true,
-			formulaPrefix + "hop": true,
-			formulaPrefix + "wt":  true,
+			formulaPrefix + "hexokit": true,
+			formulaPrefix + "tu":      true,
+			formulaPrefix + "hop":     true,
+			formulaPrefix + "wt":      true,
 		},
 		map[string]string{
-			"tu shell-init zsh":  "## tu init\nexport TU=1\n",
-			"hop shell-init zsh": "## hop init\nexport HOP=1\n",
-			"wt shell-init zsh":  "## wt init\nexport WT=1\n",
+			"hexokit shell-init zsh": "## hexokit init\nexport HK=1\n",
+			"tu shell-init zsh":      "## tu init\nexport TU=1\n",
+			"hop shell-init zsh":     "## hop init\nexport HOP=1\n",
+			"wt shell-init zsh":      "## wt init\nexport WT=1\n",
 		},
 		nil,
 	)
@@ -66,7 +68,8 @@ func TestShellInit_ZshAllIntegratorsInstalled(t *testing.T) {
 	}
 	// Each contributing tool's init block is preceded by a `# ── <tool> ──`
 	// shell-comment separator (always plain ASCII, eval-safe), in roster order.
-	want := "# ── wt ──\n## wt init\nexport WT=1\n" +
+	want := "# ── hexokit ──\n## hexokit init\nexport HK=1\n" +
+		"# ── wt ──\n## wt init\nexport WT=1\n" +
 		"# ── tu ──\n## tu init\nexport TU=1\n" +
 		"# ── hop ──\n## hop init\nexport HOP=1\n"
 	if stdout.String() != want {
@@ -142,6 +145,57 @@ func TestShellInit_OnlyWtInstalled(t *testing.T) {
 	}
 }
 
+// TestShellInit_OnlyHexokitCompletionOnly covers an hexokit older than v3.24.6:
+// its `shell-init` prints completion only (no tmux guard shim re-assert). That
+// output must be composed verbatim like any integrator's — harmless, exit 0.
+func TestShellInit_OnlyHexokitCompletionOnly(t *testing.T) {
+	completionOnly := "# hexokit(1) zsh completion\ncompdef _hexokit hexokit\ncompdef _hexokit rk\n"
+	f := shellInitFake(
+		map[string]bool{formulaPrefix + "hexokit": true}, // wt, tu, hop missing
+		map[string]string{"hexokit shell-init zsh": completionOnly},
+		nil,
+	)
+	installFakeRunner(t, f)
+
+	var stdout, stderr bytes.Buffer
+	if err := runShellInit(context.Background(), "zsh", &stdout, &stderr); err != nil {
+		t.Fatalf("runShellInit err = %v", err)
+	}
+	if got, want := stdout.String(), "# ── hexokit ──\n"+completionOnly; got != want {
+		t.Fatalf("stdout = %q, want %q (only hexokit, with separator)", got, want)
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("stderr should be empty, got %q", stderr.String())
+	}
+}
+
+// TestShellInit_HexokitFailureDropped asserts a failing `hexokit shell-init`
+// (first in roster order) contributes no bytes and no separator, reports on
+// stderr only, and does not stop the later integrators from composing.
+func TestShellInit_HexokitFailureDropped(t *testing.T) {
+	f := shellInitFake(
+		map[string]bool{
+			formulaPrefix + "hexokit": true,
+			formulaPrefix + "wt":      true,
+		},
+		map[string]string{"wt shell-init zsh": "WT\n"},
+		map[string]error{"hexokit shell-init zsh": stdErr("boom")},
+	)
+	installFakeRunner(t, f)
+
+	var stdout, stderr bytes.Buffer
+	err := runShellInit(context.Background(), "zsh", &stdout, &stderr)
+	if !errors.Is(err, errSilent) {
+		t.Fatalf("err = %v, want errSilent", err)
+	}
+	if got, want := stdout.String(), "# ── wt ──\nWT\n"; got != want {
+		t.Fatalf("stdout = %q, want %q (hexokit's failure must not reach stdout)", got, want)
+	}
+	if !strings.Contains(stderr.String(), "shll shell-init: hexokit:") {
+		t.Fatalf("stderr = %q, want a hexokit diagnostic line", stderr.String())
+	}
+}
+
 func TestShellInit_NoIntegratingToolsInstalled(t *testing.T) {
 	f := shellInitFake(map[string]bool{}, nil, nil)
 	installFakeRunner(t, f)
@@ -158,14 +212,16 @@ func TestShellInit_NoIntegratingToolsInstalled(t *testing.T) {
 func TestShellInit_DeterministicOrder(t *testing.T) {
 	f := shellInitFake(
 		map[string]bool{
-			formulaPrefix + "tu":  true,
-			formulaPrefix + "hop": true,
-			formulaPrefix + "wt":  true,
+			formulaPrefix + "hexokit": true,
+			formulaPrefix + "tu":      true,
+			formulaPrefix + "hop":     true,
+			formulaPrefix + "wt":      true,
 		},
 		map[string]string{
-			"tu shell-init zsh":  "TU\n",
-			"hop shell-init zsh": "HOP\n",
-			"wt shell-init zsh":  "WT\n",
+			"hexokit shell-init zsh": "HK\n",
+			"tu shell-init zsh":      "TU\n",
+			"hop shell-init zsh":     "HOP\n",
+			"wt shell-init zsh":      "WT\n",
 		},
 		nil,
 	)
@@ -180,9 +236,9 @@ func TestShellInit_DeterministicOrder(t *testing.T) {
 	if a.String() != b.String() {
 		t.Fatalf("non-deterministic output: %q vs %q", a.String(), b.String())
 	}
-	want := "# ── wt ──\nWT\n# ── tu ──\nTU\n# ── hop ──\nHOP\n"
+	want := "# ── hexokit ──\nHK\n# ── wt ──\nWT\n# ── tu ──\nTU\n# ── hop ──\nHOP\n"
 	if a.String() != want {
-		t.Fatalf("order = %q, want %q (WT then TU then HOP in roster order, each separator-prefixed)", a.String(), want)
+		t.Fatalf("order = %q, want %q (HK then WT then TU then HOP in roster order, each separator-prefixed)", a.String(), want)
 	}
 }
 

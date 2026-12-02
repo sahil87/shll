@@ -4,7 +4,7 @@ How every [HexoKit toolkit](https://hexokit.com/toolkit/) tool that integrates w
 
 This page is the **producer-facing standard**: what your `shell-init` must emit. The consumer side — `shll shell-init`'s composition order and how it concatenates the per-tool blobs — is shll's job and lives in its own memory. A tool author's entire obligation is keeping `shell-init` conformant to this page.
 
-Scope is the toolkit tools that **expose shell integration** — today `tu`, `hop`, and `wt`. `shll shell-init` is the **consumer/composer** and conforms by construction: it drops any tool that exits non-zero and re-emits the rest, so the composed blob is only ever as safe as each producer's stdout.
+Scope is the toolkit tools that **expose shell integration** — today `hexokit`, `wt`, `tu`, and `hop`. `shll shell-init` is the **consumer/composer** and conforms by construction: it drops any tool that exits non-zero and re-emits the rest, so the composed blob is only ever as safe as each producer's stdout.
 
 This standard implements principle №2 of the [toolkit CLI principles](principles.md) (stdout is data, stderr is diagnostics) — taken to its strictest form, where "data" means *eval-safe shell source* and any diagnostic leaking to stdout is not just noisy but actively breaks every shell. Its usage-error handling also serves principle №4 (fail fast — a bad shell argument exits `2` with a message on stderr).
 

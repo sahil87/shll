@@ -24,9 +24,9 @@ func newShellInitCmd() *cobra.Command {
 		Long: `Emit a single concatenated shell-init blob for every installed shll tool
 that exposes shell integration.
 
-Today, tu, hop, and wt are the roster tools with shell integration. The output
-is eval-safe: missing tools produce no output, errors go to stderr, and stdout
-is shell code only.
+Today, hexokit, wt, tu, and hop are the roster tools with shell integration.
+The output is eval-safe: missing tools produce no output, errors go to stderr,
+and stdout is shell code only.
 
 Use:  eval "$(shll shell-init zsh)"   # in your ~/.zshrc
       eval "$(shll shell-init bash)"  # in your ~/.bashrc`,

@@ -156,7 +156,7 @@ The output is the concatenation, in roster order (`hexokit`, `rk-desktop`, `fab-
 
 | Tool | What it adds to your shell |
 |------|----------------------------|
-| `hexokit` | completion |
+| `hexokit` | completion; keeps the tmux guard shim (`~/.local/share/rk/shims`) first on `PATH` |
 | `rk-desktop` | — (no shell integration; the desktop app) |
 | `fab-kit` | completion |
 | `gig` | — (no shell integration) |
@@ -165,7 +165,7 @@ The output is the concatenation, in roster order (`hexokit`, `rk-desktop`, `fab-
 | `tu`  | completion |
 | `hop` | `hop` shell function (bare-name `cd`, verb dispatch, tool-form), `h` / `hi` aliases, completion |
 
-`hop` and `wt` are the only tools that ship *shell functions* — those need eval-time installation because a function defined inside a binary can't escape into the parent shell. Everything else is completion, sourced lazily on tab. The output is always eval-safe: a tool that isn't installed is silently omitted, and a tool whose `shell-init` errors has its output dropped (the error goes to stderr only) — so a broken sub-tool never corrupts your shell. See [Composing shell-init](workflows.md#composing-shell-init) for the composition mechanics.
+`hop` and `wt` are the only tools that ship *shell functions* — those need eval-time installation because a function defined inside a binary can't escape into the parent shell. `hexokit` also moves the tmux guard shim to the front of `PATH`, which must happen at startup, after any `brew shellenv` prepend. Everything else is completion, sourced lazily on tab. The output is always eval-safe: a tool that isn't installed is silently omitted, and a tool whose `shell-init` errors has its output dropped (the error goes to stderr only) — so a broken sub-tool never corrupts your shell. See [Composing shell-init](workflows.md#composing-shell-init) for the composition mechanics.
 
 ## Tap-trust troubleshooting
 
