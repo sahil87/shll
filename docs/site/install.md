@@ -54,7 +54,7 @@ The `brew trust` is required: shll's tap formula downloads a binary and runs a s
 shll install
 ```
 
-Iterates the hardcoded roster — `hexokit`, `rk-desktop`, `fab-kit`, `wt`, `idea`, `tu`, `hop` — and, for each brew-managed tool you don't already have, records per-formula Homebrew trust (`brew trust --formula sahil87/tap/<formula>`) **before** running `brew install sahil87/tap/<formula>`. On Homebrew 6.0+ trust is a hard install requirement, so trusting first is what lets the install proceed; `brew trust` is idempotent, so re-runs stay clean. Already-installed tools are skipped silently. It is **idempotent** — safe to re-run; a second run picks up only tools added since the first.
+Iterates the hardcoded roster — `hexokit`, `rk-desktop`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop` — and, for each brew-managed tool you don't already have, records per-formula Homebrew trust (`brew trust --formula sahil87/tap/<formula>`) **before** running `brew install sahil87/tap/<formula>`. On Homebrew 6.0+ trust is a hard install requirement, so trusting first is what lets the install proceed; `brew trust` is idempotent, so re-runs stay clean. Already-installed tools are skipped silently. It is **idempotent** — safe to re-run; a second run picks up only tools added since the first.
 
 `rk-desktop` (the HexoKit desktop viewer shell) is the roster's one non-brew entry: there is no formula, so there is no trust step — `shll install` delegates to `rk desktop install` instead. It is actionable only when `rk` (hexokit) is installed and the platform supports the desktop app; on an unsupported platform (or with `rk` missing) it is **skipped with a note**, never a failure — and a targeted `shll install rk-desktop` prints the refusal explicitly. In a whole-roster run it is processed right after hexokit, and if hexokit's install failed that run, rk-desktop is skipped too.
 
@@ -151,13 +151,14 @@ eval "$(shll shell-init zsh)"   # in ~/.zshrc
 eval "$(shll shell-init bash)"  # in ~/.bashrc
 ```
 
-The output is the concatenation, in roster order (`hexokit`, `rk-desktop`, `fab-kit`, `wt`, `idea`, `tu`, `hop`), of every installed shll tool's own `shell-init`. What each tool contributes:
+The output is the concatenation, in roster order (`hexokit`, `rk-desktop`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`), of every installed shll tool's own `shell-init`. What each tool contributes:
 
 | Tool | What it adds to your shell |
 |------|----------------------------|
 | `hexokit` | completion |
 | `rk-desktop` | — (no shell integration; the desktop app) |
 | `fab-kit` | completion |
+| `gig` | — (no shell integration) |
 | `wt`  | `wt` shell function wrapper (so the "Open here" menu option can `cd` your shell), completion |
 | `idea` | completion |
 | `tu`  | completion |

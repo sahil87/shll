@@ -78,13 +78,13 @@ All tests covering R1–R4 SHALL be written and committed before the implementat
 
 ### Phase 2: Core Implementation
 
-- [ ] T002 Add the gig entry to `Roster` in `src/cmd/shll/tools.go` after fab-kit; compress the closing pointer in `agentSkillDescription()` in `src/cmd/shll/agent_setup.go` <!-- R1 R2 R3 -->
-- [ ] T003 Update the roster list in `src/cmd/shll/uninstall.go` Long text <!-- R4 -->
+- [x] T002 Add the gig entry to `Roster` in `src/cmd/shll/tools.go` after fab-kit; compress the closing pointer in `agentSkillDescription()` in `src/cmd/shll/agent_setup.go` <!-- R1 R2 R3 -->
+- [x] T003 Update the roster list in `src/cmd/shll/uninstall.go` Long text <!-- R4 -->
 
 ### Phase 3: Docs
 
-- [ ] T004 Update roster enumerations in `README.md`, `docs/site/skill.md`, `docs/site/install.md`, `docs/site/workflows.md`, `fab/project/context.md`; run `just sync-standards` <!-- R5 -->
-- [ ] T005 Run `just test` (all packages) and `go vet ./...`; confirm green <!-- R1 R2 R3 R4 R5 -->
+- [x] T004 Update roster enumerations in `README.md`, `docs/site/skill.md`, `docs/site/install.md`, `docs/site/workflows.md`, `fab/project/context.md`; run `just sync-standards` <!-- R5 -->
+- [x] T005 Run `just test` (all packages) and `go vet ./...`; confirm green <!-- R1 R2 R3 R4 R5 -->
 
 ## Acceptance
 

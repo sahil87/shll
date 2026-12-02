@@ -91,7 +91,7 @@ func newUninstallCmd() *cobra.Command {
 that pairs with ` + "`shll install`" + `.
 
 With no arguments, shll uninstall removes every INSTALLED brew-managed roster tool
-(` + "`hexokit`, `fab-kit`, `wt`, `idea`, `tu`, `hop`" + `) in reverse-roster order.
+(` + "`hexokit`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`" + `) in reverse-roster order.
 rk-desktop is not a brew formula — it is skipped with a note (remove it via
 ` + "`rk desktop`" + ` itself), never ` + "`brew uninstall`" + `ed. Tools that are not installed
 are skipped silently — uninstall is idempotent and its goal state ("gone") is a
@@ -185,7 +185,7 @@ func runUninstall(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer
 	}
 
 	// rosterWide reports whether this run addresses the ENTIRE roster — the no-args sweep
-	// (consider == Roster) OR a named sweep that listed all six roster tools. selected is
+	// (consider == Roster) OR a named sweep that listed every roster tool. selected is
 	// a de-duplicated roster-ordered set, so full coverage is exactly len(consider) ==
 	// len(Roster). It keys the rc-unwire hint (a partial subset may leave other integrated
 	// tools wired), and unlike !subset it correctly counts the named-all case.
@@ -338,7 +338,7 @@ func runUninstall(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer
 	// Post-run hints — PRINT ONLY (Constitution III — shll never stops a daemon or edits
 	// the rc file here). hexokit daemon stop when hexokit was removed; rc-file unwire when
 	// shell-integrated tools were removed ROSTER-WIDE. "Roster-wide" keys on coverage of
-	// the roster SET — a no-args sweep OR a NAMED full-roster sweep (all six roster tools
+	// the roster SET — a no-args sweep OR a NAMED full-roster sweep (every roster tool
 	// listed explicitly) both qualify — not on !subset, which would miss the named-all
 	// case. Scoping to roster-wide avoids a misleading rc-unwiring nudge on a partial
 	// subset that may leave other integrated tools present and still wired. Both hints are
