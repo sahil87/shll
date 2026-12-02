@@ -196,6 +196,125 @@ for sh_name in zsh bash; do
     else fail "new $sh_name terminal keeps the rk shims ahead of brew (shims=$shims_pos brew=$brew_pos)"; echo "$path_line" >&2; fi
 done
 
+# --- preflight on Linux before Homebrew: apt prerequisites, sudo check, tmux ---
+# preflight runs under stub uname/id/sudo/apt-get/dpkg-query on a PATH that
+# holds ONLY the stub dir, so this machine's own git/curl/tmux/brew/sudo never
+# leak in. State files drive the stubs: $work/missing (packages and commands
+# reported missing), $work/sudo_n (exit code of `sudo -n true`), $work/uid;
+# every sudo/apt-get call is appended to $work/calls.
+test_sh_bin=$(command -v "$test_sh")
+stubs=$work/stubs
+prefix=$work/prefix
+
+stub() { # stub <name> <body>
+    printf '#!/bin/sh\n%s\n' "$2" >"$stubs/$1"
+    chmod +x "$stubs/$1"
+}
+
+# setup_case "<missing>" <sudo -n exit> <prefix|noprefix> <apt|noapt> [uid]
+setup_case() {
+    rm -rf "$stubs" "$prefix"
+    mkdir -p "$stubs"
+    for t in grep cat dirname env chmod; do ln -s "$(command -v "$t")" "$stubs/$t"; done
+    printf '%s\n' "$1" >"$work/missing"
+    echo "$2" >"$work/sudo_n"
+    echo "${5:-1000}" >"$work/uid"
+    : >"$work/calls"
+    stub uname 'echo Linux'
+    stub id "case \$1 in -u) cat '$work/uid' ;; -un) echo tester ;; -gn) echo testers ;; esac"
+    stub sudo "echo \"sudo \$*\" >>'$work/calls'
+if [ \"\$1\" = -n ]; then read -r n <'$work/sudo_n'; exit \"\$n\"; fi
+\"\$@\""
+    stub dpkg-query "for pkg; do :; done
+read -r missing <'$work/missing' || missing=
+case \" \$missing \" in *\" \$pkg \"*) exit 1 ;; esac
+printf 'install ok installed'"
+    if [ "$4" = apt ]; then
+        # `install` empties the missing list and puts git/curl on PATH.
+        stub apt-get "echo \"apt-get \$*\" >>'$work/calls'
+case \" \$* \" in *' install '*)
+    : >'$work/missing'
+    for t in git curl; do printf '#!/bin/sh\n' >'$stubs/'\$t; chmod +x '$stubs/'\$t; done ;;
+esac"
+    fi
+    for t in git curl; do
+        case " $1 " in *" $t "*) ;; *) stub "$t" ':' ;; esac
+    done
+    if [ "$3" = prefix ]; then mkdir -p "$prefix"; fi
+}
+
+# run_preflight — preflight under $test_sh with set -eu (as the installer
+# runs it); stdout+stderr → $work/out, exit status → $pf_rc.
+run_preflight() {
+    pf_rc=0
+    PATH=$stubs "$test_sh_bin" -c \
+        'set -eu; . "$0"; LINUXBREW_PREFIX=$1; preflight; echo __continued__' \
+        "$work/fns.sh" "$prefix" >"$work/out" 2>&1 || pf_rc=$?
+}
+sudo_calls_other_than_probe() { grep -v '^sudo -n true$' "$work/calls" | grep '^sudo' || true; }
+
+# P1. apt, build-essential + git missing, sudo wants a password, no prefix:
+#     one apt line (no per-tool git line), both ways out, non-zero, and sudo
+#     only ever probed with -n — never -v, never apt.
+setup_case "build-essential git" 1 noprefix apt
+run_preflight
+if [ "$pf_rc" -ne 0 ] &&
+    [ "$(count 'fix: sudo apt-get install -y build-essential git$' "$work/out")" = 1 ] &&
+    ! grep -q '  - git —' "$work/out" &&
+    grep -q "echo 'tester ALL=(ALL) NOPASSWD: ALL' | sudo tee /etc/sudoers.d/hexokit-install" "$work/out" &&
+    grep -q "sudo mkdir -p $prefix\$" "$work/out" &&
+    grep -q "sudo chown -R tester:testers $work\$" "$work/out" &&
+    [ -z "$(sudo_calls_other_than_probe)" ] && ! grep -q '^apt-get' "$work/calls"; then
+    pass "preflight: no sudo → one apt line, both ways out, exits non-zero, never prompts"
+else fail "preflight: no sudo (rc $pf_rc)"; cat "$work/out" "$work/calls" >&2; fi
+
+# P2. apt, procps missing, passwordless sudo: installed via sudo, run continues.
+setup_case "procps" 0 noprefix apt
+run_preflight
+if [ "$pf_rc" -eq 0 ] && grep -q __continued__ "$work/out" &&
+    grep -q '^apt-get -qq update$' "$work/calls" &&
+    grep -q '^apt-get install -y procps$' "$work/calls" &&
+    ! grep -q 'Preflight found problems' "$work/out"; then
+    pass "preflight: passwordless sudo → installs the missing prerequisites and continues"
+else fail "preflight: passwordless sudo (rc $pf_rc)"; cat "$work/out" "$work/calls" >&2; fi
+
+# P3. apt, only `file` missing, no sudo, user-owned prefix: warn-only.
+setup_case "file" 1 prefix apt
+run_preflight
+if [ "$pf_rc" -eq 0 ] && grep -q __continued__ "$work/out" &&
+    grep -q 'fix: sudo apt-get install -y file$' "$work/out" && ! grep -q 'sudoers' "$work/out"; then
+    pass "preflight: missing build tools alone are warn-only; a writable prefix passes the sudo check"
+else fail "preflight: warn-only prerequisites (rc $pf_rc)"; cat "$work/out" >&2; fi
+
+# P4. apt, curl missing, no sudo, prefix present: curl stays fatal.
+setup_case "curl" 1 prefix apt
+run_preflight
+if [ "$pf_rc" -ne 0 ] && grep -q 'fix: sudo apt-get install -y curl$' "$work/out"; then
+    pass "preflight: missing curl stays fatal"
+else fail "preflight: missing curl (rc $pf_rc)"; cat "$work/out" >&2; fi
+
+# P5. Nothing missing, no sudo, prefix present: silent pass — and no tmux on Linux.
+setup_case "" 1 prefix apt
+run_preflight
+if [ "$pf_rc" -eq 0 ] && [ "$(cat "$work/out")" = __continued__ ]; then
+    pass "preflight: all present → silent, no tmux line on Linux"
+else fail "preflight: all present (rc $pf_rc)"; cat "$work/out" >&2; fi
+
+# P6. Non-apt distro, git missing: today's per-tool line, still fatal.
+setup_case "git" 0 noprefix noapt
+run_preflight
+if [ "$pf_rc" -ne 0 ] && grep -q '  - git — fix:' "$work/out" &&
+    ! grep -q "Homebrew's Linux prerequisites" "$work/out" && ! grep -qi tmux "$work/out"; then
+    pass "preflight: non-apt distro keeps the per-tool git line"
+else fail "preflight: non-apt distro (rc $pf_rc)"; cat "$work/out" >&2; fi
+
+# P7. Root without sudo: the sudo check is left to brew.sh.
+setup_case "" 1 noprefix apt 0
+run_preflight
+if [ "$pf_rc" -eq 0 ] && ! grep -q sudoers "$work/out"; then
+    pass "preflight: root skips the sudo check"
+else fail "preflight: root (rc $pf_rc)"; cat "$work/out" >&2; fi
+
 echo
 if [ "$fails" -ne 0 ]; then
     echo "$fails failure(s)" >&2

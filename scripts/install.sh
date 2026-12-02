@@ -7,9 +7,10 @@
 #   curl -fsSL https://hexokit.com/install | sh -s -- hexokit    # minimal: shll + HexoKit
 #   curl -fsSL https://hexokit.com/install | sh -s -- hop wt     # converge a subset
 #
-# This script owns the whole pre-brew phase: it preflights the tools the
-# install needs (git/CLT, curl, tmux), bootstraps Homebrew headlessly when
-# it's absent, and then solves the circularity that shll cannot trust/install
+# This script owns the whole pre-brew phase: it preflights what the install
+# needs (git/CLT and curl; tmux on macOS; on Linux before Homebrew, its apt
+# prerequisites and a sudo check), bootstraps Homebrew headlessly when it's
+# absent, and then solves the circularity that shll cannot trust/install
 # its own Homebrew formula before it exists — and, when shll is already
 # brew-installed, upgrades it first so a stale shll never drives the
 # install. Everything else — the tool
@@ -31,6 +32,13 @@
 # last line, so a truncated download (a partial pipe) defines nothing
 # runnable.
 set -eu
+
+# Homebrew's Linux prefix — the folder its installer needs sudo to create.
+# Defined once (tests point it at a scratch folder).
+LINUXBREW_PREFIX=/home/linuxbrew/.linuxbrew
+
+# Homebrew's documented Linux prerequisites, in the order they are reported.
+APT_PREREQS="build-essential procps file git curl"
 
 # Phase-line helpers: one colored `→`/`✓` line as each of the script's three
 # phases (preflight → brew bootstrap → shll handoff) starts/finishes. Color
@@ -179,22 +187,111 @@ persist_brew_shellenv() {
     echo "  $line" >&2
 }
 
-# Probe git, curl, and tmux BEFORE the Homebrew step and report every miss at
-# once, each with a per-platform fix command — never fail on the first missing
-# dep. On macOS the git probe is `xcode-select -p`, never `command -v git`:
-# the CLT shim at /usr/bin/git false-positives when the Command Line Tools
-# are not installed.
+# Print the Homebrew prerequisites (APT_PREREQS) this apt machine is missing,
+# space-separated and in order; empty when none. git and curl count when they
+# are on PATH (a source-built git is fine), the rest by their dpkg status.
+apt_missing_prereqs() {
+    missing=""
+    for pkg in $APT_PREREQS; do
+        case "$pkg" in
+            git | curl)
+                if command -v "$pkg" >/dev/null 2>&1; then
+                    continue
+                fi
+                ;;
+            *)
+                if dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q 'install ok installed'; then
+                    continue
+                fi
+                ;;
+        esac
+        missing="${missing:+$missing }$pkg"
+    done
+    printf '%s\n' "$missing"
+}
+
+# Install the given space-separated prerequisites. Only called when sudo is
+# passwordless. `apt-get update` first: fresh images can ship empty package
+# lists. Under `set -e` a failing apt run aborts with apt's own error.
+install_apt_prereqs() {
+    echo "Installing Homebrew's Linux prerequisites: sudo apt-get install -y $1"
+    sudo apt-get -qq update
+    # $1 is a package list: word-split on purpose.
+    # shellcheck disable=SC2086
+    sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y $1
+}
+
+# Passwordless sudo, probed without ever prompting: `sudo -n` fails instead of
+# asking for a password. Never `sudo -v` — the installer stays
+# non-interactive, under `curl | sh` and over ssh alike.
+sudo_ok() {
+    command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1
+}
+
+linuxbrew_prefix_writable() {
+    [ -d "$LINUXBREW_PREFIX" ] && [ -w "$LINUXBREW_PREFIX" ]
+}
+
+# The sudo check's report entry: both ways out, with the exact commands. The
+# sudoers file name is fixed and dot-free (sudo silently skips sudoers.d files
+# whose name contains a dot). chmod 755 on the parent: under a restrictive
+# umask `sudo mkdir -p` leaves it unreadable to the user (see the umask 022
+# note in main).
+print_sudo_help() {
+    user=$(id -un)
+    group=$(id -gn)
+    parent=$(dirname "$LINUXBREW_PREFIX")
+    cat >&2 <<EOF
+  - sudo — Homebrew installs to $LINUXBREW_PREFIX on Linux, and creating it
+    needs sudo without a password: Homebrew's headless installer cannot
+    prompt for one. Do one of these (an administrator can), then re-run:
+      1. Allow passwordless sudo (remove the file again after the install):
+           echo '$user ALL=(ALL) NOPASSWD: ALL' | sudo tee /etc/sudoers.d/hexokit-install >/dev/null
+           sudo chmod 0440 /etc/sudoers.d/hexokit-install
+         afterwards: sudo rm /etc/sudoers.d/hexokit-install
+      2. Or create Homebrew's folder yourself, owned by you:
+           sudo mkdir -p $LINUXBREW_PREFIX
+           sudo chown -R $user:$group $parent
+           sudo chmod 755 $parent
+EOF
+}
+
+# Probe what the install needs BEFORE the Homebrew step and report every
+# problem at once, each with its fix — never fail on the first one. On macOS
+# the git probe is `xcode-select -p`, never `command -v git`: the CLT shim at
+# /usr/bin/git false-positives when the Command Line Tools are not installed.
+#
+# Linux before Homebrew (brew absent) adds two checks:
+#   - apt machines: Homebrew's prerequisites (APT_PREREQS). With passwordless
+#     sudo they are installed right here; otherwise they are reported as ONE
+#     `sudo apt-get install -y <missing>` line, which replaces the per-tool
+#     git/curl lines. Other distros keep the per-tool lines.
+#   - sudo: brew.sh under NONINTERACTIVE=1 only tries `sudo -n` to create
+#     LINUXBREW_PREFIX, so without passwordless sudo it dies with a bare
+#     "Insufficient permissions". Pass when `sudo -n true` works or the prefix
+#     already exists writable by the user; otherwise report both ways out and
+#     stop. Root is left to brew.sh, which refuses root with its own message.
 #
 # Fatality matrix:
-#   curl missing                     -> fatal (brew.sh and brew both need it)
-#   git  missing, Linux, no brew     -> fatal (brew.sh's Linux prerequisite)
-#   git  missing, macOS, brew present-> fatal (brew's git/tap operations need
-#                                       the real CLT)
-#   git  missing, macOS, no brew     -> informational only (the NONINTERACTIVE
-#                                       brew.sh bootstrap below installs the
-#                                       CLT itself via softwareupdate)
-#   tmux missing                     -> warn-only, never fatal (run-kit runtime
-#                                       dep, not an install prerequisite)
+#   curl missing                       -> fatal (brew.sh and brew both need it)
+#   git  missing, Linux, no brew       -> fatal (brew.sh's Linux prerequisite)
+#   git  missing, Linux, brew present  -> warn-only
+#   git  missing, macOS, brew present  -> fatal (brew's git/tap operations need
+#                                         the real CLT)
+#   git  missing, macOS, no brew       -> informational only (the NONINTERACTIVE
+#                                         brew.sh bootstrap below installs the
+#                                         CLT itself via softwareupdate)
+#   build-essential/procps/file missing
+#        (apt, no brew, no sudo)       -> warn-only (the apt line is the fix;
+#                                         Homebrew's bottles install without them)
+#   sudo not passwordless and no
+#        writable prefix (Linux, no
+#        brew, not root)               -> fatal
+#   tmux missing, macOS                -> warn-only, never fatal (run-kit runtime
+#                                         dep, not an install prerequisite)
+#   tmux, Linux                        -> not probed: the hexokit formula depends
+#                                         on tmux and brings a current one (apt's
+#                                         can be too old — 3.3a on Debian 12)
 preflight() {
     os=$(uname -s)
 
@@ -203,13 +300,36 @@ preflight() {
         brew_present=1
     fi
 
+    linux_bootstrap=0
+    passwordless_sudo=0
+    if [ "$os" != Darwin ] && [ "$brew_present" -eq 0 ]; then
+        linux_bootstrap=1
+        if sudo_ok; then
+            passwordless_sudo=1
+        fi
+    fi
+
+    apt_prereqs=0
+    prereqs_missing=""
+    if [ "$linux_bootstrap" -eq 1 ] && command -v apt-get >/dev/null 2>&1; then
+        apt_prereqs=1
+        prereqs_missing=$(apt_missing_prereqs)
+        if [ -n "$prereqs_missing" ] && [ "$passwordless_sudo" -eq 1 ]; then
+            install_apt_prereqs "$prereqs_missing"
+            prereqs_missing=$(apt_missing_prereqs)
+        fi
+    fi
+
     git_ok=0
     curl_ok=0
-    tmux_ok=0
+    tmux_ok=1
     case "$os" in
         Darwin)
             if xcode-select -p >/dev/null 2>&1; then
                 git_ok=1
+            fi
+            if ! command -v tmux >/dev/null 2>&1; then
+                tmux_ok=0
             fi
             ;;
         *)
@@ -221,47 +341,55 @@ preflight() {
     if command -v curl >/dev/null 2>&1; then
         curl_ok=1
     fi
-    if command -v tmux >/dev/null 2>&1; then
-        tmux_ok=1
+
+    sudo_blocked=0
+    if [ "$linux_bootstrap" -eq 1 ] && [ "$passwordless_sudo" -eq 0 ] &&
+        [ "$(id -u)" -ne 0 ] && ! linuxbrew_prefix_writable; then
+        sudo_blocked=1
     fi
 
-    if [ "$git_ok" -eq 1 ] && [ "$curl_ok" -eq 1 ] && [ "$tmux_ok" -eq 1 ]; then
+    if [ -z "$prereqs_missing" ] && [ "$git_ok" -eq 1 ] && [ "$curl_ok" -eq 1 ] &&
+        [ "$tmux_ok" -eq 1 ] && [ "$sudo_blocked" -eq 0 ]; then
         return 0
     fi
 
-    echo "Preflight found missing dependencies:" >&2
-    if [ "$git_ok" -eq 0 ]; then
-        case "$os" in
-            Darwin)
-                echo "  - git (Xcode Command Line Tools) — fix: xcode-select --install" >&2
-                ;;
-            *)
-                echo "  - git — fix: sudo apt-get install -y git   (Debian/Ubuntu; use your package manager otherwise)" >&2
-                ;;
-        esac
-    fi
-    if [ "$curl_ok" -eq 0 ]; then
-        case "$os" in
-            Darwin)
-                echo "  - curl — fix: install curl (it ships with macOS; a missing curl means a broken PATH)" >&2
-                ;;
-            *)
-                echo "  - curl — fix: sudo apt-get install -y curl   (Debian/Ubuntu; use your package manager otherwise)" >&2
-                ;;
-        esac
+    echo "Preflight found problems:" >&2
+    if [ "$apt_prereqs" -eq 1 ]; then
+        # git and curl are part of the prerequisites here — one line for all.
+        if [ -n "$prereqs_missing" ]; then
+            echo "  - Homebrew's Linux prerequisites: $prereqs_missing" >&2
+            echo "    fix: sudo apt-get install -y $prereqs_missing" >&2
+        fi
+    else
+        if [ "$git_ok" -eq 0 ]; then
+            case "$os" in
+                Darwin)
+                    echo "  - git (Xcode Command Line Tools) — fix: xcode-select --install" >&2
+                    ;;
+                *)
+                    echo "  - git — fix: sudo apt-get install -y git   (Debian/Ubuntu; use your package manager otherwise)" >&2
+                    ;;
+            esac
+        fi
+        if [ "$curl_ok" -eq 0 ]; then
+            case "$os" in
+                Darwin)
+                    echo "  - curl — fix: install curl (it ships with macOS; a missing curl means a broken PATH)" >&2
+                    ;;
+                *)
+                    echo "  - curl — fix: sudo apt-get install -y curl   (Debian/Ubuntu; use your package manager otherwise)" >&2
+                    ;;
+            esac
+        fi
     fi
     if [ "$tmux_ok" -eq 0 ]; then
-        case "$os" in
-            Darwin)
-                echo "  - tmux — fix: brew install tmux   (once this run has put Homebrew in place)" >&2
-                ;;
-            *)
-                echo "  - tmux — fix: sudo apt-get install -y tmux   (Debian/Ubuntu; or brew install tmux once Homebrew is in place)" >&2
-                ;;
-        esac
+        echo "  - tmux — fix: brew install tmux   (once this run has put Homebrew in place)" >&2
+    fi
+    if [ "$sudo_blocked" -eq 1 ]; then
+        print_sudo_help
     fi
 
-    fatal=0
+    fatal=$sudo_blocked
     if [ "$curl_ok" -eq 0 ]; then
         fatal=1
     fi
@@ -282,11 +410,11 @@ preflight() {
         esac
     fi
     if [ "$fatal" -eq 1 ]; then
-        echo "Fix the missing dependencies above and re-run this script." >&2
+        echo "Fix the problems above and re-run this script." >&2
         exit 1
     fi
-    # tmux is run-kit's runtime dependency, not an install prerequisite — the
-    # warning above (with its fix command) is the whole treatment.
+    # Everything left is warn-only: macOS tmux (run-kit's runtime dependency,
+    # not an install prerequisite) and apt prerequisites other than git/curl.
 }
 
 # Homebrew 6.0+ requires a persisted trust record before a tap formula's
@@ -334,7 +462,7 @@ main() {
         for candidate in \
             /opt/homebrew/bin/brew \
             /usr/local/bin/brew \
-            /home/linuxbrew/.linuxbrew/bin/brew
+            "$LINUXBREW_PREFIX/bin/brew"
         do
             if [ -x "$candidate" ]; then
                 BREW=$candidate
@@ -343,7 +471,7 @@ main() {
         done
         if [ -z "$BREW" ]; then
             echo "Homebrew bootstrap finished, but no brew executable was found at the known install prefixes" >&2
-            echo "(/opt/homebrew/bin/brew, /usr/local/bin/brew, /home/linuxbrew/.linuxbrew/bin/brew)." >&2
+            echo "(/opt/homebrew/bin/brew, /usr/local/bin/brew, $LINUXBREW_PREFIX/bin/brew)." >&2
             exit 1
         fi
 
