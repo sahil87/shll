@@ -81,7 +81,7 @@ HexoKit dashboard's update button). Nothing else about the run prompts.
 
 With no arguments, shll update processes the whole roster as above. Pass one or
 more tool names to update only that subset (valid targets: shll, hexokit,
-rk-desktop, fab-kit, wt, idea, tu, hop; the legacy aliases ` + "`rk`" + ` and ` + "`run-kit`" + ` resolve to
+rk-desktop, fab-kit, gig, wt, idea, tu, hop; the legacy aliases ` + "`rk`" + ` and ` + "`run-kit`" + ` resolve to
 hexokit) — e.g. ` + "`shll update shll`" + ` to bump only shll itself, or
 ` + "`shll update hop wt`" + ` for a pair. The subset is always processed in roster order
 regardless of the order given. An unknown name, or a named tool that is not

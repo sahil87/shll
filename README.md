@@ -199,7 +199,7 @@ ok  fab-kit  Spec-driven workspace & workflow toolkit (the `fab` CLI)           
 shll list --json    # JSON array, no color — pipe into jq
 ```
 
-`--json` emits a `{name, description, repo, installed}` array (repo is the full resolved URL), suitable for `shll list --json | jq`. The leading `shll` object additionally carries `"self": true` (absent on the six managed tools), so a script driving `brew install` can recover just the managed set with `jq 'map(select(.self != true))'`.
+`--json` emits a `{name, description, repo, installed}` array (repo is the full resolved URL), suitable for `shll list --json | jq`. The leading `shll` object additionally carries `"self": true` (absent on every managed roster tool), so a script driving `brew install` can recover just the managed set with `jq 'map(select(.self != true))'`.
 
 ### `shll doctor` — verify install + wiring
 

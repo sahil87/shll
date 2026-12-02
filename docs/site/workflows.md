@@ -72,6 +72,7 @@ shll        v0.0.5
 hexokit     v1.5.3
 rk-desktop  not installed
 fab-kit     v1.9.4
+gig         v0.2.0
 wt          v0.0.5
 idea        v0.0.2
 tu          v0.4.13

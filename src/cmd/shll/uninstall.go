@@ -99,7 +99,7 @@ success even when a tool was already absent. shll itself is NOT part of the
 no-args sweep.
 
 Pass one or more tool names to uninstall only that subset (valid targets: shll,
-hexokit, rk-desktop, fab-kit, wt, idea, tu, hop; the legacy aliases ` + "`rk`" + ` and ` + "`run-kit`" + ` resolve to
+hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop; the legacy aliases ` + "`rk`" + ` and ` + "`run-kit`" + ` resolve to
 hexokit). ` + "`shll uninstall shll`" + ` is legal and explicit-only — it removes shll
 itself (last, after the roster), and only when shll was installed via brew. The
 running process keeps working; a farewell note points at the reinstall command.
