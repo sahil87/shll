@@ -74,22 +74,22 @@ The PR SHALL report `shll shell-init zsh` wall time before (main) and after (bra
 
 ### Functional Completeness
 
-- [ ] A-001 R1: hexokit row has `ShellInit {"hexokit","shell-init",shellPlaceholder}`; `TestRosterOrder` unchanged and passing
-- [ ] A-002 R2: tests cover hexokit composed first, completion-only hexokit composed verbatim, missing hexokit skipped silently
-- [ ] A-003 R3: doctor tests assert hexokit WARNs when unwired and reports `shell_init: true`
-- [ ] A-004 R4: all listed surfaces name hexokit as a shell-init tool; embedded standards copy matches `docs/site/standards/`
-- [ ] A-005 R5: timing numbers and VM verification outcome are recorded for the PR
+- [x] A-001 R1: hexokit row has `ShellInit {"hexokit","shell-init",shellPlaceholder}`; `TestRosterOrder` unchanged and passing
+- [x] A-002 R2: tests cover hexokit composed first, completion-only hexokit composed verbatim, missing hexokit skipped silently
+- [x] A-003 R3: doctor tests assert hexokit WARNs when unwired and reports `shell_init: true`
+- [x] A-004 R4: all listed surfaces name hexokit as a shell-init tool; embedded standards copy matches `docs/site/standards/` (README.md:217 fixed in rework)
+- [x] A-005 R5: timing numbers and VM verification outcome are recorded for the PR
 
 ### Edge Cases & Error Handling
 
-- [ ] A-006 R2: hexokit shell-init failure drops its block + separator and reports on stderr only (existing failure test still holds with hexokit present)
+- [x] A-006 R2: hexokit shell-init failure drops its block + separator and reports on stderr only (existing failure test still holds with hexokit present)
 
 ### Code Quality
 
-- [ ] A-007 Pattern consistency: hexokit row uses the same ShellInit form as wt/tu/hop
-- [ ] A-008 No unnecessary duplication: no new composition logic; doctor wiring stays derived from `len(ShellInit) > 0`
-- [ ] A-009: Subprocess invocation continues to route through `internal/proc`
-- [ ] A-010: `go test ./...` passes; `go vet` clean
+- [x] A-007 Pattern consistency: hexokit row uses the same ShellInit form as wt/tu/hop
+- [x] A-008 No unnecessary duplication: no new composition logic; doctor wiring stays derived from `len(ShellInit) > 0`
+- [x] A-009: Subprocess invocation continues to route through `internal/proc`
+- [x] A-010: `go test ./...` passes; `go vet` clean
 
 ## Notes
 
@@ -118,6 +118,10 @@ Composed zsh blob grows from 382 to 635 lines (hexokit completion + shim re-asse
 5. Harness bits removed (temporary key, `.zprofile` PATH line, branch binary); VM shut down.
 
 Unrelated findings: `rk-desktop` install skipped — `release v3.24.6 has no arm64 DMG asset`; hexokit agent setup's gig-hook step refuses without a TTY under `shll install`.
+
+## Deletion Candidates
+
+- None — this change adds hexokit to the existing shell-init composition without making existing code redundant
 
 ## Assumptions
 

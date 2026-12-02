@@ -305,7 +305,7 @@ func TestDoctor_CorruptBlockWarnsWithDistinctSuggestion(t *testing.T) {
 		t.Fatalf("err = %v, want nil (corrupt block is WARN, not FAIL)", err)
 	}
 	out := stdout.String()
-	for _, name := range []string{"wt", "tu", "hop"} {
+	for _, name := range []string{"hexokit", "wt", "tu", "hop"} {
 		if !lineHas(out, name, markerWarn) {
 			t.Errorf("%s not WARN on corrupt block:\n%s", name, out)
 		}
@@ -347,7 +347,7 @@ func TestDoctor_UnresolvableShellDegradesToWarn(t *testing.T) {
 		t.Fatalf("err = %v, want nil (degradation is WARN, not FAIL)", err)
 	}
 	out := stdout.String()
-	for _, name := range []string{"wt", "tu", "hop"} {
+	for _, name := range []string{"hexokit", "wt", "tu", "hop"} {
 		if !lineHas(out, name, markerWarn) {
 			t.Errorf("%s should WARN on unresolvable $SHELL:\n%s", name, out)
 		}
