@@ -1,0 +1,6 @@
+{"action":"enter","driver":"fab-new","event":"stage-transition","stage":"intake","ts":"2026-12-02T06:34:52Z"}
+{"args":"Execute step X1 (Install prose: drop the product-first default and the then-run-shll-install step) of the plan at /Users/sahil/code/sahil87/hexokit/fab/plans/sahil/26-12-02-install-and-autostart-fixes.md","cmd":"fab-new","event":"command","ts":"2026-12-02T06:34:52Z"}
+{"delta":"+0.0","event":"confidence","score":4.8,"trigger":"calc-score","ts":"2026-12-02T06:35:46Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-02T06:42:00Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-02T06:42:05Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-02T06:43:23Z"}

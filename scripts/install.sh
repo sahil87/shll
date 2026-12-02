@@ -1,11 +1,11 @@
 #!/bin/sh
 # HexoKit toolkit bootstrap — served at https://hexokit.com/install
-# (shll.ai/install is a byte copy). hexokit.com appends a product-first
-# default at deploy time: with no tool arguments it converges shll + HexoKit
-# only; this raw script alone converges everything.
+# (shll.ai/install is a byte copy). With no tool arguments it converges the
+# whole toolkit; name tools to converge only those.
 #
-#   curl -fsSL https://hexokit.com/install | sh                # shll + HexoKit (raw script: everything)
-#   curl -fsSL https://hexokit.com/install | sh -s -- hop wt   # converge a subset
+#   curl -fsSL https://hexokit.com/install | sh                  # the whole toolkit
+#   curl -fsSL https://hexokit.com/install | sh -s -- hexokit    # minimal: shll + HexoKit
+#   curl -fsSL https://hexokit.com/install | sh -s -- hop wt     # converge a subset
 #
 # This script owns the whole pre-brew phase: it preflights the tools the
 # install needs (git/CLT, curl, tmux), bootstraps Homebrew headlessly when

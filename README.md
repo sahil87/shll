@@ -11,12 +11,11 @@ One command to install, update, and shell-wire every tool in the [HexoKit toolki
 From a clean machine to a fully wired toolkit:
 
 ```sh
-curl -fsSL https://hexokit.com/install | sh      # install shll + HexoKit (hexokit), then auto-wire shell + agent harnesses
-shll install                                     # the rest of the toolkit: rk-desktop, fab-kit, gig, wt, idea, tu, hop
+curl -fsSL https://hexokit.com/install | sh      # install the whole toolkit, then auto-wire shell + agent harnesses
 exec $SHELL                                      # reload so the shell integration takes effect
 ```
 
-Install a subset by naming tools after `sh -s --`:
+That one command installs shll and every roster tool — hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop. To install less, name tools after `sh -s --` (`hexokit` alone is the minimal install: shll + HexoKit):
 
 ```sh
 curl -fsSL https://hexokit.com/install | sh -s -- hop wt
