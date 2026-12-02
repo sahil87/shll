@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "shll's conformance state against the 9 toolkit standards: four audited on HEAD against shll v0.0.23 (principles, help-dump, readme-extraction, skill) with two fixes and by-design non-gaps; version pinned by a conformance test; shell-init/update/install-composition conformant by construction or N/A; config-home N/A (shll has no config file); the rk-desktop roster pass opened no new deferrals. Includes the conformance-report-in-PR-body convention."
+description: "shll's conformance state against the 9 toolkit standards: four audited on HEAD against shll v0.0.23 (principles, help-dump, readme-extraction, skill) with two fixes and by-design non-gaps; version pinned by a conformance test; shell-init/update/install-composition conformant by construction or N/A; config-home N/A (shll has no config file); the rk-desktop and gig roster passes opened no new deferrals. Includes the conformance-report-in-PR-body convention."
 ---
 # cli/standards-conformance
 
@@ -130,6 +130,25 @@ The importance-descending roster reorder plus the `rk-desktop` roster entry (the
 The run-kit companion (freezing the `rk desktop is macOS-only` refusal message with a test in run-kit, or a stable token/exit code if message matching proves unstable) is a robustness follow-up owned by the run-kit repo — not a standard violation, and not deferred here.
 
 *Introduced by*: `260820-t26g-roster-desktop-entry`.
+
+## The gig roster-entry conformance pass
+
+Registering `gig` (a brew-managed roster tool after `fab-kit`) re-checked the standards whose shll surface the entry touches:
+
+| Standard | Result |
+|----------|--------|
+| `principles` | PASS — gig rides the existing brew-managed seams; usage errors (an unknown target) still exit 2, and every roster `--json` surface carries the gig row through its existing schema |
+| `update` | PASS (shll as consumer) — `shll update` probes `gig update --help` for `--skip-brew-update` and delegates to `gig update --skip-brew-update` (gig 0.2.0 advertises the flag) |
+| `version` | PASS (not re-audited — shll's own root `--version` is untouched; `shll version` parses gig's `gig version v0.2.0` first line like any roster tool) |
+| `skill` | PASS — `shll skill gig` passes `gig skill` through byte-identically; the canonical `docs/site/skill.md` lists gig and is re-embedded with the drift guard green; the `shll setup agent` description gains gig's clause and stays under the 1024-byte cap (see [cli/setup](/cli/setup.md)) |
+| `help-dump` | PASS — no command-tree change; only the install/update/uninstall Long help roster and valid-target lists changed, and the dump walks the live tree |
+| `readme-extraction` | PASS — README roster enumerations and the per-tool repo links list gig; head structure intact |
+| `shell-init` | PASS (not re-audited — gig ships no shell-init, so it contributes nothing and the eval-safety invariants are untouched) |
+| `install-composition` | PASS — gig is one more `sahil87/tap/<formula>` with per-formula trust before install; no `depends_on` edge is introduced |
+
+The pass opened no new shll deferral. Two gaps sit outside this repo: the hexokit.com `versions.json` manifest has no `gig` key yet (`shll check-updates` reports gig `not in manifest` until the hexokit-site repo adds it), and `gig skill topics` exits non-zero, against the skill standard's reserved-`topics` mandate (the gig repo's fix). The standards documents' producer-scope lists (`update`, `version`) still name the six pre-gig tools; widening them is a standards change, not part of the roster entry.
+
+*Introduced by*: `261202-bs53-register-gig-toolkit-tool`.
 
 ## Where deferred gaps are tracked
 

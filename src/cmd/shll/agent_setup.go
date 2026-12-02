@@ -112,7 +112,7 @@ func agentSkillDescription() string {
 		desc += " " + strings.Join(proactive, " ")
 	}
 	return desc +
-		" Run `shll skill` to list the installed tools; run `shll skill <tool>` for that tool's full usage bundle before using it."
+		" Run `shll skill` to list the tools; read `shll skill <tool>` before using one."
 }
 
 // claudeToolName is the Claude Code CLI binary name — the PATH probe

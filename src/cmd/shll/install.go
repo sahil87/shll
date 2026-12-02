@@ -19,7 +19,7 @@ func newInstallCmd() *cobra.Command {
 		Short: "brew install every shll tool that isn't already installed",
 		Long: `Install every roster tool that isn't already installed.
 
-shll install iterates the roster (` + "`hexokit`, `rk-desktop`, `fab-kit`, `wt`, `idea`, `tu`, `hop`" + `).
+shll install iterates the roster (` + "`hexokit`, `rk-desktop`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`" + `).
 Brew-managed tools install via ` + "`brew install sahil87/tap/<formula>`" + `;
 rk-desktop is not a brew formula — it delegates to ` + "`rk desktop install`" + `
 (managed by hexokit, so it is actionable only when ` + "`rk`" + ` is installed
@@ -33,7 +33,7 @@ keeps waiting, backing off between repeats; it never imposes a deadline on brew.
 
 With no arguments, shll install processes the whole roster as above. Pass one or
 more tool names to install only that subset (valid targets: hexokit, rk-desktop,
-fab-kit, wt, idea, tu, hop; the legacy aliases ` + "`rk`" + ` and ` + "`run-kit`" + ` resolve to hexokit) — e.g.
+fab-kit, gig, wt, idea, tu, hop; the legacy aliases ` + "`rk`" + ` and ` + "`run-kit`" + ` resolve to hexokit) — e.g.
 ` + "`shll install hop wt`" + `. The subset is processed in roster order
 regardless of the order given; an unknown name is a hard error. Unlike
 ` + "`shll update`" + `, ` + "`shll`" + ` itself is NOT a valid install target — you cannot

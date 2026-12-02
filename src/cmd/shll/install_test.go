@@ -276,7 +276,7 @@ func TestInstall_OneInstallFails(t *testing.T) {
 }
 
 func TestInstall_HeadersAndTail(t *testing.T) {
-	// hop and wt already installed; the other four are missing. With a
+	// hop and wt already installed; the other five are missing. With a
 	// bytes.Buffer (non-TTY) stdout, the helper takes the plain branch: a
 	// `==> <tool>` header precedes each missing tool's install (roster order),
 	// then the all-succeeded tail. The fake records calls but writes no bytes, so
@@ -290,16 +290,17 @@ func TestInstall_HeadersAndTail(t *testing.T) {
 	if err := runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, false, false, false, true /*noAgentSetup*/, nil); err != nil {
 		t.Fatalf("runInstall err = %v, want nil", err)
 	}
-	// Headers carry the [N/M] counter over the missing subset (M=4: the four
+	// Headers carry the [N/M] counter over the missing subset (M=5: the five
 	// missing brew tools; the fake reports the delegated rk-desktop installed),
 	// each header after the first is preceded by a blank line, and a blank line
 	// precedes the duration-bearing tail.
 	want := shllSelfInstallNote + "\n" +
-		"==> [1/4] hexokit\n" +
-		"\n==> [2/4] fab-kit\n" +
-		"\n==> [3/4] idea\n" +
-		"\n==> [4/4] tu\n" +
-		"\nDone — 4 of 4 tools succeeded in 1m12s.\n" +
+		"==> [1/5] hexokit\n" +
+		"\n==> [2/5] fab-kit\n" +
+		"\n==> [3/5] gig\n" +
+		"\n==> [4/5] idea\n" +
+		"\n==> [5/5] tu\n" +
+		"\nDone — 5 of 5 tools succeeded in 1m12s.\n" +
 		nextStepsAgentOnly // wired env → shell step silent-skips; --no-agent-setup → the agent nudge prints as the opt-out fallback (change gjhx)
 	if got := stdout.String(); got != want {
 		t.Fatalf("stdout = %q, want %q", got, want)
@@ -338,7 +339,7 @@ func TestInstall_EmptyCaseNoHeaderNoTail(t *testing.T) {
 
 func TestInstall_PartialFailureTail(t *testing.T) {
 	// All missing; fab-kit's install fails, the rest succeed (incl. the delegated
-	// rk-desktop) → partial-failure tail with counts 6 succeeded, 1 failed.
+	// rk-desktop) → partial-failure tail with counts 7 succeeded, 1 failed.
 	// Exit stays errSilent.
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
 		switch {
@@ -367,8 +368,8 @@ func TestInstall_PartialFailureTail(t *testing.T) {
 	// nudge (opt-out fallback) follows the tail — the post-install block is
 	// orthogonal to install outcome, so it prints regardless of anyFailed — so
 	// assert the tail appears mid-stream and the nudge is the true suffix.
-	if !strings.Contains(stdout.String(), "6 succeeded, 1 failed in 1m12s — see above.\n") {
-		t.Fatalf("stdout = %q, want the partial-failure tail (6/1)", stdout.String())
+	if !strings.Contains(stdout.String(), "7 succeeded, 1 failed in 1m12s — see above.\n") {
+		t.Fatalf("stdout = %q, want the partial-failure tail (7/1)", stdout.String())
 	}
 	if !strings.HasSuffix(stdout.String(), nextStepsAgentOnly) {
 		t.Fatalf("stdout = %q, want the shll setup agent nudge after the tail (nudges fire despite failures)", stdout.String())
@@ -376,7 +377,7 @@ func TestInstall_PartialFailureTail(t *testing.T) {
 }
 
 func TestInstall_DryRunPreview(t *testing.T) {
-	// hop and wt installed; the other four brew tools missing (the fake reports
+	// hop and wt installed; the other five brew tools missing (the fake reports
 	// the delegated rk-desktop installed). Dry-run prints the aligned-column
 	// preview of the exact install commands, in roster order, with NO install
 	// performed.
@@ -390,9 +391,10 @@ func TestInstall_DryRunPreview(t *testing.T) {
 	// Longest missing label is "hexokit"/"fab-kit" (7); shorter labels pad to 7.
 	// The shll-first informational line precedes the preview.
 	want := shllSelfInstallNote + "\n" +
-		"Would install 4 tools:\n" +
+		"Would install 5 tools:\n" +
 		"  hexokit  brew install sahil87/tap/hexokit\n" +
 		"  fab-kit  brew install sahil87/tap/fab-kit\n" +
+		"  gig      brew install sahil87/tap/gig\n" +
 		"  idea     brew install sahil87/tap/idea\n" +
 		"  tu       brew install sahil87/tap/tu\n"
 	if got := stdout.String(); got != want {
@@ -648,9 +650,9 @@ func TestInstall_SubsetDryRunPreviewFiltered(t *testing.T) {
 }
 
 func TestInstall_CounterPartialInstall(t *testing.T) {
-	// Counter correctness: only idea installed → the missing subset is the five
+	// Counter correctness: only idea installed → the missing subset is the six
 	// brew tools (roster order; the fake reports the delegated rk-desktop
-	// installed), so headers read [1/5]..[5/5].
+	// installed), so headers read [1/6]..[6/6].
 	f := &fakeRunner{respond: installedOnly(formulaPrefix + "idea")}
 	installFakeRunner(t, f)
 	t0 := time.Unix(1000, 0)
@@ -661,12 +663,13 @@ func TestInstall_CounterPartialInstall(t *testing.T) {
 		t.Fatalf("runInstall err = %v, want nil", err)
 	}
 	want := shllSelfInstallNote + "\n" +
-		"==> [1/5] hexokit\n" +
-		"\n==> [2/5] fab-kit\n" +
-		"\n==> [3/5] wt\n" +
-		"\n==> [4/5] tu\n" +
-		"\n==> [5/5] hop\n" +
-		"\nDone — 5 of 5 tools succeeded in 1m12s.\n" +
+		"==> [1/6] hexokit\n" +
+		"\n==> [2/6] fab-kit\n" +
+		"\n==> [3/6] gig\n" +
+		"\n==> [4/6] wt\n" +
+		"\n==> [5/6] tu\n" +
+		"\n==> [6/6] hop\n" +
+		"\nDone — 6 of 6 tools succeeded in 1m12s.\n" +
 		nextStepsAgentOnly // --no-agent-setup → the agent nudge prints as the opt-out fallback; wired env → shell step silent-skips (change gjhx)
 	if got := stdout.String(); got != want {
 		t.Fatalf("stdout = %q, want %q", got, want)
@@ -743,6 +746,42 @@ func TestInstall_TrustsEachFormulaBeforeInstall(t *testing.T) {
 				t.Fatalf("install used a whole-tap trust flag %q; want per-formula", a)
 			}
 		}
+	}
+}
+
+// TestInstall_SubsetGigTrustsThenInstalls pins gig's registration as a
+// brew-managed roster tool (change bs53): `shll install gig` is a valid target,
+// and it trusts `sahil87/tap/gig` per-formula BEFORE `brew install`ing it —
+// and touches no other roster formula.
+func TestInstall_SubsetGigTrustsThenInstalls(t *testing.T) {
+	f := &fakeRunner{respond: noneInstalledTrustRunner(proc.Result{ExitCode: 0})}
+	installFakeRunner(t, f)
+
+	var stdout, stderr bytes.Buffer
+	if err := runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, false, false, false, true /*noAgentSetup*/, []string{"gig"}); err != nil {
+		t.Fatalf("runInstall(gig) err = %v, want nil; stderr=%q", err, stderr.String())
+	}
+	gigFormula := formulaPrefix + "gig"
+	trustIdx, installIdx := -1, -1
+	for i, c := range f.recordedCalls() {
+		if c.Name != brewBinary {
+			continue
+		}
+		if len(c.Args) == 3 && c.Args[0] == "trust" && c.Args[1] == "--formula" && c.Args[2] == gigFormula {
+			trustIdx = i
+		}
+		if len(c.Args) == 2 && c.Args[0] == "install" {
+			if c.Args[1] != gigFormula {
+				t.Errorf("subset install touched %s, want only %s", c.Args[1], gigFormula)
+			}
+			installIdx = i
+		}
+	}
+	if trustIdx == -1 || installIdx == -1 {
+		t.Fatalf("missing gig trust/install (trust=%d, install=%d), calls: %+v", trustIdx, installIdx, f.recordedCalls())
+	}
+	if trustIdx >= installIdx {
+		t.Errorf("gig trust (%d) must precede install (%d)", trustIdx, installIdx)
 	}
 }
 

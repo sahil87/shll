@@ -551,6 +551,20 @@ func TestAgentSetup_DescriptionWithinAgentSkillsCap(t *testing.T) {
 	}
 }
 
+// TestAgentSetup_DescriptionCarriesGigWithinCap pins the 8-tool description
+// (change bs53): gig's clause is present, the compressed two-step pointer closes
+// the line (the 1024-byte cap itself is TestAgentSetup_DescriptionWithinAgentSkillsCap's).
+func TestAgentSetup_DescriptionCarriesGigWithinCap(t *testing.T) {
+	desc := agentSkillDescription()
+	if !strings.Contains(desc, "agent CLI roles and presets (gig)") {
+		t.Errorf("description must carry gig's clause, got: %s", desc)
+	}
+	const pointer = " Run `shll skill` to list the tools; read `shll skill <tool>` before using one."
+	if !strings.HasSuffix(desc, pointer) {
+		t.Errorf("description must end with the two-step pointer %q, got: %s", pointer, desc)
+	}
+}
+
 // TestAgentSetup_DescriptionSingleLine pins the generated frontmatter description to
 // the YAML-safe shape the builder promises: exactly one line, with no `: ` sequence
 // (which would need quoting in an unquoted YAML scalar).

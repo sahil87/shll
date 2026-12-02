@@ -2,7 +2,7 @@
 
 ## Overview
 
-`shll` is a meta-CLI for the HexoKit toolkit. It composes operations that span all the per-tool CLIs (`hop`, `wt`, `fab-kit`, `rk`, `tu`, `idea`) so users have one entry point for cross-toolkit concerns.
+`shll` is a meta-CLI for the HexoKit toolkit. It composes operations that span all the per-tool CLIs (`hop`, `wt`, `fab-kit`, `gig`, `rk`, `tu`, `idea`) so users have one entry point for cross-toolkit concerns.
 
 The name predates the HexoKit rebrand: it came from the toolkit's original landing domain, shll.ai, which is now a permanent redirect host for [hexokit.com](https://hexokit.com). The site's repo is `sahil87/hexokit-site` (`/home/sahil/code/sahil87/hexokit-site`); `sahil87/shll.ai` holds only the redirect stub.
 
@@ -47,13 +47,14 @@ shll/
 | Tool | Brew formula | Has `update`? | Has `shell-init`/`shell-setup`? |
 |------|--------------|---------------|---------------------------------|
 | `fab-kit` | `sahil87/tap/fab-kit` | yes | no |
+| `gig` | `sahil87/tap/gig` | yes | no |
 | `rk` | `sahil87/tap/rk` | yes | no |
 | `tu` | `sahil87/tap/tu` | yes | yes (`shell-init`) |
 | `hop` | `sahil87/tap/hop` | yes | yes (`shell-init`) |
 | `wt` | `sahil87/tap/wt` | yes | yes (`shell-init`) |
 | `idea` | `sahil87/tap/idea` | yes | no |
 
-All six tools expose an `update` subcommand. `shll update` upgrades each installed tool by **delegating to that tool's own `update`** (appending `--skip-brew-update` when the tool advertises it) rather than calling `brew upgrade <formula>` directly — this preserves each tool's post-upgrade side effects, e.g. rk's daemon restart (Constitution Principle IV). A tool with no `update` subcommand would fall back to `brew upgrade`. Per-tool `update` commands continue to work standalone (Constitution Principle IV) — `shll update` does not deprecate them.
+Every brew-managed tool exposes an `update` subcommand. `shll update` upgrades each installed tool by **delegating to that tool's own `update`** (appending `--skip-brew-update` when the tool advertises it) rather than calling `brew upgrade <formula>` directly — this preserves each tool's post-upgrade side effects, e.g. rk's daemon restart (Constitution Principle IV). A tool with no `update` subcommand would fall back to `brew upgrade`. Per-tool `update` commands continue to work standalone (Constitution Principle IV) — `shll update` does not deprecate them.
 
 ## External commands shll invokes
 

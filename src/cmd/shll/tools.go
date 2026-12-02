@@ -209,7 +209,8 @@ func printAliasNotices(stdout io.Writer, aliased []string) {
 // IMPORTANCE-DESCENDING with dependency adjacency — the tools a user reaches for
 // first lead the list, and a tool sits immediately after the runtime it depends
 // on (rk-desktop directly after hexokit, whose `rk desktop …` subcommands it
-// delegates to).
+// delegates to). gig follows fab-kit: it is the agent CLI roster that both
+// hexokit and fab-kit consult to pick and start agents.
 //
 // Every roster-driven surface inherits this order from the single slice:
 // install/update walk order, uninstall's reverse walk, list/doctor/version row
@@ -230,6 +231,7 @@ var Roster = []Tool{
 	{Name: "hexokit", Formula: formulaPrefix + "hexokit", Update: []string{"hexokit", "update"}, Repo: "hexokit", LegacyNames: []string{"rk", "run-kit"}, Description: "HexoKit — tmux session manager with a web UI; can display web pages/HTML to the user, push notifications, and run VS Code palette commands in its code editor via `rk code exec` (rk stays as an alias)", SkillHint: "tmux sessions", ProactiveHint: "Also use proactively — without the user naming a tool — to show the user visual content in a browser window, to proxy a local http port to the user's browser, to push a notification to their devices, or to run a VS Code palette command in the user's code editor with `rk code exec`. The user may be viewing this session remotely through HexoKit's web dashboard — before opening any file or local port in a browser, read `shll skill hexokit`; the same applies before publishing an artifact or hosted page. When the user asks for a tutorial, tour, or onboarding of HexoKit or its web dashboard, read `shll skill hexokit tutorial`."},
 	{Name: "rk-desktop", Update: []string{rkBinary, "desktop", "update"}, Install: []string{rkBinary, "desktop", "install"}, Probe: &ToolProbe{Argv: []string{rkBinary, "desktop", "status"}, LinePrefix: "Installed:", AbsentValue: "not installed"}, Repo: "hexokit", Description: "HexoKit desktop viewer shell — the macOS companion app, managed via `rk desktop install`/`rk desktop update`", SkillHint: "desktop viewer shell"},
 	{Name: "fab-kit", Formula: formulaPrefix + "fab-kit", Update: []string{"fab-kit", "update"}, Skill: []string{"fab", "skill"}, Repo: "fab-kit", Description: "Spec-driven workspace & workflow toolkit (the `fab` CLI)", SkillHint: "spec-driven workflows"},
+	{Name: "gig", Formula: formulaPrefix + "gig", Update: []string{"gig", "update"}, Repo: "gig", Description: "Agent CLI roster — which agent CLI, model and effort plays each role, and how to start it", SkillHint: "agent CLI roles and presets"},
 	{Name: "wt", Formula: formulaPrefix + "wt", ShellInit: []string{"wt", "shell-init", shellPlaceholder}, Update: []string{"wt", "update"}, Repo: "wt", Description: "Git worktree management — create, list, open, delete worktrees", SkillHint: "git worktrees"},
 	{Name: "idea", Formula: formulaPrefix + "idea", Update: []string{"idea", "update"}, Repo: "idea", Description: "Backlog idea management from the terminal", SkillHint: "backlog ideas"},
 	{Name: "tu", Formula: formulaPrefix + "tu", ShellInit: []string{"tu", "shell-init", shellPlaceholder}, Update: []string{"tu", "update"}, Repo: "tu", Description: "Token-usage tracker for AI coding tools (Claude Code, Codex, OpenCode)", SkillHint: "AI token-usage tracking"},
@@ -254,7 +256,7 @@ const shllSelfDescription = "the manager for the HexoKit toolkit"
 // the toolkit as a family (`list`, `doctor`, `install`; `version`/`update`
 // already lead with shll via their own self-handling). Each such command PREPENDS
 // this descriptor, rendering shll FIRST, then the Roster
-// (`shll, hexokit, rk-desktop, fab-kit, wt, idea, tu, hop`).
+// (`shll, hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop`).
 //
 // It reuses the Tool struct shape but is deliberately NOT a Roster entry: Roster
 // is the *managed sub-tool* list (Constitution III — Tool Roster Source of Truth),
