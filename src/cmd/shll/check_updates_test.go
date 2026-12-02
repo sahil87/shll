@@ -104,7 +104,7 @@ func TestCheckUpdates_ReleasedHappyPathTable(t *testing.T) {
 	}
 	out := stdout.String()
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
-	// One row per tool: shll first, then the roster — 8 rows total.
+	// One row per tool: shll first, then the roster — 9 rows total.
 	if len(lines) != len(Roster)+1 {
 		t.Fatalf("line count = %d, want %d. output:\n%s", len(lines), len(Roster)+1, out)
 	}
@@ -126,13 +126,17 @@ func TestCheckUpdates_ReleasedHappyPathTable(t *testing.T) {
 	if !strings.HasPrefix(lines[2], "rk-desktop") || !strings.Contains(lines[2], notInstalledLabel) {
 		t.Errorf("rk-desktop row = %q, want %q", lines[2], notInstalledLabel)
 	}
-	// wt (roster position 4): up to date, single version shown.
-	if !strings.HasPrefix(lines[4], "wt") || !strings.Contains(lines[4], "0.1.3") || !strings.Contains(lines[4], checkStatusUpToDate) {
-		t.Errorf("wt row = %q, want up to date at 0.1.3", lines[4])
+	// gig (roster position 4, right after fab-kit): not installed in this fake.
+	if !strings.HasPrefix(lines[4], "gig") || !strings.Contains(lines[4], notInstalledLabel) {
+		t.Errorf("gig row = %q, want %q", lines[4], notInstalledLabel)
 	}
-	// idea (roster position 5): not installed, version column carries the label.
-	if !strings.HasPrefix(lines[5], "idea") || !strings.Contains(lines[5], notInstalledLabel) {
-		t.Errorf("idea row = %q, want %q", lines[5], notInstalledLabel)
+	// wt (roster position 5): up to date, single version shown.
+	if !strings.HasPrefix(lines[5], "wt") || !strings.Contains(lines[5], "0.1.3") || !strings.Contains(lines[5], checkStatusUpToDate) {
+		t.Errorf("wt row = %q, want up to date at 0.1.3", lines[5])
+	}
+	// idea (roster position 6): not installed, version column carries the label.
+	if !strings.HasPrefix(lines[6], "idea") || !strings.Contains(lines[6], notInstalledLabel) {
+		t.Errorf("idea row = %q, want %q", lines[6], notInstalledLabel)
 	}
 	// A self-labeling aggregation: no per-tool headers, no ANSI.
 	if strings.Contains(out, "==>") || strings.Contains(out, "▸") || strings.Contains(out, "\033[") {
@@ -258,12 +262,12 @@ func TestCheckUpdates_GithubPerToolFailureDegrades(t *testing.T) {
 	}
 	out := stdout.String()
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
-	// Roster order: shll, run-kit, rk-desktop, fab-kit, wt, idea, tu, hop.
-	if !strings.HasPrefix(lines[4], "wt") || !strings.Contains(lines[4], "0.1.3") || !strings.Contains(lines[4], checkStatusUnavailable) {
-		t.Errorf("wt row = %q, want installed version + %q", lines[4], checkStatusUnavailable)
+	// Roster order: shll, hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop.
+	if !strings.HasPrefix(lines[5], "wt") || !strings.Contains(lines[5], "0.1.3") || !strings.Contains(lines[5], checkStatusUnavailable) {
+		t.Errorf("wt row = %q, want installed version + %q", lines[5], checkStatusUnavailable)
 	}
-	if !strings.HasPrefix(lines[6], "tu") || !strings.Contains(lines[6], "0.6.2 -> 0.6.4") {
-		t.Errorf("tu row = %q, want a resolved transition", lines[6])
+	if !strings.HasPrefix(lines[7], "tu") || !strings.Contains(lines[7], "0.6.2 -> 0.6.4") {
+		t.Errorf("tu row = %q, want a resolved transition", lines[7])
 	}
 
 	// And the JSON run omits the failed row.
@@ -366,9 +370,9 @@ func TestCheckUpdates_NotInManifestRow(t *testing.T) {
 		t.Fatalf("runCheckUpdates err = %v", err)
 	}
 	lines := strings.Split(strings.TrimRight(stdout.String(), "\n"), "\n")
-	// Roster order: shll, run-kit, rk-desktop, fab-kit, wt, idea, tu, hop.
-	if !strings.HasPrefix(lines[4], "wt") || !strings.Contains(lines[4], "0.1.3") || !strings.Contains(lines[4], checkStatusNotInManifest) {
-		t.Errorf("wt row = %q, want installed version + %q", lines[4], checkStatusNotInManifest)
+	// Roster order: shll, hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop.
+	if !strings.HasPrefix(lines[5], "wt") || !strings.Contains(lines[5], "0.1.3") || !strings.Contains(lines[5], checkStatusNotInManifest) {
+		t.Errorf("wt row = %q, want installed version + %q", lines[5], checkStatusNotInManifest)
 	}
 
 	stdout.Reset()

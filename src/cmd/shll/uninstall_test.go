@@ -140,7 +140,7 @@ func TestUninstall_UnknownTargetHardErrors(t *testing.T) {
 		t.Errorf("stderr = %q, want unknown-target diagnostic", stderr.String())
 	}
 	// Valid-target list includes shll (allowShll=true) but never rk.
-	if !strings.Contains(stderr.String(), "shll, hexokit, rk-desktop, fab-kit, wt, idea, tu, hop") {
+	if !strings.Contains(stderr.String(), "shll, hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop") {
 		t.Errorf("stderr = %q, want the canonical valid-target list", stderr.String())
 	}
 	// No brew work at all — resolution happens before hasBrew.
@@ -527,8 +527,17 @@ func TestUninstall_ShellHintScopedToRosterWide(t *testing.T) {
 
 // --- R14 (A-013a): a NAMED full-roster sweep counts as roster-wide and prints the hint ---
 
+// TestUninstallCmd_LongHelpListsGig: the uninstall Long text's hand-written
+// brew-managed roster list includes gig in roster position (change bs53).
+func TestUninstallCmd_LongHelpListsGig(t *testing.T) {
+	long := newUninstallCmd().Long
+	if !strings.Contains(long, "`hexokit`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`") {
+		t.Errorf("uninstall Long text must list the brew-managed roster incl. gig, got:\n%s", long)
+	}
+}
+
 func TestUninstall_NamedFullRosterSweepPrintsShellHint(t *testing.T) {
-	// All seven roster tools named explicitly (NOT the no-args case). hop is installed and
+	// All eight roster tools named explicitly (NOT the no-args case). hop is installed and
 	// shell-integrated. "Roster-wide" must key on coverage of the roster set, not !subset,
 	// so this named-all sweep must print the rc-unwire hint just like a no-args sweep.
 	f := installedFormulasFake(map[string]bool{formulaPrefix + "hop": true})
@@ -536,7 +545,7 @@ func TestUninstall_NamedFullRosterSweepPrintsShellHint(t *testing.T) {
 	fixedClock(t)
 
 	var stdout, stderr bytes.Buffer
-	args := []string{"hexokit", "rk-desktop", "fab-kit", "wt", "idea", "tu", "hop"}
+	args := []string{"hexokit", "rk-desktop", "fab-kit", "gig", "wt", "idea", "tu", "hop"}
 	if err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, args); err != nil {
 		t.Fatalf("runUninstall err = %v, want nil", err)
 	}

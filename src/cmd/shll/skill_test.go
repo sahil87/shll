@@ -146,6 +146,27 @@ func TestSkill_Passthrough_ByteIdentical(t *testing.T) {
 	}
 }
 
+// TestSkill_Passthrough_Gig pins gig's registration (change bs53): `shll skill
+// gig` is a valid name and passes `gig skill`'s bundle through byte-identically.
+func TestSkill_Passthrough_Gig(t *testing.T) {
+	bundle := "# gig skill bundle\n\nWhich agent CLI plays a role …\n"
+	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+		if req.Name == "gig" && len(req.Args) == 1 && req.Args[0] == skillSubcommand {
+			return proc.Result{Stdout: []byte(bundle), ExitCode: 0}
+		}
+		return proc.Result{}
+	}}
+	installFakeRunner(t, f)
+
+	var stdout, stderr bytes.Buffer
+	if err := runSkill(context.Background(), &stdout, &stderr, []string{"gig"}); err != nil {
+		t.Fatalf("runSkill(gig) err = %v; stderr=%q", err, stderr.String())
+	}
+	if stdout.String() != bundle {
+		t.Errorf("stdout = %q, want byte-identical %q", stdout.String(), bundle)
+	}
+}
+
 func TestSkill_Passthrough_RkAliasResolvesToHexokit(t *testing.T) {
 	bundle := "# hexokit skill\n"
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {

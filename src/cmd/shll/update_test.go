@@ -555,6 +555,53 @@ func TestUpdate_FlagSupported(t *testing.T) {
 	}
 }
 
+// TestUpdate_GigDelegatesWithSkipFlag pins gig's registration (change bs53): an
+// installed gig whose `gig update --help` advertises --skip-brew-update is upgraded
+// by delegating to `gig update --skip-brew-update` (the update standard's probe),
+// never `brew upgrade sahil87/tap/gig`.
+func TestUpdate_GigDelegatesWithSkipFlag(t *testing.T) {
+	base := installedOnly(formulaPrefix + "gig")
+	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+		if req.Name == "gig" && isUpdateHelpProbe(req) {
+			return helpAdvertisesSkipFlag()
+		}
+		return base(req)
+	}}
+	installFakeRunner(t, f)
+
+	var stdout, stderr bytes.Buffer
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil); err != nil {
+		t.Fatalf("runUpdate err = %v, want nil", err)
+	}
+	calls := f.recordedCalls()
+	if !invocationsContain(calls, "gig", "update", skipBrewUpdateFlag) {
+		t.Fatalf("expected `gig update %s`, calls: %+v", skipBrewUpdateFlag, calls)
+	}
+	if invocationsContain(calls, brewBinary, "upgrade", formulaPrefix+"gig") {
+		t.Fatal("should NOT brew upgrade gig — must delegate to `gig update --skip-brew-update`")
+	}
+}
+
+// TestUpdate_GigNotInstalledSkippedSilently: a whole-roster run on a machine
+// without gig never invokes gig (Constitution V — graceful degradation).
+func TestUpdate_GigNotInstalledSkippedSilently(t *testing.T) {
+	f := &fakeRunner{respond: installedOnly(formulaPrefix + "hop")}
+	installFakeRunner(t, f)
+
+	var stdout, stderr bytes.Buffer
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil); err != nil {
+		t.Fatalf("runUpdate err = %v, want nil", err)
+	}
+	for _, c := range f.recordedCalls() {
+		if c.Name == "gig" {
+			t.Fatalf("gig is not installed; it must not be invoked, got %+v", c)
+		}
+	}
+	if strings.Contains(stdout.String(), "] gig") {
+		t.Fatalf("no gig header expected when gig is not installed, got:\n%s", stdout.String())
+	}
+}
+
 func TestUpdate_FlagUnsupportedVersionSkew(t *testing.T) {
 	// hop is installed but `hop update --help` does NOT advertise the flag
 	// (version skew) → hop is upgraded via `hop update` with no flag, and does
@@ -667,19 +714,20 @@ func TestUpdate_HeadersAndTail(t *testing.T) {
 		t.Fatalf("runUpdate err = %v, want nil", err)
 	}
 
-	// Headers now carry the [N/M] counter (shll (self) is [1/7] and first), each
+	// Headers now carry the [N/M] counter (shll (self) is [1/8] and first), each
 	// header after the first is preceded by a blank line, and a blank line precedes
 	// the duration-bearing tail. rk-desktop's probe reports absent (the responder's
-	// default), so the seven are shll + the six brew tools in roster order.
+	// default), so the eight are shll + the seven brew tools in roster order.
 	want := updateStatusLine + "\n" +
-		"==> [1/7] shll (self)\n" +
-		"\n==> [2/7] hexokit\n" +
-		"\n==> [3/7] fab-kit\n" +
-		"\n==> [4/7] wt\n" +
-		"\n==> [5/7] idea\n" +
-		"\n==> [6/7] tu\n" +
-		"\n==> [7/7] hop\n" +
-		"\nDone — 7 of 7 tools succeeded in 1m12s.\n"
+		"==> [1/8] shll (self)\n" +
+		"\n==> [2/8] hexokit\n" +
+		"\n==> [3/8] fab-kit\n" +
+		"\n==> [4/8] gig\n" +
+		"\n==> [5/8] wt\n" +
+		"\n==> [6/8] idea\n" +
+		"\n==> [7/8] tu\n" +
+		"\n==> [8/8] hop\n" +
+		"\nDone — 8 of 8 tools succeeded in 1m12s.\n"
 	if got := stdout.String(); got != want {
 		t.Fatalf("stdout = %q, want %q", got, want)
 	}
@@ -841,10 +889,11 @@ func TestUpdate_DryRunPreviewWithSelf(t *testing.T) {
 		t.Fatalf("runUpdate --dry-run err = %v, want nil", err)
 	}
 	want := updateStatusLine + "\n" +
-		"Would update 7 tools (brew metadata refresh first):\n" +
+		"Would update 8 tools (brew metadata refresh first):\n" +
 		"  shll (self)  brew upgrade sahil87/tap/shll\n" +
 		"  hexokit      hexokit update\n" +
 		"  fab-kit      fab-kit update\n" +
+		"  gig          gig update\n" +
 		"  wt           wt update\n" +
 		"  idea         idea update\n" +
 		"  tu           tu update\n" +
@@ -1477,14 +1526,15 @@ func TestUpdate_NoDigestWhenNothingBumped(t *testing.T) {
 		t.Fatalf("runUpdate err = %v, want nil", err)
 	}
 	want := updateStatusLine + "\n" +
-		"==> [1/7] shll (self)\n" +
-		"\n==> [2/7] hexokit\n" +
-		"\n==> [3/7] fab-kit\n" +
-		"\n==> [4/7] wt\n" +
-		"\n==> [5/7] idea\n" +
-		"\n==> [6/7] tu\n" +
-		"\n==> [7/7] hop\n" +
-		"\nDone — 7 of 7 tools succeeded in 1m12s.\n"
+		"==> [1/8] shll (self)\n" +
+		"\n==> [2/8] hexokit\n" +
+		"\n==> [3/8] fab-kit\n" +
+		"\n==> [4/8] gig\n" +
+		"\n==> [5/8] wt\n" +
+		"\n==> [6/8] idea\n" +
+		"\n==> [7/8] tu\n" +
+		"\n==> [8/8] hop\n" +
+		"\nDone — 8 of 8 tools succeeded in 1m12s.\n"
 	if got := stdout.String(); got != want {
 		t.Fatalf("stdout with no bumps must equal the pre-change golden.\n got=%q\nwant=%q", got, want)
 	}

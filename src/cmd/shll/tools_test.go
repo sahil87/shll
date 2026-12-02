@@ -15,7 +15,7 @@ import (
 // contract — a comment cannot fail CI, so this test guards against an
 // accidental reorder.
 func TestRosterOrder(t *testing.T) {
-	want := []string{"hexokit", "rk-desktop", "fab-kit", "wt", "idea", "tu", "hop"}
+	want := []string{"hexokit", "rk-desktop", "fab-kit", "gig", "wt", "idea", "tu", "hop"}
 	if len(Roster) != len(want) {
 		t.Fatalf("len(Roster) = %d, want %d", len(Roster), len(want))
 	}
@@ -124,10 +124,10 @@ func TestShllSelf_Descriptor(t *testing.T) {
 
 func TestShllSelf_NotInRoster(t *testing.T) {
 	// The descriptor must NOT have leaked into Roster (Constitution III +
-	// roster-order invariant). Roster stays exactly the 7 managed sub-tools
-	// (6 brew-managed + the delegated rk-desktop).
-	if len(Roster) != 7 {
-		t.Errorf("len(Roster) = %d, want 7 (managed sub-tools only)", len(Roster))
+	// roster-order invariant). Roster stays exactly the 8 managed sub-tools
+	// (7 brew-managed + the delegated rk-desktop).
+	if len(Roster) != 8 {
+		t.Errorf("len(Roster) = %d, want 8 (managed sub-tools only)", len(Roster))
 	}
 	if rosterHas(shllTargetToken) {
 		t.Error("shll must NOT be a Roster entry")
@@ -362,5 +362,51 @@ func TestResolveTargets_RunKitAliasResolvesToHexokit(t *testing.T) {
 		// Set semantics: rk maps to the already-wanted hexokit, so only the first
 		// alias seen is recorded.
 		t.Errorf("notices = %q, want %q", got, want)
+	}
+}
+
+// TestRosterGigEntry pins gig's registration (change bs53): a brew-managed tool
+// shaped like idea — own `update`, default `gig skill` argv, no shell
+// integration, no delegated seam, no legacy names, no proactive hint.
+func TestRosterGigEntry(t *testing.T) {
+	tool, ok := rosterTool("gig")
+	if !ok {
+		t.Fatal("gig must be in the roster")
+	}
+	if tool.Formula != formulaPrefix+"gig" {
+		t.Errorf("gig Formula = %q, want %q", tool.Formula, formulaPrefix+"gig")
+	}
+	if !tool.brewManaged() {
+		t.Error("gig must be brew-managed")
+	}
+	if got := strings.Join(tool.Update, " "); got != "gig update" {
+		t.Errorf("gig Update = %q, want %q", got, "gig update")
+	}
+	if got := strings.Join(skillArgv(tool), " "); got != "gig skill" {
+		t.Errorf("gig skill argv = %q, want %q", got, "gig skill")
+	}
+	if tool.Repo != "gig" {
+		t.Errorf("gig Repo = %q, want %q", tool.Repo, "gig")
+	}
+	if tool.Description == "" || tool.SkillHint == "" {
+		t.Errorf("gig needs a Description and a SkillHint, got %+v", tool)
+	}
+	if len(tool.ShellInit) != 0 || len(tool.Skill) != 0 || len(tool.Install) != 0 || tool.Probe != nil || len(tool.LegacyNames) != 0 || tool.ProactiveHint != "" {
+		t.Errorf("gig must carry no ShellInit/Skill/Install/Probe/LegacyNames/ProactiveHint, got %+v", tool)
+	}
+}
+
+// TestResolveTargets_GigIsValidTarget: `shll install gig` / `shll update gig`
+// resolve, and the valid-targets diagnostic lists gig after fab-kit.
+func TestResolveTargets_GigIsValidTarget(t *testing.T) {
+	selected, _, _, err := resolveTargets([]string{"gig"}, false)
+	if err != nil {
+		t.Fatalf("resolveTargets(gig) err = %v, want nil", err)
+	}
+	if got := toolNames(selected); len(got) != 1 || got[0] != "gig" {
+		t.Fatalf("selected = %v, want [gig]", got)
+	}
+	if got := validTargets(true); !strings.Contains(got, "fab-kit, gig, wt") {
+		t.Errorf("validTargets = %q, want gig between fab-kit and wt", got)
 	}
 }
