@@ -105,7 +105,7 @@ Follows the `per-tool-output-separation` conventions via the shared `ui.go` help
 After the removal loop, `shll uninstall` prints (never executes — Constitution III) up to two hints:
 
 - **hexokit daemon stop** (`hexokitDaemonStopHintFmt`): when hexokit was **successfully removed**, print `note: a running hexokit daemon (if any) was not stopped — run 'hexokit serve --stop' to stop it`. The hint is keyed on the removed roster entry's name matching the `hexokitToolName` named constant (`a.tool.Name == hexokitToolName` on the success path) — `hexokitName` records the name from that entry, not a `"hexokit"` string literal (no magic string).
-- **rc-file unwire** (`shellUnwireHint`): when shell-integrated tools (`tu`/`hop`/`wt` — those with a non-empty `Tool.ShellInit`) were **successfully removed roster-wide**, point at `shll setup shell --uninstall` for the rc-file block.
+- **rc-file unwire** (`shellUnwireHint`): when shell-integrated tools (`hexokit`/`wt`/`tu`/`hop` — those with a non-empty `Tool.ShellInit`) were **successfully removed roster-wide**, point at `shll setup shell --uninstall` for the rc-file block.
 
 Two load-bearing properties:
 

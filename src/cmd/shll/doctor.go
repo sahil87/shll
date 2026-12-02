@@ -106,9 +106,8 @@ a half-installed/stale brew link is caught), (3) its Homebrew formula is trusted
 (so a future 'brew upgrade' won't be refused on Homebrew 6.0+), and (4) — for
 tools that ship shell integration (hexokit, wt, tu, hop) — shll's composed
 shell-init eval block is present in your rc file. rk-desktop is not a brew
-formula: its checks
-(1)-(2) run through ` + "`rk desktop status`" + ` instead, and the trust check
-does not apply.
+formula: its checks (1)-(2) run through ` + "`rk desktop status`" + ` instead,
+and the trust check does not apply.
 
 Each tool gets one line with an OK / WARN / FAIL marker; non-OK lines carry an
 actionable suggestion. A missing or non-running binary is FAIL; an installed tool

@@ -90,7 +90,7 @@ This preserves the eval-safety invariant exactly: stdout consists only of bytes 
 
 ## Composition order
 
-Output is concatenated in `Roster` order. This is deterministic (Spec: Composition Order). Today `wt`, `tu`, and `hop` produce output; in the roster (`hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop`) the three integrators sit at indices `wt`@3, `tu`@5, `hop`@6, so `runShellInit` emits them in ascending-index order: **`wt` first, then `tu`, then `hop`**. This order is *intentional*, not incidental — it follows the single roster order every surface inherits, so a composed blob reads in the same order `shll list`/`shll version` present the toolkit. `TestShellInit_DeterministicOrder` asserts byte-identical stdout across two consecutive runs. The roster-order invariant itself is guarded by `TestRosterOrder` — see [cli/commands](/cli/commands.md#hardcoded-tool-roster).
+Output is concatenated in `Roster` order. This is deterministic (Spec: Composition Order). Today `hexokit`, `wt`, `tu`, and `hop` produce output; in the roster (`hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop`) the four integrators sit at indices `hexokit`@0, `wt`@4, `tu`@6, `hop`@7, so `runShellInit` emits them in ascending-index order: **`hexokit` first, then `wt`, then `tu`, then `hop`**. This order is *intentional*, not incidental — it follows the single roster order every surface inherits, so a composed blob reads in the same order `shll list`/`shll version` present the toolkit. `TestShellInit_DeterministicOrder` asserts byte-identical stdout across two consecutive runs. The roster-order invariant itself is guarded by `TestRosterOrder` — see [cli/commands](/cli/commands.md#hardcoded-tool-roster).
 
 ## Argv substitution
 
@@ -98,6 +98,7 @@ Output is concatenated in `Roster` order. This is deterministic (Spec: Compositi
 
 | Tool | Roster argv | After substitution (zsh) |
 |------|-------------|--------------------------|
+| `hexokit` | `["hexokit", "shell-init", "<shell>"]` | `["hexokit", "shell-init", "zsh"]` |
 | `wt`  | `["wt", "shell-init", "<shell>"]`  | `["wt", "shell-init", "zsh"]`  |
 | `tu`  | `["tu", "shell-init", "<shell>"]`  | `["tu", "shell-init", "zsh"]`  |
 | `hop` | `["hop", "shell-init", "<shell>"]` | `["hop", "shell-init", "zsh"]` |
@@ -127,15 +128,26 @@ Exit 2 specifically distinguishes user-error (bad CLI invocation) from runtime f
 
 Covered scenarios:
 
-- `TestShellInit_ZshAllIntegratorsInstalled` — `wt`, `tu`, and `hop` all installed → roster-ordered concatenation, each block preceded by its `# ── <tool> ──` separator (`# ── wt ──`, then wt's block, `# ── tu ──`, then tu's block, `# ── hop ──`, then hop's block), exit 0.
+- `TestShellInit_ZshAllIntegratorsInstalled` — `hexokit`, `wt`, `tu`, and `hop` all installed → roster-ordered concatenation, each block preceded by its `# ── <tool> ──` separator (`# ── hexokit ──`, then hexokit's block, `# ── wt ──`, then wt's block, `# ── tu ──`, then tu's block, `# ── hop ──`, then hop's block), exit 0.
 - `TestShellInit_OnlyTuInstalled` — only `tu` installed → `# ── tu ──` + tu's stdout only; no separator for the uninstalled tools, exit 0.
 - `TestShellInit_OnlyHopInstalled` — only `hop` installed → `# ── hop ──` + hop's stdout only, exit 0.
 - `TestShellInit_OnlyWtInstalled` — only `wt` installed → `# ── wt ──` + wt's stdout (using new `wt shell-init <shell>` argv), exit 0.
+- `TestShellInit_OnlyHexokitCompletionOnly` — only `hexokit` installed, printing completion-only output (an hexokit older than v3.24.6, before the tmux guard shim re-assert) → `# ── hexokit ──` + that output verbatim, empty stderr, exit 0.
+- `TestShellInit_HexokitFailureDropped` — `hexokit shell-init zsh` (first in roster order) errors → no hexokit bytes or separator on stdout, a `shll shell-init: hexokit:` line on stderr, `wt` still composes, exit 1.
 - `TestShellInit_NoIntegratingToolsInstalled` — none installed → empty stdout (no separators), exit 0.
 - `TestShellInit_UnsupportedShell` — `fish` → empty stdout, stderr usage line, exit 2.
 - `TestShellInit_MissingShellArg` — no arg → empty stdout, stderr usage line, exit 2.
-- `TestShellInit_DeterministicOrder` — all three integrators installed → byte-identical output (separators included) across two runs, in roster order (`wt`, then `tu`, then `hop`).
-- `TestShellInit_SubToolFailure` — one integrator (`hop shell-init zsh`, last in roster order) errors → its stdout fragment **and its `# ── hop ──` separator** are both dropped, the surviving two emit separator + block in `wt, tu` order, eval-safety holds, exit 1.
+- `TestShellInit_DeterministicOrder` — all four integrators installed → byte-identical output (separators included) across two runs, in roster order (`hexokit`, then `wt`, then `tu`, then `hop`).
+- `TestShellInit_SubToolFailure` — with `wt`, `tu`, `hop` installed, one integrator (`hop shell-init zsh`, last in roster order) errors → its stdout fragment **and its `# ── hop ──` separator** are both dropped, the surviving two emit separator + block in `wt, tu` order, eval-safety holds, exit 1.
+
+## Design Decisions
+
+#### hexokit's tmux guard shim re-assert reaches shells through shll's composition
+
+**Decision**: hexokit's roster row carries `ShellInit: {"hexokit", "shell-init", "<shell>"}`, so the shll block in `.zshrc`/`.bashrc` evals `hexokit shell-init`, whose output ends by moving `~/.local/share/rk/shims` to the front of `PATH`. `rk agent setup`'s own `.zshenv`/`.bashrc` PATH block stays as it is. No legacy-name (`rk`/`run-kit`) fallback in `runShellInit`: an install with only those names on PATH is skipped like any missing tool.
+**Why**: zsh reads `.zshenv` (where `rk agent setup` prepends the shim) before `.zprofile` (where `brew shellenv` prepends Homebrew's bin again), so on a fresh Mac `tmux` resolved to brew's and `rk doctor` failed its tmux-guard row. The shll block is the one eval line every toolkit install writes, and it runs after `.zprofile`. Reusing it composes the tool's own `shell-init` (Constitution III/IV) instead of shll reimplementing the shim logic. An hexokit older than v3.24.6 prints completion only and exits 0, which stays harmless. Measured cost: about +5 ms per shell start.
+**Rejected**: another rc-file block written by `rk agent setup`, which would add a second eval line with its own ordering problem; reimplementing the PATH re-assert in shll, which breaks Constitution III.
+*Introduced by*: 261202-2n55-hexokit-shell-init-roster-entry
 
 ## Cross-references
 
