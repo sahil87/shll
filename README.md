@@ -15,10 +15,11 @@ curl -fsSL https://hexokit.com/install | sh      # install the whole toolkit, th
 exec $SHELL                                      # reload so the shell integration takes effect
 ```
 
-That one command installs shll and every roster tool — hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop. To install less, name tools after `sh -s --` (`hexokit` alone is the minimal install: shll + HexoKit):
+That one command installs shll and every roster tool — hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop. To install less, name tools after `sh -s --`:
 
 ```sh
-curl -fsSL https://hexokit.com/install | sh -s -- hop wt
+curl -fsSL https://hexokit.com/install | sh -s -- hexokit   # minimal: shll + HexoKit
+curl -fsSL https://hexokit.com/install | sh -s -- hop wt    # any subset
 ```
 
 The script preflights what the install needs — git (the Xcode Command Line Tools on macOS), curl, and tmux — and reports every miss at once with its per-platform fix command. On minimal Ubuntu/Debian images (which ship without curl), run `sudo apt-get install -y curl` first. When Homebrew is absent the script bootstraps it headlessly (official installer, `NONINTERACTIVE=1`) and adds the brew `shellenv` line to `~/.zprofile` (zsh on macOS) or your zsh/bash rc file; an existing Homebrew is used as-is (≥ 6.0.4 required — on 6.0.0–6.0.3, run `brew update` first). It's idempotent — safe to re-run, and a no-op for anything already installed.

@@ -40,8 +40,9 @@ The `scripts/install.sh` header comment SHALL describe the bare one-liner as con
 `src/cmd/shll/install.go` help text, the skill bundle, and the standards SHALL NOT teach "bootstrap, then `shll install`" for the one-liner. (Verified at intake: none do; standards need no change.) Mirrored trees (`docs/site/standards` ↔ `src/cmd/shll/standards`, `docs/site/skill.md` ↔ `src/cmd/shll/skill/skill.md`) MUST remain identical.
 
 - **GIVEN** the repo after the change
-- **WHEN** grepping non-memory docs and Go for "product-first" / "the rest of the toolkit"
+- **WHEN** grepping non-memory docs and Go for "product-first", and for "the rest of the toolkit" used as an install instruction (a second-step `shll install` line or a "then install the rest" sentence)
 - **THEN** no match remains
+- **AND** unrelated uses of the phrase (e.g. `docs/site/standards/skill.md:45`, "how the tool plays with the rest of the toolkit" — a composition description) are out of scope and stay untouched, keeping the standards mirrors unchanged
 
 ### Non-Goals
 
@@ -66,25 +67,26 @@ The `scripts/install.sh` header comment SHALL describe the bare one-liner as con
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `scripts/install.sh` header says no-args converges the whole toolkit, shows `hexokit` and `hop wt` examples, no product-first text
-- [ ] A-002 R2: README § Install has one install command + `exec $SHELL`; `sh -s -- hexokit` mentioned once as minimal
-- [ ] A-003 R3: `docs/site/install.md` bootstrap section has no product-first text and no second-step `shll install` line
-- [ ] A-004 R4: `docs/site/workflows.md` fresh-machine block is the one-liner + `exec $SHELL`
+- [x] A-001 R1: `scripts/install.sh` header says no-args converges the whole toolkit, shows `hexokit` and `hop wt` examples, no product-first text
+- [x] A-002 R2: README § Install has one install command + `exec $SHELL`; `sh -s -- hexokit` mentioned once as minimal
+- [x] A-003 R3: `docs/site/install.md` bootstrap section has no product-first text and no second-step `shll install` line
+- [x] A-004 R4: `docs/site/workflows.md` fresh-machine block is the one-liner + `exec $SHELL`
 
 ### Removal Verification
 
-- [ ] A-005 R5: No "product-first" or "the rest of the toolkit" in README, `docs/site/`, `scripts/`, `src/`
+- [x] A-005 R5: No "product-first" text and no "the rest of the toolkit" install instruction (second-step `shll install`) in README, `docs/site/`, `scripts/`, `src/`; the unrelated composition phrase at `docs/site/standards/skill.md:45` (and its mirror) is intentionally untouched <!-- rework: narrowed — literal-phrase grep over-matched a non-install standards sentence -->
+- [x] A-011 R5: `docs/site/standards/` and `src/cmd/shll/standards/` have no diff against `origin/main`
 
 ### Edge Cases & Error Handling
 
-- [ ] A-006 R1: `git diff scripts/install.sh` touches only header comment lines; `sh -n scripts/install.sh` passes
-- [ ] A-007 R3: Manual-brew troubleshooting block ("bootstrap, then let `shll install` handle the rest") still present
-- [ ] A-008 R5: `docs/site/standards` ≡ `src/cmd/shll/standards` and `docs/site/skill.md` ≡ `src/cmd/shll/skill/skill.md`
+- [x] A-006 R1: `git diff scripts/install.sh` touches only header comment lines; `sh -n scripts/install.sh` passes
+- [x] A-007 R3: Manual-brew troubleshooting block ("bootstrap, then let `shll install` handle the rest") still present
+- [x] A-008 R5: `docs/site/standards` ≡ `src/cmd/shll/standards` and `docs/site/skill.md` ≡ `src/cmd/shll/skill/skill.md`
 
 ### Code Quality
 
-- [ ] A-009 Pattern consistency: prose matches surrounding doc tone and code-block comment alignment
-- [ ] A-010 No unnecessary duplication: install detail stays in the install guide; README keeps its pointer shape (Policy B carve-out)
+- [x] A-009 Pattern consistency: prose matches surrounding doc tone and code-block comment alignment
+- [x] A-010 No unnecessary duplication: install detail stays in the install guide; README keeps its pointer shape (Policy B carve-out)
 
 ## Notes
 
