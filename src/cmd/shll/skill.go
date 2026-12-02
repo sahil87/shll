@@ -71,7 +71,7 @@ const skillUnsupportedFmt = "shll skill: %s does not support 'skill' — its ins
 
 // skillNotInstalledFmt is the one-line stderr notice for a valid tool that is not on
 // PATH (proc.ErrNotFound). Takes the tool name. Operational (exit 1).
-const skillNotInstalledFmt = "shll skill: %s is not installed — run 'shll install %s'"
+const skillNotInstalledFmt = "shll skill: %s is not installed — run 'shll install'"
 
 // skillTopicTimeoutFmt is the one-line stderr notice for a two-arg topic passthrough
 // whose `<tool> skill <topic>` child never produced a usable exit code: it was killed
@@ -198,8 +198,8 @@ func writeSkillBundle(ctx context.Context, stdout, stderr io.Writer, name string
 	tool, ok := rosterTool(name)
 	if !ok {
 		// Unknown name → usage error, exit 2 (the conformance exit-code convention).
-		// validTargets(true) includes shll, which IS a valid skill target here.
-		return &errExitCode{code: usageExitCode, msg: fmt.Sprintf("shll skill: unknown tool %q (valid: %s)", name, validTargets(true))}
+		// validTargets() includes shll, which IS a valid skill target here.
+		return &errExitCode{code: usageExitCode, msg: fmt.Sprintf("shll skill: unknown tool %q (valid: %s)", name, validTargets())}
 	}
 
 	// Resolve the skill argv from the roster (fab-kit → `fab skill`; default
@@ -212,7 +212,7 @@ func writeSkillBundle(ctx context.Context, stdout, stderr io.Writer, name string
 	if errors.Is(err, proc.ErrNotFound) {
 		// Not on PATH — operational, exit 1. One line; the tool's own error (if any)
 		// is captured (not passed through) so only this notice reaches the user.
-		fmt.Fprintf(stderr, skillNotInstalledFmt+"\n", tool.Name, tool.Name)
+		fmt.Fprintf(stderr, skillNotInstalledFmt+"\n", tool.Name)
 		return errSilent
 	}
 	if err != nil {
@@ -278,8 +278,8 @@ func writeSkillTopic(ctx context.Context, stdout, stderr io.Writer, name, topic 
 	tool, ok := rosterTool(name)
 	if !ok {
 		// Unknown name → usage error, exit 2 — same diagnostic as the one-arg form,
-		// checked before any subprocess. validTargets(true) includes shll.
-		return &errExitCode{code: usageExitCode, msg: fmt.Sprintf("shll skill: unknown tool %q (valid: %s)", name, validTargets(true))}
+		// checked before any subprocess. validTargets() includes shll.
+		return &errExitCode{code: usageExitCode, msg: fmt.Sprintf("shll skill: unknown tool %q (valid: %s)", name, validTargets())}
 	}
 
 	// Resolve the skill argv from the roster (fab-kit → `fab skill <topic>`;
@@ -295,7 +295,7 @@ func writeSkillTopic(ctx context.Context, stdout, stderr io.Writer, name, topic 
 	if errors.Is(err, proc.ErrNotFound) {
 		// Not on PATH — operational, exit 1. Classified BEFORE the exit-code question
 		// (there is no usable child exit code), so it keeps the curated one-line notice.
-		fmt.Fprintf(stderr, skillNotInstalledFmt+"\n", tool.Name, tool.Name)
+		fmt.Fprintf(stderr, skillNotInstalledFmt+"\n", tool.Name)
 		return errSilent
 	}
 	if err != nil {

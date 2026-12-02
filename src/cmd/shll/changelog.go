@@ -230,11 +230,11 @@ func parseChangelogSpecs(args []string) ([]changelogSpec, error) {
 		byName[name] = changelogSpec{name: name, explicit: explicit, old: old, new: new}
 	}
 
-	// Validate names via the shared resolver (allowShll=true). It reports all
+	// Validate names via the shared resolver. It reports all
 	// unknowns at once and lists valid targets; we ignore its returned ordering
 	// and re-derive order + ranges from byName below. Names are already
 	// canonicalized above, so the resolver sees canonical tokens.
-	if _, _, _, err := resolveTargets(names, true); err != nil {
+	if _, _, _, err := resolveTargets(names); err != nil {
 		return nil, err
 	}
 

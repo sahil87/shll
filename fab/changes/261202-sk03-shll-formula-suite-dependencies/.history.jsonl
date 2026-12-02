@@ -1,0 +1,14 @@
+{"action":"enter","driver":"fab-new","event":"stage-transition","stage":"intake","ts":"2026-12-02T19:55:24Z"}
+{"args":"shll formula depends on the whole brew-managed suite (bundle) — draft intake from discussion","cmd":"fab-new","event":"command","ts":"2026-12-02T19:55:24Z"}
+{"delta":"+3.2","event":"confidence","score":3.2,"trigger":"calc-score","ts":"2026-12-02T19:56:41Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-02T20:03:43Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-02T20:17:33Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-02T20:32:08Z"}
+{"event":"review","result":"failed","ts":"2026-12-02T20:41:27Z"}
+{"action":"re-entry","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-02T20:41:27Z"}
+{"action":"re-entry","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-02T20:51:04Z"}
+{"event":"review","result":"failed","ts":"2026-12-02T20:56:26Z"}
+{"action":"re-entry","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-02T20:56:26Z"}
+{"action":"re-entry","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-02T21:02:18Z"}
+{"event":"review","result":"failed","ts":"2026-12-02T21:07:56Z"}
+{"action":"re-entry","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-02T21:07:56Z"}

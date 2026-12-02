@@ -15,12 +15,7 @@ curl -fsSL https://hexokit.com/install | sh      # install the whole toolkit, th
 exec $SHELL                                      # reload so the shell integration takes effect
 ```
 
-That one command installs shll and every roster tool — hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop. To install less, name tools after `sh -s --`:
-
-```sh
-curl -fsSL https://hexokit.com/install | sh -s -- hexokit   # minimal: shll + HexoKit
-curl -fsSL https://hexokit.com/install | sh -s -- hop wt    # any subset
-```
+The installer sets up shll and the full roster (`hexokit`, `rk-desktop`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`). The desktop app is installed where supported.
 
 The script preflights what the install needs — git (the Xcode Command Line Tools on macOS), curl, and on macOS tmux — and reports every problem at once with its fix command. On Linux without Homebrew it also checks Homebrew's prerequisites and sudo: on Debian/Ubuntu it installs missing prerequisites itself when sudo is passwordless (otherwise it prints one `sudo apt-get install -y …` line), and since Homebrew's headless installer can't prompt for a sudo password, it stops before Homebrew unless sudo is passwordless or `/home/linuxbrew/.linuxbrew` already exists and is yours — printing the exact commands for either way out. On minimal Ubuntu/Debian images (which ship without curl), run `sudo apt-get install -y curl` first. When Homebrew is absent the script bootstraps it headlessly (official installer, `NONINTERACTIVE=1`) and writes the brew `shellenv` line into your shell startup file (`~/.zshenv` for zsh on Linux, `~/.zprofile` on macOS, `~/.bashrc` / `~/.bash_profile` for bash), above any shll or rk tmux-guard block, so brew and shll resolve in every new shell; an existing Homebrew is used as-is (≥ 6.0.4 required — on 6.0.0–6.0.3, run `brew update` first). It's idempotent — safe to re-run, and a no-op for anything already installed.
 
@@ -47,7 +42,6 @@ Per-tool CLIs continue to work standalone — `shll` wraps them, it does not rep
 
 ```sh
 shll install                 # trust + install every missing roster tool, then wire shell + agent harnesses
-shll install hop wt          # install only a named subset
 shll install --no-trust      # skip the per-formula trust step
 shll install --no-shell-setup  # skip the automatic rc-file wiring
 shll install --no-agent-setup  # skip the automatic agent-harness wiring
@@ -60,9 +54,15 @@ After the install outcome, `shll install` wires the machine automatically. It ru
 
 Pass `--no-trust` to skip the trust step entirely (for users who manage trust themselves). If your Homebrew is too old to ship `brew trust` (pre-6.0, where trust isn't required anyway), the trust step is skipped gracefully and the install proceeds.
 
-Pass one or more tool names to install only that subset (processed in roster order regardless of arg order); an unknown name is a hard error. Unlike `shll update`, `shll` itself is NOT a valid install target — you can't brew-install the running orchestrator (it's the one-time bootstrap `brew trust --formula sahil87/tap/shll && brew install sahil87/tap/shll`). `--dry-run` runs the read-only install-status probes, prints the exact `brew install` commands the real run would execute, then exits without installing anything.
+Re-run `shll install` to repair any missing roster tools. `--dry-run` runs read-only install-status probes and prints the commands it would run.
 
 Each install prints a `[N/M]` progress header, and a timing summary tail closes the run.
+
+### `shll uninstall` — remove the toolkit
+
+`shll uninstall` removes the installed Homebrew formulas for the toolkit, including shll itself, in one command. It shows a removal plan and asks for confirmation. Use `--dry-run` to preview or `--yes` to confirm in a script.
+
+Quit the separately managed desktop app before removing it. On Linux, run `rk desktop uninstall` before removing the suite. On macOS, move `HexoKit.app` to the Trash.
 
 ### `shll update` — upgrade everything
 
@@ -73,7 +73,7 @@ shll update hop wt           # upgrade only a named subset
 shll update --dry-run        # preview the upgrade plan, change nothing
 ```
 
-Runs `brew update --quiet` once, then `brew upgrade sahil87/tap/shll` (when shll itself was installed via brew), then delegates to each installed roster tool's **own `update` subcommand** (passing `--skip-brew-update` when the tool advertises it) so each tool's post-upgrade side effects — e.g. `hexokit`'s daemon restart — are preserved. A roster tool that exposes no `update` subcommand falls back to `brew upgrade sahil87/tap/<formula>`. Uninstalled tools are skipped silently, and the loop is best-effort — one tool's failure doesn't abort the rest. Brew and per-tool progress stream directly to your terminal. If a step goes quiet for 30 seconds — typically a slow or stalled download inside brew — shll prints a still-waiting line to stderr and keeps going, backing off between repeats; it never puts a deadline on brew.
+Runs `brew update --quiet` once. For a Homebrew-managed shll, it establishes trust for shll before reading the refreshed formula, trusts any untrusted tap dependencies, then runs `brew upgrade sahil87/tap/shll`. It then delegates to each installed roster tool's **own `update` subcommand** (passing `--skip-brew-update` when the tool advertises it) so each tool's post-upgrade side effects — e.g. `hexokit`'s daemon restart — are preserved. A roster tool that exposes no `update` subcommand falls back to `brew upgrade sahil87/tap/<formula>`. Uninstalled tools are skipped silently, and the loop is best-effort — one tool's failure doesn't abort the rest. Brew and per-tool progress stream directly to your terminal. If a step goes quiet for 30 seconds — typically a slow or stalled download inside brew — shll prints a still-waiting line to stderr and keeps going, backing off between repeats; it never puts a deadline on brew.
 
 When agent skills were previously placed via [`shll setup agent`](#shll-setup-agent--wire-agent-harnesses), the run ends by re-running `shll setup agent` (as a subprocess, so the freshly upgraded binary places its own skill content) — the placed skills track the toolkit they describe without a manual follow-up. The refresh is placement-gated (a machine that never opted in gets no writes), best-effort (it never changes the run's exit code), and previewed by `--dry-run`.
 
@@ -214,7 +214,7 @@ hop      OK  v0.1.16  wired
 fab-kit  OK  v2.1.1
 ```
 
-`shll` leads with its own row (it's the running binary; version from the build, no wiring or trust check — but it does verify any agent skill placed by [`shll setup agent`](#shll-setup-agent--wire-agent-harnesses): a placement whose content is stale, typically from an older shll, is `WARN` with a refresh pointer; no placement means no check). Then for every roster tool `doctor` checks that (1) the binary is on `PATH`, (2) it reports a version (so a half-installed or stale brew link is caught), (3) its Homebrew formula is **trusted** (so a future `brew upgrade` won't be refused on Homebrew 6.0+), and (4) — for the tools that ship shell integration (`hexokit`, `wt`, `tu`, `hop`) — shll's composed eval block is present in your rc file. Each tool gets one line with an `OK` / `WARN` / `FAIL` marker, and every non-OK line carries an actionable suggestion (e.g. `run 'brew install …'`; `formula not trusted — run 'shll install' …`; or `not wired — run 'shll setup shell' then 'exec $SHELL'`). The `shll` row can at worst `WARN`, so it never affects the exit code.
+`shll` leads with its own row (it's the running binary; version from the build, no wiring or trust check — but it does verify any agent skill placed by [`shll setup agent`](#shll-setup-agent--wire-agent-harnesses): a placement whose content is stale, typically from an older shll, is `WARN` with a refresh pointer; no placement means no check). Then for every roster tool `doctor` checks that (1) the binary is on `PATH`, (2) it reports a version (so a half-installed or stale brew link is caught), (3) its Homebrew formula is **trusted** (so a future `brew upgrade` won't be refused on Homebrew 6.0+), and (4) — for the tools that ship shell integration (`hexokit`, `wt`, `tu`, `hop`) — shll's composed eval block is present in your rc file. Each tool gets one line with an `OK` / `WARN` / `FAIL` marker, and every non-OK line carries an actionable suggestion (e.g. `run 'shll install'` for a missing Homebrew-managed tool; `formula not trusted — run 'shll install' …`; or `not wired — run 'shll setup shell' then 'exec $SHELL'`). The `shll` row can at worst `WARN`, so it never affects the exit code.
 
 A missing or non-running binary is `FAIL`; an installed-but-untrusted or installed-but-unwired tool is `WARN` (it still works when invoked directly — but an untrusted tool's next upgrade will be refused). The trust sub-check queries `brew trust --json=v1` read-only (it never reads `~/.homebrew/trust.json` directly) and is skipped silently when your Homebrew is too old to ship `brew trust`. `doctor` is strictly **read-only** — it never installs, upgrades, trusts, or edits your rc file — and it **exits non-zero if any tool is FAIL**, so it's scriptable in CI. Pass `--json` for a machine-readable array (one object per tool) under the same checks and exit contract.
 

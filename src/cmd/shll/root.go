@@ -14,7 +14,7 @@ Subcommands:
   shll install                brew install every shll tool that isn't already installed
   shll update                 brew update + brew upgrade for shll and every installed shll tool
   shll check-updates          check which shll tools have updates available (read-only)
-  shll uninstall              brew uninstall shll tools (a clean-slate repair path)
+  shll uninstall              remove the Homebrew-managed toolkit, including shll
   shll changelog              show release notes for shll tools (what an update would bring)
   shll shell-init <shell>     emit a single eval-safe shell-init blob for all installed tools
   shll setup [shell|agent]    wire this machine: rc-file shell integration + agent-harness skills (idempotent)

@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/sahil87/shll/internal/changelog"
@@ -14,8 +16,8 @@ import (
 // brewBinary is the Homebrew CLI name. Named constant so callers do not open-code it.
 const brewBinary = "brew"
 
-// runStreamedChild runs one install/update write-phase child (brew
-// trust/install/update/upgrade/link, delegated <tool> update, rk desktop
+// runStreamedChild runs one write-phase child (brew
+// trust/install/uninstall/update/upgrade/link, delegated <tool> update, rk desktop
 // install|update) via the null-stdin streamed-tail transport: output tees live
 // to the run's writers, and a still-waiting heartbeat lands on stderr whenever
 // the child has been silent for childSilenceHeartbeat (backing off after each
@@ -77,8 +79,7 @@ func hasBrew(ctx context.Context) bool {
 //
 // A captured non-ErrNotFound error means the subcommand is unknown on this brew,
 // so any error degrades to "unavailable". Routed through internal/proc per
-// Constitution I. Reused as the capability gate by both `shll install`'s
-// per-formula trust step and `shll doctor`'s read-only trust sub-check.
+// Constitution I. Used as the capability gate by install, update, and doctor.
 func brewTrustAvailable(ctx context.Context) bool {
 	out, err := proc.Run(ctx, brewBinary, "trust", "--help")
 	if err != nil {
@@ -94,9 +95,8 @@ func brewTrustAvailable(ctx context.Context) bool {
 // brewTrustFormula runs the per-formula trust ceremony — `brew trust --formula
 // sahil87/tap/<formula>` — and returns its exit code and any transport error.
 // The granularity is per-formula (NOT whole-tap):
-// Homebrew recommends trusting the specific formula you need for third-party
-// taps, and shll knows its exact roster, so it trusts only what it actually
-// manages. stdout/stderr are the run's writers: brew's own "Trusted formula:" /
+// shll scopes trust to the formulas it installs or upgrades and the tap
+// dependencies reported for its self-upgrade. Brew's own "Trusted formula:" /
 // "Already trusted formula:" output streams there live via the streamed-tail
 // transport.
 //
@@ -105,58 +105,127 @@ func brewTrustAvailable(ctx context.Context) bool {
 // before each install — no pre-check for existing trust is needed. Routed through
 // internal/proc per Constitution I.
 func brewTrustFormula(ctx context.Context, stdout, stderr io.Writer, formula string) (int, error) {
-	return runStreamedChild(ctx, stdout, stderr, brewBinary, "trust", "--formula", formula)
+	return runStreamedChild(ctx, stdout, stderr, brewTrustArgv(formula)...)
 }
 
-// brewTrustList queries Homebrew's current trust state via `brew trust --json=v1`
-// and returns the trusted tap names and trusted (fully-qualified) formula names,
-// plus ok=false on any failure. It is the read-only primitive `shll doctor` uses
-// to determine whether an installed roster formula is trusted — Constitution III:
-// shll NEVER reads ~/.homebrew/trust.json directly; it asks brew via its public
-// JSON contract.
-//
-// The brew JSON shape (verified on Homebrew 6.0.4) is:
-//
-//	{"taps": [...], "formulae": [...], "casks": [...], "commands": [...]}
-//
-// A formula counts as trusted when its qualified name appears in `formulae` OR
-// its tap appears in `taps` (tap- and formula-level trust both count). Callers
-// derive that membership; this helper only fetches and decodes.
-//
-// Degradation (Constitution V): on brew absent, an older brew lacking `trust`, a
-// non-zero exit, or a JSON decode failure, it returns ok=false — the caller then
-// skips the trust check silently rather than WARNing on a state it cannot
-// determine. The decode uses encoding/json (never a regex over brew output —
-// code-quality.md anti-pattern). Routed through internal/proc per Constitution I.
-func brewTrustList(ctx context.Context) (taps, formulae []string, ok bool) {
-	out, err := proc.Run(ctx, brewBinary, "trust", "--json=v1")
-	if err != nil {
-		return nil, nil, false
+// brewTrustArgv is shared by trust execution and the update preview.
+func brewTrustArgv(formula string) []string {
+	return []string{brewBinary, "trust", "--formula", formula}
+}
+
+type brewTrustState struct {
+	Taps     []string `json:"taps"`
+	Formulae []string `json:"formulae"`
+}
+
+// trusts checks for a qualified formula or a trust record for its whole tap.
+func (state brewTrustState) trusts(formula string) bool {
+	if slices.Contains(state.Formulae, formula) {
+		return true
+	}
+	i := strings.LastIndexByte(formula, '/')
+	return i >= 0 && slices.Contains(state.Taps, formula[:i])
+}
+
+// brewTrustList reads Homebrew's current tap and formula trust records. On
+// failure it returns an empty state with ok=false, which lets update attempt
+// idempotent trust writes while doctor skips the trust check.
+func brewTrustList(ctx context.Context) (brewTrustState, bool) {
+	out, _, code, err := proc.RunCaptured(ctx, brewBinary, "trust", "--json=v1")
+	if err != nil || code != 0 {
+		return brewTrustState{}, false
+	}
+	var state brewTrustState
+	if err := json.Unmarshal(out, &state); err != nil {
+		return brewTrustState{}, false
+	}
+	return state, true
+}
+
+// shllTapDependencies reads direct dependencies from the current shll formula.
+// Homebrew reports qualified tap dependencies even before they are trusted.
+func shllTapDependencies(ctx context.Context) ([]string, bool) {
+	out, _, code, err := proc.RunCaptured(ctx, brewBinary, "info", "--json=v2", shllFormula)
+	if err != nil || code != 0 {
+		return nil, false
 	}
 	var parsed struct {
-		Taps     []string `json:"taps"`
-		Formulae []string `json:"formulae"`
+		Formulae []struct {
+			Dependencies []string `json:"dependencies"`
+		} `json:"formulae"`
 	}
-	if jsonErr := json.Unmarshal(out, &parsed); jsonErr != nil {
-		return nil, nil, false
+	if err := json.Unmarshal(out, &parsed); err != nil || len(parsed.Formulae) == 0 {
+		return nil, false
 	}
-	return parsed.Taps, parsed.Formulae, true
+	var deps []string
+	for _, name := range parsed.Formulae[0].Dependencies {
+		if strings.HasPrefix(name, formulaPrefix) {
+			deps = append(deps, name)
+		}
+	}
+	return deps, true
 }
 
-// isInstalled reports whether the named formula is installed. It is a one-line
-// wrapper over probeInstalledVersion, discarding the version — so the single
-// `brew list --formula --versions <formula>` invocation lives in exactly one
-// place (probeInstalledVersion) and callers that need only the boolean
-// (install.go, update.go's shll-self check, changelog.go's no-range probe) share
-// that one read (Design Decision #2 — no regex over plain `brew list` output, no
-// symlink-target inspection; no duplicated brew invocation).
+// untrustedFormulae selects the trust writes for a set of qualified formulae.
+// If the trust list is unavailable, each distinct name gets an idempotent write.
+func (state brewTrustState) untrustedFormulae(names []string) []string {
+	var untrusted []string
+	for _, name := range names {
+		if !state.trusts(name) && !slices.Contains(untrusted, name) {
+			untrusted = append(untrusted, name)
+		}
+	}
+	return untrusted
+}
+
+// trustUntrustedFormulae attempts every required write and reports whether all
+// succeeded. The preview shares the read-only selection via untrustedFormulae.
+func trustUntrustedFormulae(ctx context.Context, stdout, stderr io.Writer, state brewTrustState, names []string) bool {
+	ok := true
+	for _, name := range state.untrustedFormulae(names) {
+		if code, err := brewTrustFormula(ctx, stdout, stderr, name); err != nil || code != 0 {
+			ok = false
+		}
+	}
+	return ok
+}
+
+// isInstalled reports whether the named formula is installed, discarding the
+// version returned by the same Homebrew probe.
 func isInstalled(ctx context.Context, formula string) bool {
 	installed, _ := probeInstalledVersion(ctx, formula)
 	return installed
 }
 
-// probeInstalledVersion is the SOLE `brew list --formula --versions <formula>`
-// invocation in cmd/shll. It returns the exit-code install fact (installed = the
+// brewListVersionArgs builds the version probe shared by installed checks and
+// post-uninstall verification.
+func brewListVersionArgs(formula string) []string {
+	return []string{"list", "--formula", "--versions", formula}
+}
+
+type formulaInstallState uint8
+
+const (
+	formulaUnknown formulaInstallState = iota
+	formulaInstalled
+	formulaAbsent
+)
+
+// probeFormulaInstallState distinguishes the empty exit-1 response for an
+// absent formula from a failed Homebrew inventory read.
+func probeFormulaInstallState(ctx context.Context, formula string) (formulaInstallState, string) {
+	out, diagnostic, code, err := proc.RunCaptured(ctx, brewBinary, brewListVersionArgs(formula)...)
+	switch {
+	case err == nil && code == 0:
+		return formulaInstalled, parseBrewVersion(string(out))
+	case err == nil && code == 1 && len(bytes.TrimSpace(out)) == 0 && len(bytes.TrimSpace(diagnostic)) == 0:
+		return formulaAbsent, ""
+	default:
+		return formulaUnknown, ""
+	}
+}
+
+// probeInstalledVersion returns the exit-code install fact (installed = the
 // command exited 0 — empty stdout still counts as installed) and the parsed
 // version string.
 //
@@ -171,7 +240,7 @@ func isInstalled(ctx context.Context, formula string) bool {
 // whitespace rather than a regex). Callers that need only the boolean or the
 // version use the thin isInstalled/installedVersion wrappers.
 func probeInstalledVersion(ctx context.Context, formula string) (installed bool, version string) {
-	out, err := proc.Run(ctx, brewBinary, "list", "--formula", "--versions", formula)
+	out, err := proc.Run(ctx, brewBinary, brewListVersionArgs(formula)...)
 	if err != nil {
 		return false, ""
 	}

@@ -1,32 +1,20 @@
 #!/bin/sh
 # HexoKit toolkit bootstrap — served at https://hexokit.com/install
-# (shll.ai/install is a byte copy). With no tool arguments it converges the
-# whole toolkit; name tools to converge only those.
+# (shll.ai/install is a byte copy). Installs and updates the whole toolkit.
 #
-#   curl -fsSL https://hexokit.com/install | sh                  # the whole toolkit
-#   curl -fsSL https://hexokit.com/install | sh -s -- hexokit    # minimal: shll + HexoKit
-#   curl -fsSL https://hexokit.com/install | sh -s -- hop wt     # converge a subset
+#   curl -fsSL https://hexokit.com/install | sh
 #
 # This script owns the whole pre-brew phase: it preflights what the install
 # needs (git/CLT and curl; tmux on macOS; on Linux before Homebrew, its apt
 # prerequisites and a sudo check), bootstraps Homebrew headlessly when it's
 # absent, and then solves the circularity that shll cannot trust/install
-# its own Homebrew formula before it exists — and, when shll is already
-# brew-installed, upgrades it first so a stale shll never drives the
-# install. Everything else — the tool
-# roster, subset filtering, per-formula trust for the other tools, graceful
-# skips — lives in `shll install` / `shll update`, which this script hands
-# off to.
+# its own Homebrew formula before it exists. It trusts shll and its tap
+# dependencies, then installs or upgrades shll before handing off.
 #
 # The hand-off converges the machine to *complete and current*: `shll
-# install "$@"` fills the gaps (all args verbatim — tool names and flags),
-# then `exec shll update <tools>` upgrades the already-installed tools.
-# Only tool names ride the update pass — install-only flags like
-# --no-agent-setup are filtered out (generic `-*` match). Updating runs
-# each tool's own update contract — side effects included, e.g. run-kit
-# restarting its daemon. Freshly installed tools are cheap no-op updates.
-# A failed install stops the bootstrap (`set -e`), so the update pass
-# never runs over a broken install.
+# install` fills the gaps and receives any install flags. Then `exec shll
+# update` upgrades the installed tools, preserving each tool's own update
+# behavior. A failed install stops the bootstrap under `set -e`.
 #
 # The whole body is wrapped in functions and only run via `main "$@"` on the
 # last line, so a truncated download (a partial pipe) defines nothing
@@ -425,7 +413,24 @@ preflight() {
 # Re-trusting an already-trusted formula is a no-op.
 trust_shll() {
     if "$BREW" trust --help >/dev/null 2>&1; then
-        "$BREW" trust --formula sahil87/tap/shll
+        "$BREW" tap "$shll_tap"
+        if [ "$1" = upgrade ]; then
+            # Refresh before reading dependencies from the local tap.
+            "$BREW" update --quiet
+        fi
+        "$BREW" trust --formula "$shll_formula"
+        deps=$("$BREW" deps --direct "$shll_formula") || {
+            deps_status=$?
+            printf 'could not read %s dependencies — brew deps exited %s\n' "$shll_formula" "$deps_status" >&2
+            return "$deps_status"
+        }
+        while IFS= read -r formula; do
+            case "$formula" in
+                "$shll_tap/"*) "$BREW" trust --formula "$formula" ;;
+            esac
+        done <<EOF
+$deps
+EOF
     fi
 }
 
@@ -493,48 +498,38 @@ main() {
     fi
     phase_done "brew bootstrap"
 
+    shll_tap=sahil87/tap
+    shll_formula="$shll_tap/shll"
+    ignored_tool_names_note='note: tool names are ignored — the toolkit installs as a whole'
+
     phase_start "shll handoff"
     if ! command -v shll >/dev/null 2>&1; then
-        echo "shll not found — installing sahil87/tap/shll via Homebrew..."
-        trust_shll
-        "$BREW" install sahil87/tap/shll
-    elif "$BREW" list --versions sahil87/tap/shll >/dev/null 2>&1; then
-        # shll is already installed: upgrade it first, so a stale shll never
-        # drives the install (an old shll rejects roster names it predates —
-        # shll <= v0.1.33 rejects `hexokit`). `shll update` below upgrades shll
-        # too, but only after `shll install` has already parsed the args. An
-        # already-current formula is a no-op (brew exits 0). Gated on brew
-        # managing shll: a non-brew shll on PATH (a `just install` dev build)
-        # is left alone.
-        echo "shll found — upgrading sahil87/tap/shll via Homebrew..."
-        trust_shll
-        "$BREW" upgrade sahil87/tap/shll
+        echo "shll not found — installing $shll_formula via Homebrew..."
+        trust_shll install
+        "$BREW" install "$shll_formula"
+    elif "$BREW" list --versions "$shll_formula" >/dev/null 2>&1; then
+        echo "shll found — upgrading $shll_formula via Homebrew..."
+        trust_shll upgrade
+        "$BREW" upgrade "$shll_formula"
     fi
 
-    # Hand off to shll for the rest of the roster — converge to complete and
-    # current: install the missing tools, then upgrade the installed ones
-    # (running each tool's own update contract, e.g. run-kit's daemon
-    # restart; freshly installed tools are cheap no-op updates). ALL args
-    # pass verbatim to `shll install` (tool names and flags — its
-    # `--no-*` flag surface is public bootstrap surface); under `set -e` a
-    # failed install stops the bootstrap and skips the update pass.
-    shll install "$@"
-
-    # Only tool names ride the update pass: install-only flags (e.g.
-    # --no-agent-setup) are not `shll update` flags, so forward the
-    # positional tool subset and drop every dash-prefixed arg. The filter
-    # is a generic `-*` match — no flag-name knowledge enters the script.
+    # Preserve install flags in order and accept old invocations with tool names.
+    ignored_tool_names=0
     n=$#
     while [ "$n" -gt 0 ]; do
         arg=$1
         shift
         case "$arg" in
-            -*) ;;
-            *) set -- "$@" "$arg" ;;
+            -*) set -- "$@" "$arg" ;;
+            *) ignored_tool_names=1 ;;
         esac
         n=$((n - 1))
     done
-    exec shll update "$@"
+    if [ "$ignored_tool_names" -eq 1 ]; then
+        printf '%s\n' "$ignored_tool_names_note" >&2
+    fi
+    shll install "$@"
+    exec shll update
 }
 
 main "$@"

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
+	"slices"
 	"strings"
 	"testing"
 
@@ -126,23 +128,16 @@ func TestBrewTrustList_ParsesTapsAndFormulae(t *testing.T) {
 		return proc.Result{}
 	}}
 	installFakeRunner(t, f)
-	taps, formulae, ok := brewTrustList(context.Background())
+	state, ok := brewTrustList(context.Background())
 	if !ok {
 		t.Fatal("ok = false, want true on a clean JSON response")
 	}
-	if len(taps) != 1 || taps[0] != tapName {
-		t.Fatalf("taps = %v, want [%s]", taps, tapName)
+	if !slices.Equal(state.Taps, []string{tapName}) {
+		t.Errorf("taps = %v, want [%s]", state.Taps, tapName)
 	}
-	want := map[string]bool{formulaPrefix + "hop": false, formulaPrefix + "wt": false}
-	for _, fm := range formulae {
-		if _, named := want[fm]; named {
-			want[fm] = true
-		}
-	}
-	for fm, seen := range want {
-		if !seen {
-			t.Errorf("formulae = %v, missing %s", formulae, fm)
-		}
+	want := []string{formulaPrefix + "hop", formulaPrefix + "wt"}
+	if !slices.Equal(state.Formulae, want) {
+		t.Errorf("formulae = %v, want %v", state.Formulae, want)
 	}
 }
 
@@ -152,7 +147,7 @@ func TestBrewTrustList_DegradesOnError(t *testing.T) {
 		return proc.Result{Err: errors.New("Error: Unknown command: trust")}
 	}}
 	installFakeRunner(t, f)
-	if _, _, ok := brewTrustList(context.Background()); ok {
+	if _, ok := brewTrustList(context.Background()); ok {
 		t.Fatal("ok = true, want false when `brew trust --json=v1` errors")
 	}
 }
@@ -162,7 +157,7 @@ func TestBrewTrustList_DegradesOnBrewMissing(t *testing.T) {
 		return proc.Result{Err: proc.ErrNotFound}
 	}}
 	installFakeRunner(t, f)
-	if _, _, ok := brewTrustList(context.Background()); ok {
+	if _, ok := brewTrustList(context.Background()); ok {
 		t.Fatal("ok = true, want false when brew is absent")
 	}
 }
@@ -175,8 +170,87 @@ func TestBrewTrustList_DegradesOnGarbageJSON(t *testing.T) {
 		return proc.Result{}
 	}}
 	installFakeRunner(t, f)
-	if _, _, ok := brewTrustList(context.Background()); ok {
+	if _, ok := brewTrustList(context.Background()); ok {
 		t.Fatal("ok = true, want false when the JSON cannot be decoded")
+	}
+}
+
+func TestShllTapDependencies(t *testing.T) {
+	tests := []struct {
+		name string
+		info proc.Result
+		want []string
+		ok   bool
+	}{
+		{
+			name: "same tap in formula order",
+			info: proc.Result{Stdout: []byte(`{"formulae":[{"dependencies":["gcc","sahil87/tap/gig","other/tap/example","glibc","sahil87/tap/future"]},{"dependencies":["sahil87/tap/hop"]}]}`)},
+			want: []string{formulaPrefix + "gig", formulaPrefix + "future"},
+			ok:   true,
+		},
+		{name: "no dependencies", info: proc.Result{Stdout: []byte(`{"formulae":[{}]}`)}, ok: true},
+		{name: "no formula", info: proc.Result{Stdout: []byte(`{"formulae":[]}`)}},
+		{name: "malformed JSON", info: proc.Result{Stdout: []byte(`bad json`)}},
+		{name: "nonzero exit", info: proc.Result{Stdout: []byte(`{"formulae":[{}]}`), ExitCode: 1}},
+		{name: "transport failure", info: proc.Result{Err: proc.ErrNotFound}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &fakeRunner{respond: func(req proc.Request) proc.Result { return tt.info }}
+			installFakeRunner(t, f)
+			got, ok := shllTapDependencies(context.Background())
+			if ok != tt.ok || !slices.Equal(got, tt.want) {
+				t.Errorf("shllTapDependencies = (%v, %t), want (%v, %t)", got, ok, tt.want, tt.ok)
+			}
+			calls := f.recordedCalls()
+			if len(calls) != 1 || !invocationsContain(calls, brewBinary, "info", "--json=v2", shllFormula) || calls[0].Transport != proc.TransportCaptureAll {
+				t.Errorf("calls = %+v, want one captured formula info lookup", calls)
+			}
+		})
+	}
+}
+
+func TestTrustUntrustedFormulae(t *testing.T) {
+	gig := formulaPrefix + "gig"
+	names := []string{shllFormula, gig}
+	tests := []struct {
+		name       string
+		trustList  proc.Result
+		failedName string
+		want       []string
+	}{
+		{name: "one untrusted", trustList: proc.Result{Stdout: []byte(`{"formulae":["sahil87/tap/shll"]}`)}, want: []string{gig}},
+		{name: "all individually trusted", trustList: proc.Result{Stdout: []byte(`{"formulae":["sahil87/tap/shll","sahil87/tap/gig"]}`)}},
+		{name: "tap trusted", trustList: proc.Result{Stdout: []byte(`{"taps":["sahil87/tap"]}`)}},
+		{name: "trust list unavailable", trustList: proc.Result{Err: proc.ErrNotFound}, want: names},
+		{name: "continue after write failure", trustList: proc.Result{Stdout: []byte(`{}`)}, failedName: shllFormula, want: names},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+				if slices.Equal(req.Args, []string{"trust", "--json=v1"}) {
+					return tt.trustList
+				}
+				if slices.Equal(req.Args, []string{"trust", "--formula", tt.failedName}) {
+					return proc.Result{ExitCode: 1}
+				}
+				return proc.Result{}
+			}}
+			installFakeRunner(t, f)
+			state, _ := brewTrustList(context.Background())
+			if ok := trustUntrustedFormulae(context.Background(), io.Discard, io.Discard, state, names); ok != (tt.failedName == "") {
+				t.Errorf("trustUntrustedFormulae = %t, failed formula %q", ok, tt.failedName)
+			}
+			calls := f.recordedCalls()
+			if len(calls) != 1+len(tt.want) || !invocationsContain(calls[:1], brewBinary, "trust", "--json=v1") {
+				t.Fatalf("calls = %+v, want one trust query followed by writes for %v", calls, tt.want)
+			}
+			for i, formula := range tt.want {
+				if !invocationsContain(calls[i+1:i+2], brewBinary, "trust", "--formula", formula) {
+					t.Errorf("call %d = %+v, want trust --formula %s", i+1, calls[i+1], formula)
+				}
+			}
+		})
 	}
 }
 

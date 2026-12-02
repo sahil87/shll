@@ -43,10 +43,8 @@ const (
 // in the JSON `suggestion` field. Named format strings per code-quality.md — the
 // exact wording is part of the user contract, so it lives in one place.
 const (
-	// suggestMissingFmt takes the brew formula (tool.Formula, e.g.
-	// "sahil87/tap/hop"). Brew-managed tools only — a delegated (formula-less)
-	// tool takes suggestDelegatedMissingFmt instead.
-	suggestMissingFmt = "run 'brew install %s'"
+	// A missing brew-managed tool can be repaired by the suite installer.
+	suggestMissing = "run 'shll install'"
 	// suggestUnreportableFmt takes (tool name, tool formula).
 	suggestUnreportableFmt = "installed but '%s --version' failed — try 'brew reinstall %s'"
 	// suggestDelegatedMissingFmt is the install hint for a delegated (non-brew)
@@ -252,16 +250,11 @@ func resolveWiringFact(env func(string) string) wiringFact {
 	return wiringFact{shellResolved: true, wired: wired}
 }
 
-// trustFact captures Homebrew's current trust state, resolved once per doctor run
-// via `brew trust --json=v1`. available is false when brew is absent or too old to
-// ship `brew trust` — in which case the per-tool trust sub-check is skipped
-// silently (doctor never WARNs on a trust state it cannot determine). tapTrusted
-// is true when the whole sahil87 tap is trusted (which trusts every formula under
-// it); formulae is the set of individually-trusted fully-qualified formula names.
+// trustFact pairs the shared trust state with its availability. Doctor skips
+// the trust check when Homebrew cannot report its trust state.
 type trustFact struct {
-	available  bool
-	tapTrusted bool
-	formulae   map[string]bool
+	brewTrustState
+	available bool
 }
 
 // resolveTrustFact queries Homebrew's trust state once. It is gated by
@@ -272,33 +265,10 @@ type trustFact struct {
 // ~/.homebrew/trust.json directly (Constitution III).
 func resolveTrustFact(ctx context.Context) trustFact {
 	if !brewTrustAvailable(ctx) {
-		return trustFact{available: false}
+		return trustFact{}
 	}
-	taps, formulae, ok := brewTrustList(ctx)
-	if !ok {
-		// brew ships `trust` but the JSON query failed/garbled — degrade to
-		// "cannot determine" rather than WARN on a guess.
-		return trustFact{available: false}
-	}
-	tapTrusted := false
-	for _, tp := range taps {
-		if tp == tapName {
-			tapTrusted = true
-			break
-		}
-	}
-	set := make(map[string]bool, len(formulae))
-	for _, fm := range formulae {
-		set[fm] = true
-	}
-	return trustFact{available: true, tapTrusted: tapTrusted, formulae: set}
-}
-
-// trusts reports whether the given roster formula counts as trusted: either the
-// whole tap is trusted, or the fully-qualified formula appears in the trusted set
-// (tap- and formula-level trust both count). Only meaningful when available.
-func (tf trustFact) trusts(formula string) bool {
-	return tf.tapTrusted || tf.formulae[formula]
+	state, ok := brewTrustList(ctx)
+	return trustFact{brewTrustState: state, available: ok}
 }
 
 // evaluateTool composes the per-tool checks into a doctorResult with the
@@ -326,7 +296,7 @@ func evaluateTool(ctx context.Context, tool Tool, fact wiringFact, trust trustFa
 	switch state {
 	case versionMissing:
 		res.Status = markerFail
-		res.Suggestion = fmt.Sprintf(suggestMissingFmt, tool.Formula)
+		res.Suggestion = suggestMissing
 		return res
 	case versionUnreportable:
 		res.Status = markerFail

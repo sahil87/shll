@@ -1,0 +1,54 @@
+id: sk03
+name: 261202-sk03-shll-formula-suite-dependencies
+created: 2026-12-02T19:55:24Z
+created_by: sahil-noon
+change_type: feat
+issues: []
+progress:
+    intake: done
+    apply: active
+    review: pending
+    hydrate: pending
+    ship: pending
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 16
+    acceptance_count: 34
+    acceptance_completed: 32
+confidence:
+    certain: 6
+    confident: 7
+    tentative: 0
+    unresolved: 0
+    score: 3.2
+    fuzzy: true
+    dimensions:
+        signal: 73.1
+        reversibility: 76.9
+        competence: 73.5
+        disambiguation: 71.9
+stage_metrics:
+    intake: {started_at: "2026-12-02T19:55:24Z", driver: fab-new, iterations: 1, completed_at: "2026-12-02T20:17:33Z"}
+    apply: {started_at: "2026-12-02T21:07:56Z", driver: fab-fff, iterations: 4}
+    review: {iterations: 3}
+prs: []
+base_branch: main
+change_type_source: explicit
+true_impact:
+    added: 1193
+    deleted: 1347
+    net: -154
+    excluding:
+        added: 665
+        deleted: 1288
+        net: -623
+    tests:
+        added: 365
+        deleted: 807
+        net: -442
+    computed_at: "2026-12-02T21:02:18Z"
+    computed_at_stage: apply
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2026-12-02T21:07:56Z

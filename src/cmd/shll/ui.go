@@ -223,11 +223,10 @@ const (
 	previewGap    = "  "
 )
 
-// printUpdatePreview prints the `shll update --dry-run` preview: a header line then one
-// aligned row per tool, labels left-padded to the longest label present so the commands
-// line up. Presentation-only — no subprocess calls.
-func printUpdatePreview(w io.Writer, rows []previewRow) {
-	fmt.Fprintf(w, updatePreviewHeaderFmt+"\n", len(rows))
+// printUpdatePreview prints a tool count and aligned command rows, including any
+// trust commands planned for the self-upgrade.
+func printUpdatePreview(w io.Writer, rows []previewRow, toolCount int) {
+	fmt.Fprintf(w, updatePreviewHeaderFmt+"\n", toolCount)
 	printPreviewRows(w, rows)
 }
 
@@ -239,12 +238,10 @@ func printInstallPreview(w io.Writer, rows []previewRow) {
 	printPreviewRows(w, rows)
 }
 
-// printUninstallPreview prints the `shll uninstall --dry-run` preview, mirroring
-// printUpdatePreview's aligned-column layout with the uninstall-specific header (no
-// metadata-refresh annotation). Presentation-only — no subprocess calls.
-func printUninstallPreview(w io.Writer, rows []previewRow) {
-	fmt.Fprintf(w, uninstallPreviewHeaderFmt+"\n", len(rows))
-	printPreviewRows(w, rows)
+// printUninstallPreview displays the number of formulas and the batch command.
+func printUninstallPreview(w io.Writer, row previewRow, toolCount int) {
+	fmt.Fprintf(w, uninstallPreviewHeaderFmt+"\n", toolCount)
+	printPreviewRows(w, []previewRow{row})
 }
 
 // printPreviewRows writes the aligned tool/command rows shared by both previews. Labels

@@ -158,7 +158,7 @@ func toolNames(tools []Tool) []string {
 func TestResolveTargets_RosterOrderRegardlessOfArgOrder(t *testing.T) {
 	// Args in reverse roster order must still resolve to roster order: fab-kit
 	// precedes wt in the new importance-descending roster.
-	selected, self, aliased, err := resolveTargets([]string{"wt", "fab-kit"}, true)
+	selected, self, aliased, err := resolveTargets([]string{"wt", "fab-kit"})
 	if err != nil {
 		t.Fatalf("resolveTargets err = %v, want nil", err)
 	}
@@ -175,50 +175,38 @@ func TestResolveTargets_RosterOrderRegardlessOfArgOrder(t *testing.T) {
 	}
 }
 
-func TestResolveTargets_ShllGatedByAllowShll(t *testing.T) {
-	// allowShll=true: `shll` is accepted and sets selfSelected, returns no roster
+func TestResolveTargets_ShllSelectsSelf(t *testing.T) {
+	// `shll` sets selfSelected and returns no roster
 	// Tools when it is the only arg.
-	selected, self, _, err := resolveTargets([]string{shllTargetToken}, true)
+	selected, self, _, err := resolveTargets([]string{shllTargetToken})
 	if err != nil {
-		t.Fatalf("resolveTargets(allowShll=true) err = %v, want nil", err)
+		t.Fatalf("resolveTargets(shll) err = %v, want nil", err)
 	}
 	if !self {
-		t.Error("selfSelected should be true when shll is named with allowShll=true")
+		t.Error("selfSelected should be true when shll is named")
 	}
 	if len(selected) != 0 {
 		t.Errorf("selected = %v, want empty (shll is not a roster Tool)", toolNames(selected))
 	}
 
-	// allowShll=false: `shll` is an unknown target → error, and the error must NOT
-	// advertise shll as valid.
-	_, _, _, err = resolveTargets([]string{shllTargetToken}, false)
-	if err == nil {
-		t.Fatal("resolveTargets(allowShll=false) with `shll` should error")
-	}
-	if !strings.Contains(err.Error(), `"shll"`) {
-		t.Errorf("err = %v, want to name `shll` as the unknown target", err)
-	}
-	if strings.Contains(err.Error(), "valid targets: shll") {
-		t.Errorf("err = %v, install valid-target list must NOT include shll", err)
-	}
 }
 
 func TestResolveTargets_MultipleUnknownAllReported(t *testing.T) {
-	_, _, _, err := resolveTargets([]string{"foo", "wt", "bar"}, true)
+	_, _, _, err := resolveTargets([]string{"foo", "wt", "bar"})
 	if err == nil {
 		t.Fatal("resolveTargets with unknown args should error")
 	}
 	if !strings.Contains(err.Error(), `"foo"`) || !strings.Contains(err.Error(), `"bar"`) {
 		t.Fatalf("err = %v, want to name BOTH unknown args foo and bar", err)
 	}
-	// The valid-target list is present (shll + roster, since allowShll=true).
+	// The valid-target list is present (shll + roster).
 	if !strings.Contains(err.Error(), "valid targets:") {
 		t.Errorf("err = %v, want to list valid targets", err)
 	}
 }
 
 func TestResolveTargets_EmptyArgs(t *testing.T) {
-	selected, self, aliased, err := resolveTargets(nil, true)
+	selected, self, aliased, err := resolveTargets(nil)
 	if err != nil {
 		t.Fatalf("resolveTargets(nil) err = %v, want nil", err)
 	}
@@ -236,20 +224,18 @@ func TestResolveTargets_EmptyArgs(t *testing.T) {
 // --- legacy alias rk → run-kit (change 9bak) ---
 
 func TestResolveTargets_LegacyAliasResolvesToCanonical(t *testing.T) {
-	// `rk` resolves to the canonical run-kit tool (for both update and install) and
+	// `rk` resolves to the canonical hexokit tool and
 	// is signalled via the aliased slice so the caller can print the rename notice.
-	for _, allowShll := range []bool{true, false} {
-		selected, _, aliased, err := resolveTargets([]string{"rk"}, allowShll)
-		if err != nil {
-			t.Fatalf("resolveTargets([rk], allowShll=%v) err = %v, want nil", allowShll, err)
-		}
-		got := toolNames(selected)
-		if len(got) != 1 || got[0] != "hexokit" {
-			t.Fatalf("resolveTargets([rk]) selected = %v, want [hexokit]", got)
-		}
-		if len(aliased) != 1 || aliased[0] != "rk" {
-			t.Fatalf("resolveTargets([rk]) aliased = %v, want [rk]", aliased)
-		}
+	selected, _, aliased, err := resolveTargets([]string{"rk"})
+	if err != nil {
+		t.Fatalf("resolveTargets([rk]) err = %v, want nil", err)
+	}
+	got := toolNames(selected)
+	if len(got) != 1 || got[0] != "hexokit" {
+		t.Fatalf("resolveTargets([rk]) selected = %v, want [hexokit]", got)
+	}
+	if len(aliased) != 1 || aliased[0] != "rk" {
+		t.Fatalf("resolveTargets([rk]) aliased = %v, want [rk]", aliased)
 	}
 }
 
@@ -257,7 +243,7 @@ func TestResolveTargets_RepeatedAliasRecordedOnce(t *testing.T) {
 	// Args form a SET: a repeated alias token (`rk rk`) resolves to a single
 	// canonical selection AND is recorded once in aliased, so the caller prints one
 	// rename notice (the once-per-run notice contract) — not one per occurrence.
-	selected, _, aliased, err := resolveTargets([]string{"rk", "rk"}, true)
+	selected, _, aliased, err := resolveTargets([]string{"rk", "rk"})
 	if err != nil {
 		t.Fatalf("resolveTargets([rk rk]) err = %v, want nil", err)
 	}
@@ -273,7 +259,7 @@ func TestResolveTargets_RepeatedAliasRecordedOnce(t *testing.T) {
 func TestResolveTargets_ValidTargetsListsCanonicalOnly(t *testing.T) {
 	// The unknown-target diagnostic lists the canonical `run-kit`, never the legacy
 	// alias `rk`.
-	_, _, _, err := resolveTargets([]string{"nope"}, true)
+	_, _, _, err := resolveTargets([]string{"nope"})
 	if err == nil {
 		t.Fatal("resolveTargets with unknown arg should error")
 	}
@@ -337,22 +323,19 @@ func TestRosterHexokitEntry(t *testing.T) {
 }
 
 func TestResolveTargets_RunKitAliasResolvesToHexokit(t *testing.T) {
-	// The prior canonical name `run-kit` is now a legacy alias of hexokit, on both
-	// update and install, and is recorded for the rename notice.
-	for _, allowShll := range []bool{true, false} {
-		selected, _, aliased, err := resolveTargets([]string{"run-kit"}, allowShll)
-		if err != nil {
-			t.Fatalf("resolveTargets([run-kit], allowShll=%v) err = %v, want nil", allowShll, err)
-		}
-		if got := toolNames(selected); len(got) != 1 || got[0] != "hexokit" {
-			t.Fatalf("resolveTargets([run-kit]) selected = %v, want [hexokit]", got)
-		}
-		if len(aliased) != 1 || aliased[0] != "run-kit" {
-			t.Fatalf("resolveTargets([run-kit]) aliased = %v, want [run-kit]", aliased)
-		}
+	// The legacy alias `run-kit` resolves to hexokit and is recorded for the rename notice.
+	selected, _, aliased, err := resolveTargets([]string{"run-kit"})
+	if err != nil {
+		t.Fatalf("resolveTargets([run-kit]) err = %v, want nil", err)
+	}
+	if got := toolNames(selected); len(got) != 1 || got[0] != "hexokit" {
+		t.Fatalf("resolveTargets([run-kit]) selected = %v, want [hexokit]", got)
+	}
+	if len(aliased) != 1 || aliased[0] != "run-kit" {
+		t.Fatalf("resolveTargets([run-kit]) aliased = %v, want [run-kit]", aliased)
 	}
 	// Both aliases together still select hexokit once and print one notice each.
-	selected, _, aliased, err := resolveTargets([]string{"run-kit", "rk"}, true)
+	selected, _, aliased, err = resolveTargets([]string{"run-kit", "rk"})
 	if err != nil {
 		t.Fatalf("resolveTargets([run-kit rk]) err = %v", err)
 	}
@@ -399,17 +382,16 @@ func TestRosterGigEntry(t *testing.T) {
 	}
 }
 
-// TestResolveTargets_GigIsValidTarget: `shll install gig` / `shll update gig`
-// resolve, and the valid-targets diagnostic lists gig after fab-kit.
+// TestResolveTargets_GigIsValidTarget checks that update resolves and lists gig.
 func TestResolveTargets_GigIsValidTarget(t *testing.T) {
-	selected, _, _, err := resolveTargets([]string{"gig"}, false)
+	selected, _, _, err := resolveTargets([]string{"gig"})
 	if err != nil {
 		t.Fatalf("resolveTargets(gig) err = %v, want nil", err)
 	}
 	if got := toolNames(selected); len(got) != 1 || got[0] != "gig" {
 		t.Fatalf("selected = %v, want [gig]", got)
 	}
-	if got := validTargets(true); !strings.Contains(got, "fab-kit, gig, wt") {
+	if got := validTargets(); !strings.Contains(got, "fab-kit, gig, wt") {
 		t.Errorf("validTargets = %q, want gig between fab-kit and wt", got)
 	}
 }
@@ -427,14 +409,12 @@ func TestLongHelp_RosterListsIncludeGig(t *testing.T) {
 	}{
 		{"install", newInstallCmd().Long, []string{
 			"(`hexokit`, `rk-desktop`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`)",
-			"(valid targets: hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop;",
 		}},
 		{"update", newUpdateCmd().Long, []string{
 			"(valid targets: shll, hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop;",
 		}},
 		{"uninstall", newUninstallCmd().Long, []string{
 			"(`hexokit`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`)",
-			"(valid targets: shll, hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop;",
 		}},
 	}
 	for _, c := range cases {

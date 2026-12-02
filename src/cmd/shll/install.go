@@ -13,9 +13,11 @@ import (
 	"github.com/sahil87/shll/internal/proc"
 )
 
+const installToolNamesRejected = "shll install: tool names are no longer accepted — the toolkit installs as a whole; run 'shll install'"
+
 func newInstallCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "install [tool...]",
+		Use:   "install",
 		Short: "brew install every shll tool that isn't already installed",
 		Long: `Install every roster tool that isn't already installed.
 
@@ -23,21 +25,14 @@ shll install iterates the roster (` + "`hexokit`, `rk-desktop`, `fab-kit`, `gig`
 Brew-managed tools install via ` + "`brew install sahil87/tap/<formula>`" + `;
 rk-desktop is not a brew formula — it delegates to ` + "`rk desktop install`" + `
 (managed by hexokit, so it is actionable only when ` + "`rk`" + ` is installed
-and the platform supports it; otherwise it is skipped with a note, never a
-failure — on a targeted ` + "`shll install rk-desktop`" + ` the refusal is
-printed explicitly). Tools that are already installed are skipped silently —
+and the platform supports it; otherwise it is skipped with a note).
+Tools that are already installed are skipped silently —
 the command is idempotent and safe to re-run. Brew's progress output streams
 directly to your terminal. If a step goes quiet for 30s (typically a slow or
 stalled download inside brew), shll prints a still-waiting line to stderr and
 keeps waiting, backing off between repeats; it never imposes a deadline on brew.
 
-With no arguments, shll install processes the whole roster as above. Pass one or
-more tool names to install only that subset (valid targets: hexokit, rk-desktop,
-fab-kit, gig, wt, idea, tu, hop; the legacy aliases ` + "`rk`" + ` and ` + "`run-kit`" + ` resolve to hexokit) — e.g.
-` + "`shll install hop wt`" + `. The subset is processed in roster order
-regardless of the order given; an unknown name is a hard error. Unlike
-` + "`shll update`" + `, ` + "`shll`" + ` itself is NOT a valid install target — you cannot
-brew-install the running orchestrator.
+Run shll install again to repair missing tools in an existing toolkit installation.
 
 By default, shll install records per-formula Homebrew trust before each install —
 it runs ` + "`brew trust --formula sahil87/tap/<formula>`" + ` for each tool in the
@@ -126,13 +121,6 @@ const noAgentSetupFlagUsage = "skip the automatic agent-setup step at the end of
 // attempt rather than aborting — and does NOT set the run's failure flag (the
 // install's own exit code is the authority).
 //
-// args are the positional tool-name targets. Empty args = the whole-roster run
-// (unchanged behavior). One or more args restrict the run to that validated subset
-// (valid targets: the Roster names ONLY — shll is rejected, since the running
-// orchestrator cannot be brew-installed). An unknown name is a hard error reported
-// before any work; a named tool that is already installed is filtered out of the
-// install set (the idempotent skip, same as the whole-roster behavior).
-//
 // env is the environment lookup threaded into the post-install setup steps
 // (runPostInstallSetup): the shell-setup gate (resolveWiringFact), the shell/rc
 // resolution for the auto-run, and agent-setup's skill-target derivation.
@@ -147,14 +135,8 @@ func runInstall(ctx context.Context, env func(string) string, stdout, stderr io.
 		ctx = context.Background()
 	}
 
-	// Resolve the subset UP FRONT — before hasBrew and any probe — so an unknown
-	// target (including `shll`, which is rejected here) fails loudly with no brew
-	// side effect. allowShll=false: shll is not a valid install target. Empty args
-	// yields an empty selection and the whole-roster walk below.
-	subset := len(args) > 0
-	selected, _, aliased, err := resolveTargets(args, false)
-	if err != nil {
-		fmt.Fprintf(stderr, "shll install: %v\n", err)
+	if len(args) > 0 {
+		fmt.Fprintln(stderr, installToolNamesRejected)
 		return errSilent
 	}
 
@@ -163,40 +145,18 @@ func runInstall(ctx context.Context, env func(string) string, stdout, stderr io.
 		return errSilent
 	}
 
-	// Legacy-alias notice (e.g. `shll install run-kit` → hexokit), before any roster
-	// framing. Shared wording with `shll update` via printAliasNotices.
-	printAliasNotices(stdout, aliased)
-
-	// shll-first informational line: shll is the manager-member of the toolkit and
-	// is always already present (it is the running orchestrator), so it leads the
-	// output for family-discoverability — but it is INFORMATIONAL only, never a
-	// `brew install` action (you cannot brew-install the running binary; shll is
-	// also rejected as an explicit install target above). Printed once, before any
-	// roster framing, on every path that reaches the install decision (nothing-to-
-	// do, dry-run preview, and the install loop).
+	// The running shll binary is already present. Report it before the roster.
 	fmt.Fprintln(stdout, shllSelfInstallNote)
-
-	// The roster to consider: the full Roster for a whole-roster run, or just the
-	// named subset (in roster order — resolveTargets returns selected in roster
-	// order) for a subset run.
-	consider := Roster
-	if subset {
-		consider = selected
-	}
 
 	// Collect the tools that are ACTIONABLE (not yet present), keyed by the
 	// install dispatch each will take. Brew-managed tools probe via
 	// `brew list --versions`; delegated (non-brew) tools via their Probe spec
 	// (rk-desktop's `rk desktop status`). A delegated tool whose probe invocation
-	// itself is REFUSED by the platform (run-kit's errDesktopMacOnly) is never
-	// actionable: on a whole-roster run it is a skip-with-note (exit unaffected);
-	// on a targeted run the refusal is named explicitly — neither is a failure.
-	// The probes are reads, so they run in dry-run too — only the writes are
-	// skipped. A named-but-already-installed target is filtered out here
-	// (idempotent skip).
+	// itself is refused by the platform is skipped with a note. The probes
+	// run in dry-run too so the preview lists only missing tools.
 	var missingBrew, missingDelegated []Tool
 	var skippedNotes []string
-	for _, t := range consider {
+	for _, t := range Roster {
 		if !t.brewManaged() {
 			state, note := delegatedInstallState(ctx, t)
 			switch state {
@@ -239,7 +199,7 @@ func runInstall(ctx context.Context, env func(string) string, stdout, stderr io.
 
 	// Dry-run: the probes have run (reads); now preview the exact commands the real
 	// run WOULD execute and exit 0 with NO write. The preview lists only the missing
-	// subset (actionable tools), in roster order.
+	// tools, in roster order.
 	if dryRun {
 		rows := make([]previewRow, 0, len(missingBrew)+len(missingDelegated))
 		for _, t := range missingBrew {
@@ -340,22 +300,20 @@ func runInstall(ctx context.Context, env func(string) string, stdout, stderr io.
 
 	// Delegated (non-brew) phase: after every brew install, so a delegated tool's
 	// runtime prerequisite (hexokit for rk-desktop) is freshly installed when the
-	// delegation runs. Per tool, RE-PROBE first: on a whole-roster run a failed
+	// delegation runs. Per tool, re-probe first: a failed
 	// prerequisite install (e.g. hexokit failed above) cascades to a skip-with-note
 	// rather than a doomed delegation attempt; the same re-probe also catches a
 	// platform that refuses only at install time. A refusal/unsuccessful probe is
 	// never a failure; the delegation's own non-zero exit IS. Skip notes print
 	// inline, before the next tool's header.
 	for _, t := range missingDelegated {
-		if !subset {
-			state, note := delegatedInstallState(ctx, t)
-			if state != delegatedAbsent {
-				if pos > 0 {
-					fmt.Fprintln(stdout)
-				}
-				fmt.Fprintln(stdout, note)
-				continue
+		state, note := delegatedInstallState(ctx, t)
+		if state != delegatedAbsent {
+			if pos > 0 {
+				fmt.Fprintln(stdout)
 			}
+			fmt.Fprintln(stdout, note)
+			continue
 		}
 		installHeader(t.Name)
 		code, err := runChild(t.Install...)
@@ -395,7 +353,7 @@ func runInstall(ctx context.Context, env func(string) string, stdout, stderr io.
 	// `color` decision. The steps are best-effort: a failure warns to stderr and
 	// falls back to that step's nudge line — the install's own exit code (anyFailed)
 	// stays the sole authority. Never reached by the dry-run / brew-missing /
-	// unknown-target early returns above, so the write steps cannot fire on a
+	// positional-argument rejection above, so the write steps cannot fire on a
 	// preview run.
 	runPostInstallSetup(ctx, env, stdout, stderr, color, noShellSetup, noAgentSetup)
 
@@ -419,10 +377,7 @@ func runInstall(ctx context.Context, env func(string) string, stdout, stderr io.
 //   - exit 0 → the `Installed:` line decides: delegatedAbsent (actionable) or
 //     delegatedPresent (idempotent skip).
 //
-// The note embeds the tool name and cause so whole-roster runs read as a
-// skip-with-note (exit unaffected) while a targeted run surfaces the same text
-// as its explicit answer. Constitution V — graceful degradation; Constitution
-// I — via internal/proc.
+// The note identifies the tool and the reason it was skipped.
 func delegatedInstallState(ctx context.Context, t Tool) (state delegatedState, note string) {
 	stdout, stderrOut, code, err := proc.RunCaptured(ctx, t.Probe.Argv[0], t.Probe.Argv[1:]...)
 	if err != nil {
@@ -567,7 +522,7 @@ const (
 // the reminder alone; a machine that needed nothing prints no header at all. A
 // blank line precedes the block (the existing section-spacing rule) and the arrow
 // glyph degrades via arrow(color). Never called on the dry-run / brew-missing /
-// unknown-target paths (the call sites return before the outcome).
+// positional-argument rejection (the call sites return before the outcome).
 func runPostInstallSetup(ctx context.Context, env func(string) string, stdout, stderr io.Writer, color, noShellSetup, noAgentSetup bool) {
 	glyph := arrow(color)
 	var lines []string

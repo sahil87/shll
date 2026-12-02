@@ -8,7 +8,7 @@ import (
 
 // formulaPrefix is the brew tap qualifier used for every roster formula. Named
 // constant per code-quality.md (no magic strings).
-const formulaPrefix = "sahil87/tap/"
+const formulaPrefix = tapName + "/"
 
 // tapName is the Homebrew tap itself — the argument to `brew trust --tap`.
 // Distinct from formulaPrefix (`sahil87/tap/`, with the trailing slash used to
@@ -170,8 +170,8 @@ const githubOrgBase = "https://github.com/sahil87/"
 const shellPlaceholder = "<shell>"
 
 // legacyAliases maps a prior tool token to its current canonical Roster name.
-// It is consulted by resolveTargets (before rosterHas) so `shll update rk` /
-// `shll install run-kit` keep working after the rk→run-kit→hexokit renames —
+// It is consulted by resolveTargets (before rosterHas) so `shll update rk` and
+// `shll update run-kit` keep working after the rk→run-kit→hexokit renames —
 // muscle memory and existing scripts resolve to the canonical tool, and the caller
 // prints a one-line notice. Aliases NEVER appear in the valid-targets error
 // diagnostic (that lists canonical names only). Retire an entry when the alias is
@@ -184,8 +184,7 @@ var legacyAliases = map[string]string{"rk": "hexokit", "run-kit": "hexokit"}
 const aliasNoticeFmt = "note: %s is now %s"
 
 // printAliasNotices writes one aliasNoticeFmt line per legacy alias the user
-// passed (in the order resolveTargets recorded them). Shared by `shll update` and
-// `shll install` so the notice wording is single-sourced. A nil/empty slice prints
+// passed (in the order resolveTargets recorded them). A nil/empty slice prints
 // nothing. IO is the caller's concern (resolveTargets stays IO-free).
 //
 // resolveTargets already de-duplicates aliased at its source (set semantics) and
@@ -286,14 +285,12 @@ func shllSelfVersion() string {
 	return normalizeVersion(version)
 }
 
-// resolveTargets maps the positional tool-name args of `shll update`/`shll install`
-// to the work set, single-sourced with Roster so the valid-name list cannot drift
-// between the two commands. It performs NAME validation only — it does not consult
+// resolveTargets maps positional tool names to a work set, using Roster for
+// the valid-name list. It performs NAME validation only — it does not consult
 // brew (install-status is layered on by the caller after probing, where brew facts
 // already exist), so it makes no subprocess calls and is trivially unit-testable.
 //
-// Valid targets are the Roster names, plus shllTargetToken when allowShll is true
-// (`update` passes true; `install` passes false — shll is not installable), plus the
+// Valid targets are the Roster names, shllTargetToken, and the
 // legacyAliases keys (e.g. `run-kit` → `hexokit`), which resolve to their canonical
 // Roster tool. The args form a SET, not a sequence: selected Tools are returned in
 // Roster order regardless of the order they were supplied, and
@@ -308,12 +305,12 @@ func shllSelfVersion() string {
 // valid-targets list shows CANONICAL names only — legacy aliases are accepted but
 // never advertised. A zero-length args slice yields an empty selection,
 // selfSelected=false, and no aliases (the caller keeps its whole-roster path).
-func resolveTargets(args []string, allowShll bool) (selected []Tool, selfSelected bool, aliased []string, err error) {
+func resolveTargets(args []string) (selected []Tool, selfSelected bool, aliased []string, err error) {
 	// Validate every arg up front; collect unknowns so all are reported at once.
 	var unknown []string
 	wanted := make(map[string]bool, len(args))
 	for _, a := range args {
-		if allowShll && a == shllTargetToken {
+		if a == shllTargetToken {
 			selfSelected = true
 			continue
 		}
@@ -339,7 +336,7 @@ func resolveTargets(args []string, allowShll bool) (selected []Tool, selfSelecte
 	}
 	if len(unknown) > 0 {
 		return nil, false, nil, fmt.Errorf("unknown target%s %s (valid targets: %s)",
-			plural(len(unknown)), quoteJoin(unknown), validTargets(allowShll))
+			plural(len(unknown)), quoteJoin(unknown), validTargets())
 	}
 
 	// Return the selected Tools in Roster order (not arg order) so the subset is
@@ -374,13 +371,11 @@ func rosterTool(name string) (Tool, bool) {
 }
 
 // validTargets returns the comma-separated list of valid target names for an error
-// message — the Roster names, prefixed with shll when allowShll. Derived from the
+// message — the Roster names, prefixed with shll. Derived from the
 // live Roster so it stays in sync.
-func validTargets(allowShll bool) string {
-	names := make([]string, 0, len(Roster)+1)
-	if allowShll {
-		names = append(names, shllTargetToken)
-	}
+func validTargets() string {
+	names := make([]string, 1, len(Roster)+1)
+	names[0] = shllTargetToken
 	for _, t := range Roster {
 		names = append(names, t.Name)
 	}

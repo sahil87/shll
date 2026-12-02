@@ -9,6 +9,7 @@ on:
     paths:
       - scripts/install.sh
       - scripts/test-install-rc.sh
+      - scripts/test-install-trust.sh
       - .github/workflows/installer.yml
   push:
     branches:
@@ -16,6 +17,7 @@ on:
     paths:
       - scripts/install.sh
       - scripts/test-install-rc.sh
+      - scripts/test-install-trust.sh
       - .github/workflows/installer.yml
   workflow_dispatch:
 
@@ -45,7 +47,7 @@ jobs:
 
       - name: shellcheck
         if: runner.os == 'Linux'
-        run: shellcheck -s sh -S warning scripts/install.sh scripts/test-install-rc.sh
+        run: shellcheck -s sh -S warning scripts/install.sh scripts/test-install-rc.sh scripts/test-install-trust.sh
 
       - name: rc-file tests (sh)
         run: sh scripts/test-install-rc.sh
@@ -53,6 +55,9 @@ jobs:
       - name: rc-file tests (dash)
         if: runner.os == 'Linux'
         run: TEST_SH=dash sh scripts/test-install-rc.sh
+
+      - name: Bootstrap dependency lookup tests
+        run: sh scripts/test-install-trust.sh
 
   # End-to-end: the fresh-machine path. Both runner images ship Homebrew but
   # keep the install off a bare PATH, so hiding it makes the script take its
@@ -86,7 +91,7 @@ jobs:
         run: |
           env -i HOME="$HOME" USER="$USER" TERM=dumb SHELL=/bin/zsh \
             PATH=/usr/bin:/bin:/usr/sbin:/sbin \
-            sh scripts/install.sh hexokit --no-agent-setup
+            sh scripts/install.sh --no-agent-setup
 
       - name: Startup files after install
         run: |
