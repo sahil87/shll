@@ -8,8 +8,8 @@ progress:
     intake: done
     apply: done
     review: done
-    hydrate: active
-    ship: pending
+    hydrate: done
+    ship: active
     review-pr: pending
 plan:
     generated: true
@@ -32,23 +32,25 @@ stage_metrics:
     intake: {started_at: "2026-12-02T20:08:46Z", driver: fab-new, iterations: 1, completed_at: "2026-12-02T20:15:36Z"}
     apply: {started_at: "2026-12-02T20:15:36Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-02T20:36:20Z"}
     review: {started_at: "2026-12-02T20:36:20Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-02T20:42:01Z"}
-    hydrate: {started_at: "2026-12-02T20:42:01Z", driver: fab-fff, iterations: 1}
+    hydrate: {started_at: "2026-12-02T20:42:01Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-02T20:43:57Z"}
+    ship: {started_at: "2026-12-02T20:43:57Z", driver: fab-fff, iterations: 1}
 prs: []
 base_branch: main
 true_impact:
-    added: 0
-    deleted: 0
-    net: 0
+    added: 919
+    deleted: 65
+    net: 854
     excluding:
-        added: 0
-        deleted: 0
-        net: 0
+        added: 378
+        deleted: 62
+        net: 316
     tests:
         added: 0
         deleted: 0
         net: 0
-    computed_at: "2026-12-02T20:36:20Z"
-    computed_at_stage: apply
+    computed_at: "2026-12-02T20:43:57Z"
+    computed_at_stage: hydrate
+summary: 'Installer Linux preflight: auto-installs Homebrew''s apt prerequisites under passwordless sudo (else one apt line), stops before Homebrew without passwordless sudo naming both ways out (never prompts), no tmux probe on Linux; Debian 12 CI job'
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-02T20:42:01Z
+last_updated: 2026-12-02T20:43:57Z
