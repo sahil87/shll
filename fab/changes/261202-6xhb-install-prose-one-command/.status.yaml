@@ -9,7 +9,7 @@ progress:
     apply: done
     review: done
     hydrate: done
-    ship: active
+    ship: done
     review-pr: pending
 plan:
     generated: true
@@ -33,14 +33,15 @@ stage_metrics:
     apply: {started_at: "2026-12-02T06:48:26Z", driver: fab-fff, iterations: 3, completed_at: "2026-12-02T06:48:33Z"}
     review: {started_at: "2026-12-02T06:48:33Z", driver: fab-fff, iterations: 3, completed_at: "2026-12-02T06:49:45Z"}
     hydrate: {started_at: "2026-12-02T06:49:45Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-02T06:50:23Z"}
-    ship: {started_at: "2026-12-02T06:50:23Z", driver: fab-fff, iterations: 1}
-prs: []
+    ship: {started_at: "2026-12-02T06:50:23Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-02T06:50:59Z"}
+prs:
+    - https://github.com/sahil87/shll/pull/111
 change_type_source: explicit
 base_branch: main
 true_impact:
-    added: 340
-    deleted: 18
-    net: 322
+    added: 355
+    deleted: 22
+    net: 333
     excluding:
         added: 9
         deleted: 9
@@ -49,9 +50,9 @@ true_impact:
         added: 0
         deleted: 0
         net: 0
-    computed_at: "2026-12-02T06:50:23Z"
-    computed_at_stage: hydrate
+    computed_at: "2026-12-02T06:50:59Z"
+    computed_at_stage: ship
 summary: Install prose teaches one command for the whole toolkit; hexokit.com product-first default dropped from memory
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-02T06:50:23Z
+last_updated: 2026-12-02T06:50:59Z
