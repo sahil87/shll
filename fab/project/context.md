@@ -39,7 +39,7 @@ shll/
 | Command | Purpose |
 |---------|---------|
 | `shll update` | Run `brew update` once, self-upgrade shll, then delegate to each installed tool's own `update` (with `--skip-brew-update` when supported) — falling back to `brew upgrade sahil87/tap/<formula>` only for a tool with no `update` subcommand |
-| `shll shell-init <shell>` | Concatenate the shell-init output of all shll tools that expose one (today: `tu shell-init`, `hop shell-init`, `wt shell-init`) |
+| `shll shell-init <shell>` | Concatenate the shell-init output of all shll tools that expose one (today: `hexokit shell-init`, `wt shell-init`, `tu shell-init`, `hop shell-init`) |
 | `shll version` | Print versions of `shll` itself and every installed shll tool |
 
 ## Tool roster (hardcoded, see Constitution III)
@@ -48,7 +48,7 @@ shll/
 |------|--------------|---------------|---------------------------------|
 | `fab-kit` | `sahil87/tap/fab-kit` | yes | no |
 | `gig` | `sahil87/tap/gig` | yes | no |
-| `rk` | `sahil87/tap/rk` | yes | no |
+| `hexokit` (`rk`) | `sahil87/tap/hexokit` | yes | yes (`shell-init`) |
 | `tu` | `sahil87/tap/tu` | yes | yes (`shell-init`) |
 | `hop` | `sahil87/tap/hop` | yes | yes (`shell-init`) |
 | `wt` | `sahil87/tap/wt` | yes | yes (`shell-init`) |

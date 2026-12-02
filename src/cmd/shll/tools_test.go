@@ -322,6 +322,9 @@ func TestRosterHexokitEntry(t *testing.T) {
 	if got := strings.Join(tool.Update, " "); got != "hexokit update" {
 		t.Errorf("hexokit Update = %q, want %q", got, "hexokit update")
 	}
+	if got, want := strings.Join(tool.ShellInit, " "), "hexokit shell-init "+shellPlaceholder; got != want {
+		t.Errorf("hexokit ShellInit = %q, want %q", got, want)
+	}
 	if tool.Repo != "hexokit" {
 		t.Errorf("hexokit Repo = %q, want %q", tool.Repo, "hexokit")
 	}

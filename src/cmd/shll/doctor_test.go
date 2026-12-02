@@ -275,13 +275,13 @@ func TestDoctor_UnwiredShellInitWarnsExitZero(t *testing.T) {
 		t.Fatalf("err = %v, want nil (WARN must not fail exit)", err)
 	}
 	out := stdout.String()
-	// wt/tu/hop ship shell-init → WARN when unwired; idea/run-kit/fab-kit → OK.
-	for _, name := range []string{"wt", "tu", "hop"} {
+	// hexokit/wt/tu/hop ship shell-init → WARN when unwired; idea/fab-kit/gig → OK.
+	for _, name := range []string{"hexokit", "wt", "tu", "hop"} {
 		if !lineHas(out, name, markerWarn) {
 			t.Errorf("%s not WARN when unwired:\n%s", name, out)
 		}
 	}
-	for _, name := range []string{"idea", "hexokit", "fab-kit"} {
+	for _, name := range []string{"idea", "fab-kit", "gig"} {
 		if lineHas(out, name, markerWarn) || lineHas(out, name, markerFail) {
 			t.Errorf("%s should be OK (no wiring check):\n%s", name, out)
 		}
@@ -305,7 +305,7 @@ func TestDoctor_CorruptBlockWarnsWithDistinctSuggestion(t *testing.T) {
 		t.Fatalf("err = %v, want nil (corrupt block is WARN, not FAIL)", err)
 	}
 	out := stdout.String()
-	for _, name := range []string{"wt", "tu", "hop"} {
+	for _, name := range []string{"hexokit", "wt", "tu", "hop"} {
 		if !lineHas(out, name, markerWarn) {
 			t.Errorf("%s not WARN on corrupt block:\n%s", name, out)
 		}
@@ -347,7 +347,7 @@ func TestDoctor_UnresolvableShellDegradesToWarn(t *testing.T) {
 		t.Fatalf("err = %v, want nil (degradation is WARN, not FAIL)", err)
 	}
 	out := stdout.String()
-	for _, name := range []string{"wt", "tu", "hop"} {
+	for _, name := range []string{"hexokit", "wt", "tu", "hop"} {
 		if !lineHas(out, name, markerWarn) {
 			t.Errorf("%s should WARN on unresolvable $SHELL:\n%s", name, out)
 		}
@@ -423,6 +423,16 @@ func TestDoctor_JSONShapeAndExit(t *testing.T) {
 		t.Errorf("tu.version = %q, want v1.2.3", tu.Version)
 	}
 
+	// hexokit ships shell-init (completion + tmux guard shim re-assert) →
+	// shell_init:true, so it gets the wiring check (WARN when unwired).
+	hexokit := by["hexokit"]
+	if !hexokit.ShellInit {
+		t.Errorf("hexokit.shell_init = false, want true (hexokit ships shell-init)")
+	}
+	if hexokit.Status != markerWarn || hexokit.Wired {
+		t.Errorf("hexokit json = %+v, want WARN/unwired", hexokit)
+	}
+
 	// idea ships no shell-init → shell_init:false, OK, no wiring concern.
 	idea := by["idea"]
 	if idea.ShellInit {
@@ -455,7 +465,7 @@ func TestDoctor_JSONAllOKExitZero(t *testing.T) {
 	}
 	// Wired shell-init tools report wired:true.
 	by := resultByTool(results)
-	for _, name := range []string{"wt", "tu", "hop"} {
+	for _, name := range []string{"hexokit", "wt", "tu", "hop"} {
 		if !by[name].Wired {
 			t.Errorf("%s.wired = false, want true (block present)", name)
 		}
