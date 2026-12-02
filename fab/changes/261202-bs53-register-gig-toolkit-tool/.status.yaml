@@ -9,7 +9,7 @@ progress:
     apply: done
     review: done
     hydrate: done
-    ship: active
+    ship: done
     review-pr: pending
 plan:
     generated: true
@@ -33,14 +33,15 @@ stage_metrics:
     apply: {started_at: "2026-12-02T05:54:16Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-02T05:55:20Z"}
     review: {started_at: "2026-12-02T05:55:20Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-02T05:59:02Z"}
     hydrate: {started_at: "2026-12-02T05:59:02Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-02T06:01:27Z"}
-    ship: {started_at: "2026-12-02T06:01:27Z", driver: fab-fff, iterations: 1}
-prs: []
+    ship: {started_at: "2026-12-02T06:01:27Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-02T06:01:51Z"}
+prs:
+    - https://github.com/sahil87/shll/pull/110
 change_type_source: explicit
 base_branch: main
 true_impact:
-    added: 647
-    deleted: 87
-    net: 560
+    added: 724
+    deleted: 133
+    net: 591
     excluding:
         added: 291
         deleted: 80
@@ -49,9 +50,9 @@ true_impact:
         added: 269
         deleted: 62
         net: 207
-    computed_at: "2026-12-02T06:01:27Z"
-    computed_at_stage: hydrate
+    computed_at: "2026-12-02T06:01:52Z"
+    computed_at_stage: ship
 summary: Registered gig as a brew-managed roster tool after fab-kit; install/update/skill/list/doctor/version/check-updates now cover it
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-02T06:01:27Z
+last_updated: 2026-12-02T06:01:52Z
