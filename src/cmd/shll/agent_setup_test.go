@@ -553,7 +553,7 @@ func TestAgentSetup_DescriptionWithinAgentSkillsCap(t *testing.T) {
 
 // TestAgentSetup_DescriptionCarriesGigWithinCap pins the 8-tool description
 // (change bs53): gig's clause is present, the compressed two-step pointer closes
-// the line, and the whole description stays within the 1024-byte cap.
+// the line (the 1024-byte cap itself is TestAgentSetup_DescriptionWithinAgentSkillsCap's).
 func TestAgentSetup_DescriptionCarriesGigWithinCap(t *testing.T) {
 	desc := agentSkillDescription()
 	if !strings.Contains(desc, "agent CLI roles and presets (gig)") {
@@ -562,9 +562,6 @@ func TestAgentSetup_DescriptionCarriesGigWithinCap(t *testing.T) {
 	const pointer = " Run `shll skill` to list the tools; read `shll skill <tool>` before using one."
 	if !strings.HasSuffix(desc, pointer) {
 		t.Errorf("description must end with the two-step pointer %q, got: %s", pointer, desc)
-	}
-	if len(desc) > agentSkillDescriptionMaxLen {
-		t.Errorf("description is %d bytes, over the %d cap", len(desc), agentSkillDescriptionMaxLen)
 	}
 }
 

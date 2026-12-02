@@ -410,3 +410,36 @@ func TestResolveTargets_GigIsValidTarget(t *testing.T) {
 		t.Errorf("validTargets = %q, want gig between fab-kit and wt", got)
 	}
 }
+
+// TestLongHelp_RosterListsIncludeGig pins every hand-written roster and
+// valid-target list in the install/update/uninstall Long help (change bs53):
+// each names gig between fab-kit and wt. Whitespace is collapsed first because
+// the lists wrap across lines.
+func TestLongHelp_RosterListsIncludeGig(t *testing.T) {
+	collapse := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	cases := []struct {
+		cmd  string
+		long string
+		want []string
+	}{
+		{"install", newInstallCmd().Long, []string{
+			"(`hexokit`, `rk-desktop`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`)",
+			"(valid targets: hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop;",
+		}},
+		{"update", newUpdateCmd().Long, []string{
+			"(valid targets: shll, hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop;",
+		}},
+		{"uninstall", newUninstallCmd().Long, []string{
+			"(`hexokit`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`)",
+			"(valid targets: shll, hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop;",
+		}},
+	}
+	for _, c := range cases {
+		long := collapse(c.long)
+		for _, w := range c.want {
+			if !strings.Contains(long, w) {
+				t.Errorf("%s Long help must contain %q, got:\n%s", c.cmd, w, long)
+			}
+		}
+	}
+}

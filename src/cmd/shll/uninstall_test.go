@@ -527,15 +527,6 @@ func TestUninstall_ShellHintScopedToRosterWide(t *testing.T) {
 
 // --- R14 (A-013a): a NAMED full-roster sweep counts as roster-wide and prints the hint ---
 
-// TestUninstallCmd_LongHelpListsGig: the uninstall Long text's hand-written
-// brew-managed roster list includes gig in roster position (change bs53).
-func TestUninstallCmd_LongHelpListsGig(t *testing.T) {
-	long := newUninstallCmd().Long
-	if !strings.Contains(long, "`hexokit`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`") {
-		t.Errorf("uninstall Long text must list the brew-managed roster incl. gig, got:\n%s", long)
-	}
-}
-
 func TestUninstall_NamedFullRosterSweepPrintsShellHint(t *testing.T) {
 	// All eight roster tools named explicitly (NOT the no-args case). hop is installed and
 	// shell-integrated. "Roster-wide" must key on coverage of the roster set, not !subset,
