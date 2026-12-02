@@ -100,8 +100,8 @@ All tests covering R1–R4 SHALL be written and committed before the implementat
 - [x] A-001 R1: `Roster` contains the gig entry with the specified fields in fourth position
 - [x] A-002 R2: install/update/skill/uninstall/list/doctor/version/check-updates cover gig via Roster; shell-init emits nothing for it
 - [x] A-003 R3: `agentSkillDescription()` ≤ 1024 bytes and contains the gig clause
-- [ ] A-004 R4: `install`, `update` and `uninstall` Long texts list gig in every roster and valid-target list — not met: the roster list at `src/cmd/shll/uninstall.go:94` has gig, but the same Long text's valid-targets list at `uninstall.go:102` still omits it
-- [ ] A-005 R5: Docs list gig in every roster enumeration; skill embed in sync — not met: `docs/site/install.md:49` still says "the other six roster tools" and the full-roster `shll version` example at `docs/site/workflows.md:68-77` has no gig row (skill embed is in sync)
+- [x] A-004 R4: `install`, `update` and `uninstall` Long texts list gig in every roster and valid-target list
+- [x] A-005 R5: Docs list gig in every roster enumeration; skill embed in sync
 
 ### Scenario Coverage
 
