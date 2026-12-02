@@ -212,10 +212,11 @@ apt_missing_prereqs() {
 
 # Install the given space-separated prerequisites. Only called when sudo is
 # passwordless. `apt-get update` first: fresh images can ship empty package
-# lists. Under `set -e` a failing apt run aborts with apt's own error.
+# lists. A failed update only warns (one broken third-party repo shouldn't
+# block it); under `set -e` a failing install aborts with apt's own error.
 install_apt_prereqs() {
     echo "Installing Homebrew's Linux prerequisites: sudo apt-get install -y $1"
-    sudo apt-get -qq update
+    sudo apt-get -qq update || echo "apt-get update failed — trying the install with the existing package lists." >&2
     # $1 is a package list: word-split on purpose.
     # shellcheck disable=SC2086
     sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y $1
@@ -229,7 +230,7 @@ sudo_ok() {
 }
 
 linuxbrew_prefix_writable() {
-    [ -d "$LINUXBREW_PREFIX" ] && [ -w "$LINUXBREW_PREFIX" ]
+    [ -d "$LINUXBREW_PREFIX" ] && [ -w "$LINUXBREW_PREFIX" ] && [ -x "$LINUXBREW_PREFIX" ]
 }
 
 # The sudo check's report entry: both ways out, with the exact commands. The
@@ -270,7 +271,7 @@ EOF
 #     LINUXBREW_PREFIX, so without passwordless sudo it dies with a bare
 #     "Insufficient permissions". Pass when `sudo -n true` works or the prefix
 #     already exists writable by the user; otherwise report both ways out and
-#     stop. Root is left to brew.sh, which refuses root with its own message.
+#     stop. Root skips the check: it can create the prefix itself.
 #
 # Fatality matrix:
 #   curl missing                       -> fatal (brew.sh and brew both need it)

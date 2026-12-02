@@ -159,39 +159,39 @@ subset install without hexokit doesn't need tmux.
 
 ### Functional Completeness
 
-- [ ] A-001 R1: On apt Linux without brew, missing prerequisites appear as one `sudo apt-get install -y …` line in the fixed order, replacing per-tool git/curl lines
-- [ ] A-002 R2: With `sudo -n true` succeeding, the script runs `apt-get update` + `apt-get install -y <missing>` via sudo, re-probes, and continues
-- [ ] A-003 R4: Without passwordless sudo and without a writable prefix, the script exits non-zero before brew.sh with both ways out and exact commands; it never runs `sudo -v`
-- [ ] A-004 R5: Linux preflight never mentions tmux
-- [ ] A-005 R6: Header and fatality-matrix comments match the implementation; the script still ends in `main "$@"`
-- [ ] A-006 R7: The new stub-based test cases exist and pass under sh and dash; shellcheck clean at warning level
-- [ ] A-007 R8: The installer workflow has a Debian 12 container job covering both scenarios
-- [ ] A-008 R9: README and docs/site describe the prerequisite and sudo behavior, conforming to the standards
+- [x] A-001 R1: On apt Linux without brew, missing prerequisites appear as one `sudo apt-get install -y …` line in the fixed order, replacing per-tool git/curl lines
+- [x] A-002 R2: With `sudo -n true` succeeding, the script runs `apt-get update` + `apt-get install -y <missing>` via sudo, re-probes, and continues
+- [x] A-003 R4: Without passwordless sudo and without a writable prefix, the script exits non-zero before brew.sh with both ways out and exact commands; it never runs `sudo -v`
+- [x] A-004 R5: Linux preflight never mentions tmux
+- [x] A-005 R6: Header and fatality-matrix comments match the implementation; the script still ends in `main "$@"`
+- [x] A-006 R7: The new stub-based test cases exist and pass under sh and dash; shellcheck clean at warning level
+- [x] A-007 R8: The installer workflow has a Debian 12 container job covering both scenarios
+- [x] A-008 R9: README and docs/site describe the prerequisite and sudo behavior, conforming to the standards
 
 ### Behavioral Correctness
 
-- [ ] A-009 R3: Missing git/curl without sudo stays fatal; missing build-essential/procps/file alone is warn-only; non-apt Linux and Linux-with-brew paths are unchanged
+- [x] A-009 R3: Missing git/curl without sudo stays fatal; missing build-essential/procps/file alone is warn-only; non-apt Linux and Linux-with-brew paths are unchanged
 
 ### Scenario Coverage
 
-- [ ] A-010 R4: Ubuntu VM with password sudo — non-interactive ssh run prints the early message and exits non-zero within seconds
-- [ ] A-011 R2: Ubuntu VM with passwordless sudo — run completes and `rk doctor` passes
+- [x] A-010 R4: Ubuntu VM with password sudo — non-interactive ssh run prints the early message and exits non-zero within seconds
+- [x] A-011 R2: Ubuntu VM with passwordless sudo — run completes and `rk doctor` passes
 
 ### Edge Cases & Error Handling
 
-- [ ] A-012 R4: A pre-created, user-writable `/home/linuxbrew/.linuxbrew` passes the sudo check without sudo; a root user skips the sudo check
-- [ ] A-013 R2: A failing apt run aborts the script with apt's error (no silent continue)
+- [x] A-012 R4: A pre-created, user-writable `/home/linuxbrew/.linuxbrew` passes the sudo check without sudo; a root user skips the sudo check
+- [x] A-013 R2: A failing apt run aborts the script with apt's error (no silent continue)
 
 ### Code Quality
 
-- [ ] A-014 Pattern consistency: New shell code follows the script's existing style (POSIX sh, functions only, stderr for problems, dash-safe)
-- [ ] A-015 No unnecessary duplication: git/curl probing is not duplicated between the apt and per-tool paths beyond what the report needs
-- [ ] A-016 Readability: `preflight()` stays readable — new logic lives in small named helpers, no god function
-- [ ] A-017 No magic strings: the Homebrew prefix and the prerequisite list are each defined once
+- [x] A-014 Pattern consistency: New shell code follows the script's existing style (POSIX sh, functions only, stderr for problems, dash-safe)
+- [x] A-015 No unnecessary duplication: git/curl probing is not duplicated between the apt and per-tool paths beyond what the report needs
+- [x] A-016 Readability: `preflight()` stays readable — new logic lives in small named helpers, no god function
+- [x] A-017 No magic strings: the Homebrew prefix and the prerequisite list are each defined once
 
 ### Security
 
-- [ ] A-018 R4: The suggested sudoers line uses a fixed dot-free filename, mode 0440, and tells the user how to remove it; the script itself never edits sudoers
+- [x] A-018 R4: The suggested sudoers line uses a fixed dot-free filename, mode 0440, and tells the user how to remove it; the script itself never edits sudoers
 
 ## Notes
 
@@ -199,11 +199,15 @@ subset install without hexokit doesn't need tmux.
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
 
+## Deletion Candidates
+
+- `.github/workflows/installer.yml` bootstrap-e2e step "Install zsh + tmux (Ubuntu)" — `tmux` in that apt line may now be redundant: Linux preflight no longer probes tmux, and the hexokit formula depends on tmux and installs brew's (the debian12 job proves it). Keep only if the e2e intentionally exercises an apt tmux alongside brew's.
+
 ## Assumptions
 
 | # | Grade | Decision | Rationale | Scores |
 |---|-------|----------|-----------|--------|
-| 1 | Confident | Root on Linux skips the sudo check (brew.sh refuses root with its own message) | Without the skip a root user would get a misleading "allow passwordless sudo" message | S:40 R:90 A:70 D:65 |
+| 1 | Confident | Root on Linux skips the sudo check | Root can create the prefix itself; without the skip a root user would get a misleading "allow passwordless sudo" message | S:40 R:90 A:70 D:65 |
 | 2 | Confident | Auto-install uses `sudo env DEBIAN_FRONTEND=noninteractive apt-get …` rather than `sudo VAR=… apt-get` | Command-line env assignment through sudo depends on sudoers SETENV; `env` works under any `ALL` rule | S:40 R:90 A:75 D:70 |
 | 3 | Confident | Prefix held in a top-level `LINUXBREW_PREFIX` variable assigned in the script (overrides any env value) | Tests repoint it after sourcing; no user-facing env surface | S:50 R:90 A:75 D:70 |
 | 4 | Confident | Tasks grouped into 5 file-scoped units (light lane) | Each is one focused session; the orchestrator holds the full context | S:60 R:90 A:80 D:70 |

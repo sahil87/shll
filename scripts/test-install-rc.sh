@@ -1,8 +1,11 @@
 #!/bin/sh
-# Tests scripts/install.sh's persistence of brew's shellenv line
-# (persist_brew_shellenv) — the fix for "zsh: command not found: shll" in every
-# new shell after a fresh-Homebrew bootstrap, placed so it never jumps ahead
-# of run-kit's tmux guard shims ("rk doctor: [FAIL] tmux-guard shim").
+# Tests scripts/install.sh's functions:
+#   - persist_brew_shellenv — the brew shellenv line, the fix for "zsh: command
+#     not found: shll" in every new shell after a fresh-Homebrew bootstrap,
+#     placed so it never jumps ahead of run-kit's tmux guard shims ("rk
+#     doctor: [FAIL] tmux-guard shim");
+#   - preflight on Linux before Homebrew — the apt prerequisites, the sudo
+#     check and the absent tmux probe, under stub commands on a scratch PATH.
 #
 # Portable POSIX sh, no GNU-only tools, so it runs unchanged on macOS (BSD
 # userland, /bin/sh = bash 3.2) and Linux (dash). Needs a real brew somewhere

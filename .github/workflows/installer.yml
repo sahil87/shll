@@ -27,8 +27,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Unit-level: persist_brew_shellenv's rc-file edits under each platform's
-  # own /bin/sh and userland (dash + GNU on Ubuntu, bash 3.2 + BSD on macOS).
+  # Unit-level: persist_brew_shellenv's rc-file edits and the (stubbed) Linux
+  # preflight under each platform's own /bin/sh and userland (dash + GNU on
+  # Ubuntu, bash 3.2 + BSD on macOS).
   rc-file:
     strategy:
       fail-fast: false
