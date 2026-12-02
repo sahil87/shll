@@ -27,8 +27,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Unit-level: persist_brew_shellenv's rc-file edits under each platform's
-  # own /bin/sh and userland (dash + GNU on Ubuntu, bash 3.2 + BSD on macOS).
+  # Unit-level: persist_brew_shellenv's rc-file edits and the (stubbed) Linux
+  # preflight under each platform's own /bin/sh and userland (dash + GNU on
+  # Ubuntu, bash 3.2 + BSD on macOS).
   rc-file:
     strategy:
       fail-fast: false
@@ -108,3 +109,67 @@ jobs:
           fi
           echo "$out" | grep -q '/bin/shll$' || { echo "::error::shll not on PATH in a new shell"; exit 1; }
           echo "$out" | grep -q '/bin/rk$'   || { echo "::error::rk not on PATH in a new shell"; exit 1; }
+
+  # Debian 12: the common distro whose fresh image really lacks Homebrew's
+  # Linux prerequisites (no curl, procps, file, build-essential or git), and
+  # whose apt tmux (3.3a) is too old for HexoKit. Runs the installer in a
+  # debian:12 container as a non-root user: first without sudo rights (it must
+  # stop at once, naming both ways out), then with passwordless sudo (it must
+  # install the prerequisites itself and finish, with tmux coming from brew).
+  debian12:
+    runs-on: ubuntu-latest
+    container: debian:12
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      # Only what the test harness needs — sudo itself and zsh for the
+      # new-terminal check. Homebrew's prerequisites are left for the
+      # installer.
+      - name: Create a non-root user (sudo and zsh only)
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq sudo zsh
+          useradd -m -s /bin/zsh tester
+          cp scripts/install.sh /tmp/install.sh
+          chmod 644 /tmp/install.sh
+
+      - name: Without sudo rights it stops before Homebrew, naming both ways out
+        run: |
+          set +e
+          sudo -u tester env -i HOME=/home/tester USER=tester SHELL=/bin/zsh TERM=dumb \
+            PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+            timeout 60 sh /tmp/install.sh hexokit --no-agent-setup >/tmp/out 2>&1
+          rc=$?
+          set -e
+          cat /tmp/out
+          [ "$rc" -ne 0 ] && [ "$rc" -ne 124 ] || { echo "::error::expected a quick non-zero exit, got $rc"; exit 1; }
+          grep -q 'fix: sudo apt-get install -y build-essential procps file git curl' /tmp/out ||
+            { echo "::error::no apt prerequisites line"; exit 1; }
+          grep -q 'sudo tee /etc/sudoers.d/hexokit-install' /tmp/out ||
+            { echo "::error::passwordless-sudo way out missing"; exit 1; }
+          grep -q 'sudo mkdir -p /home/linuxbrew/.linuxbrew' /tmp/out ||
+            { echo "::error::pre-create-prefix way out missing"; exit 1; }
+          if grep -qi tmux /tmp/out; then echo "::error::Linux preflight mentioned tmux"; exit 1; fi
+          [ ! -e /home/linuxbrew ] || { echo "::error::Homebrew's installer ran"; exit 1; }
+
+      - name: With passwordless sudo it installs the prerequisites and finishes
+        run: |
+          echo 'tester ALL=(ALL) NOPASSWD: ALL' >/etc/sudoers.d/tester
+          chmod 0440 /etc/sudoers.d/tester
+          sudo -u tester env -i HOME=/home/tester USER=tester SHELL=/bin/zsh TERM=dumb \
+            PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+            sh /tmp/install.sh hexokit --no-agent-setup
+
+      - name: A new terminal resolves rk, and tmux is brew's (not apt's 3.3a)
+        run: |
+          out=$(sudo -u tester env -i HOME=/home/tester USER=tester SHELL=/bin/zsh TERM=dumb \
+            PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+            zsh -i -c 'command -v rk tmux && tmux -V' 2>&1 </dev/null)
+          echo "$out"
+          if echo "$out" | grep -q 'command not found'; then
+            echo "::error::a new shell hit 'command not found'"; exit 1
+          fi
+          echo "$out" | grep -q '/bin/rk$' || { echo "::error::rk not on PATH in a new shell"; exit 1; }
+          echo "$out" | grep -q '^/home/linuxbrew/.linuxbrew/bin/tmux$' ||
+            { echo "::error::tmux does not resolve to brew's"; exit 1; }
+          if echo "$out" | grep -qx 'tmux 3.3a'; then echo "::error::apt's tmux 3.3a"; exit 1; fi

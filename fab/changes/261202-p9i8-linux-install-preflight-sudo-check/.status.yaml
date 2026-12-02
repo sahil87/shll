@@ -1,0 +1,57 @@
+id: p9i8
+name: 261202-p9i8-linux-install-preflight-sudo-check
+created: 2026-12-02T20:08:46Z
+created_by: sahil87
+change_type: fix
+issues: []
+progress:
+    intake: done
+    apply: done
+    review: done
+    hydrate: done
+    ship: done
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 5
+    acceptance_count: 18
+    acceptance_completed: 18
+confidence:
+    certain: 4
+    confident: 9
+    tentative: 0
+    unresolved: 0
+    score: 3.9
+    fuzzy: true
+    dimensions:
+        signal: 70.0
+        reversibility: 86.2
+        competence: 80.0
+        disambiguation: 72.7
+stage_metrics:
+    intake: {started_at: "2026-12-02T20:08:46Z", driver: fab-new, iterations: 1, completed_at: "2026-12-02T20:15:36Z"}
+    apply: {started_at: "2026-12-02T20:15:36Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-02T20:36:20Z"}
+    review: {started_at: "2026-12-02T20:36:20Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-02T20:42:01Z"}
+    hydrate: {started_at: "2026-12-02T20:42:01Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-02T20:43:57Z"}
+    ship: {started_at: "2026-12-02T20:43:57Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-02T20:44:32Z"}
+prs:
+    - https://github.com/sahil87/shll/pull/116
+base_branch: main
+true_impact:
+    added: 995
+    deleted: 84
+    net: 911
+    excluding:
+        added: 378
+        deleted: 62
+        net: 316
+    tests:
+        added: 0
+        deleted: 0
+        net: 0
+    computed_at: "2026-12-02T20:44:32Z"
+    computed_at_stage: ship
+summary: 'Installer Linux preflight: auto-installs Homebrew''s apt prerequisites under passwordless sudo (else one apt line), stops before Homebrew without passwordless sudo naming both ways out (never prompts), no tmux probe on Linux; Debian 12 CI job'
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2026-12-02T20:44:32Z
