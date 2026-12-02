@@ -389,7 +389,11 @@ func runUpdate(ctx context.Context, env func(string) string, stdout, stderr io.W
 		// single probeInstalledVersion read — a captured brew read, not the running
 		// process's ldflags version, so the digest reports the brew-formula
 		// transition the upgrade performed.
-		code, err := runChild(brewBinary, "upgrade", shllFormula)
+		// The run already refreshed the tap (`brew update --quiet` above) and
+		// trusted the dependencies of exactly that formula, so the upgrade must
+		// not auto-update again and pick up a newer formula with untrusted
+		// dependencies (brewNoAutoUpdateEnv).
+		code, err := runStreamedChildEnv(ctx, stdout, stderr, []string{brewNoAutoUpdateEnv}, brewBinary, "upgrade", shllFormula)
 		if err != nil {
 			fmt.Fprintf(stderr, "shll update: shll: %v\n", err)
 			anyFailed = true

@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,31 +25,48 @@ func installStdinTTY(t *testing.T, tty bool) {
 	stdinIsTTY = func(io.Reader) bool { return tty }
 }
 
-// installedFormulasFake returns a fakeRunner whose `brew list --formula --versions
-// <formula>` reports installed (with a version line) exactly for the formulas in
-// installed, and not-installed otherwise. A successful brew uninstall removes
-// all installed formulas unless a test overrides the response.
-func installedFormulasFake(installed map[string]bool) *fakeRunner {
-	return &fakeRunner{respond: func(req proc.Request) proc.Result {
-		if req.Name != brewBinary {
-			return proc.Result{}
+// brewKegs models Homebrew's keg inventory as `shll uninstall` reads it:
+// `brew list --formula --versions <formula>` exits 0 with `<name> <versions…>`
+// when installed and 1 when absent; `brew uninstall` removes the named kegs,
+// except that `retain` keeps an older keg behind with a zero exit (Homebrew
+// removes only the linked keg without --force).
+type brewKegs struct {
+	installed map[string][]string // formula → versions
+	retain    map[string]string   // formula → version left behind by uninstall
+}
+
+func (b *brewKegs) respond(req proc.Request) proc.Result {
+	if req.Name != brewBinary {
+		return proc.Result{Err: proc.ErrNotFound}
+	}
+	switch {
+	case slices.Equal(req.Args, []string{"--version"}):
+		return proc.Result{}
+	case len(req.Args) == 4 && slices.Equal(req.Args[:3], []string{"list", "--formula", "--versions"}):
+		if versions, ok := b.installed[req.Args[3]]; ok {
+			return proc.Result{Stdout: []byte(req.Args[3] + " " + strings.Join(versions, " ") + "\n")}
 		}
-		switch req.Args[0] {
-		case "uninstall":
-			installed = nil
-		case "list":
-			formula := req.Args[len(req.Args)-1]
-			if installed[formula] {
-				leaf := formula
-				if i := strings.LastIndex(formula, "/"); i >= 0 {
-					leaf = formula[i+1:]
-				}
-				return proc.Result{Stdout: []byte(leaf + " 1.0.0\n")}
+		return proc.Result{ExitCode: 1}
+	case req.Args[0] == "uninstall":
+		for _, name := range req.Args[1:] {
+			if old, ok := b.retain[name]; ok {
+				b.installed[name] = []string{old}
+				continue
 			}
-			return proc.Result{ExitCode: 1}
+			delete(b.installed, name)
 		}
 		return proc.Result{}
-	}}
+	}
+	return proc.Result{Err: errors.New("unexpected brew arguments")}
+}
+
+// installedFormulasFake installs each named formula at version 1.0.0.
+func installedFormulasFake(names ...string) *fakeRunner {
+	kegs := &brewKegs{installed: make(map[string][]string, len(names))}
+	for _, name := range names {
+		kegs.installed[name] = []string{"1.0.0"}
+	}
+	return &fakeRunner{respond: kegs.respond}
 }
 
 func fixedClock(t *testing.T) {
@@ -57,7 +76,7 @@ func fixedClock(t *testing.T) {
 
 func TestUninstall_WholeSuiteOneStreamedCall(t *testing.T) {
 	hop, gig, hexokit := formulaPrefix+"hop", formulaPrefix+"gig", formulaPrefix+"hexokit"
-	f := installedFormulasFake(map[string]bool{hop: true, gig: true, hexokit: true, shllFormula: true})
+	f := installedFormulasFake(hop, gig, hexokit, shllFormula)
 	installFakeRunner(t, f)
 	fixedClock(t)
 
@@ -84,23 +103,14 @@ func TestUninstall_WholeSuiteOneStreamedCall(t *testing.T) {
 }
 
 func TestUninstall_VerifiesEveryTargetAndReportsRetainedKeg(t *testing.T) {
+	// `brew uninstall` removes the linked keg and can exit 0 while an older keg
+	// remains; verification re-probes each target so the leftover is reported.
 	hop := formulaPrefix + "hop"
-	f := installedFormulasFake(map[string]bool{hop: true, shllFormula: true})
-	base := f.respond
-	brewUninstalled := false
-	f.respond = func(req proc.Request) proc.Result {
-		if req.Name == brewBinary && req.Args[0] == "uninstall" {
-			brewUninstalled = true
-		}
-		if req.Name == brewBinary && req.Args[0] == "list" && req.Args[3] == shllFormula {
-			// Brew removes the linked 2.0.0 keg and leaves 1.0.0 installed.
-			if brewUninstalled {
-				return proc.Result{Stdout: []byte("shll 1.0.0\n")}
-			}
-			return proc.Result{Stdout: []byte("shll 1.0.0 2.0.0\n")}
-		}
-		return base(req)
+	kegs := &brewKegs{
+		installed: map[string][]string{hop: {"1.0.0"}, shllFormula: {"1.0.0", "2.0.0"}},
+		retain:    map[string]string{shllFormula: "1.0.0"},
 	}
+	f := &fakeRunner{respond: kegs.respond}
 	installFakeRunner(t, f)
 	fixedClock(t)
 
@@ -113,74 +123,70 @@ func TestUninstall_VerifiesEveryTargetAndReportsRetainedKeg(t *testing.T) {
 	if !strings.Contains(stderr.String(), hint) {
 		t.Errorf("stderr = %q, want hint %q", &stderr, hint)
 	}
-	if out := stdout.String(); !strings.Contains(out, "1 succeeded, 1 failed") || strings.Contains(out, "shll has been uninstalled") {
-		t.Errorf("stdout should report partial removal and omit the farewell:\n%s", out)
+	out := stdout.String()
+	if !strings.Contains(out, shllFormula+"  (2.0.0)") || !strings.Contains(out, "1 succeeded, 1 failed") ||
+		strings.Contains(out, "shll has been uninstalled") {
+		t.Errorf("stdout should show the newest planned version and report partial removal:\n%s", out)
 	}
-	var afterWrite []proc.Request
-	calls := f.recordedCalls()
-	for i, req := range calls {
-		if req.Transport == proc.TransportStreamTail {
-			afterWrite = calls[i+1:]
-			break
+	if !invocationsContain(f.recordedCalls(), brewBinary, "uninstall", hop, shllFormula) {
+		t.Error("expected one batch uninstall")
+	}
+}
+
+func TestUninstall_VerificationProbesOnlyRemovedTargets(t *testing.T) {
+	// Only hop is installed. After removal, a probe of the never-targeted gig
+	// fails — verification must not read it, so the removal still succeeds.
+	hop, gig := formulaPrefix+"hop", formulaPrefix+"gig"
+	f := installedFormulasFake(hop)
+	base := f.respond
+	removed := false
+	f.respond = func(req proc.Request) proc.Result {
+		if req.Name == brewBinary && req.Args[0] == "uninstall" {
+			removed = true
 		}
+		if removed && len(req.Args) == 4 && req.Args[3] == gig {
+			return proc.Result{ExitCode: 2, Stderr: []byte("Error: Cellar unreadable")}
+		}
+		return base(req)
 	}
-	if len(afterWrite) != 2 || !invocationsContain(afterWrite, brewBinary, "list", "--formula", "--versions", hop) ||
-		!invocationsContain(afterWrite, brewBinary, "list", "--formula", "--versions", shllFormula) {
-		t.Errorf("calls after uninstall = %+v, want a verification read for each target", afterWrite)
+	installFakeRunner(t, f)
+	fixedClock(t)
+
+	var stdout, stderr bytes.Buffer
+	if err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, nil); err != nil {
+		t.Fatalf("runUninstall() = %v, stderr: %s", err, &stderr)
+	}
+	afterRemoval := false
+	for _, req := range f.recordedCalls() {
+		if req.Args[0] == "uninstall" {
+			afterRemoval = true
+			continue
+		}
+		if afterRemoval && len(req.Args) == 4 && req.Args[0] == "list" && req.Args[3] != hop {
+			t.Errorf("verification probed %s, want only the removed target %s", req.Args[3], hop)
+		}
 	}
 }
 
 func TestUninstall_InventoryReadFailureStopsRemoval(t *testing.T) {
-	hop := formulaPrefix + "hop"
-	for _, formula := range []string{hop, shllFormula} {
-		t.Run(formula, func(t *testing.T) {
-			f := installedFormulasFake(map[string]bool{hop: true, shllFormula: true})
-			base := f.respond
-			f.respond = func(req proc.Request) proc.Result {
-				if req.Name == brewBinary && req.Args[0] == "list" && req.Args[3] == formula {
-					return proc.Result{ExitCode: 1, Stderr: []byte("Error: inventory unavailable")}
-				}
-				return base(req)
-			}
-			installFakeRunner(t, f)
-
-			var stdout, stderr bytes.Buffer
-			err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, nil)
-			if !errors.Is(err, errSilent) || !strings.Contains(stderr.String(), "could not read Homebrew inventory for "+formula) {
-				t.Errorf("runUninstall() = %v, stderr = %q, want inventory error for %s", err, &stderr, formula)
-			}
-			for _, req := range f.recordedCalls() {
-				if req.Name == brewBinary && req.Args[0] == "uninstall" {
-					t.Errorf("inventory failure allowed brew uninstall: %+v", req)
-				}
-			}
-			name := strings.TrimPrefix(formula, formulaPrefix)
-			if out := stdout.String(); strings.Contains(out, name+": not installed") || strings.Contains(out, uninstallPlanHeader) {
-				t.Errorf("stdout misrepresented the incomplete inventory:\n%s", out)
-			}
-		})
-	}
-}
-
-func TestUninstall_VerificationFailureIsNotRemoval(t *testing.T) {
-	hop := formulaPrefix + "hop"
 	tests := []struct {
-		formula string
-		result  proc.Result
+		name   string
+		match  func(proc.Request) bool
+		result proc.Result
 	}{
-		{formula: hop, result: proc.Result{ExitCode: 1, Stderr: []byte("Error: refusing to load formula")}},
-		{formula: shllFormula, result: proc.Result{Err: proc.ErrNotFound}},
+		{name: "per-formula probe failed", match: func(req proc.Request) bool {
+			return len(req.Args) == 4 && req.Args[2] == "--versions" && req.Args[3] == formulaPrefix+"hop"
+		}, result: proc.Result{ExitCode: 2, Stderr: []byte("Error: Cellar unreadable")}},
+		{name: "shll probe transport error", match: func(req proc.Request) bool {
+			return len(req.Args) == 4 && req.Args[2] == "--versions" && req.Args[3] == shllFormula
+		}, result: proc.Result{Err: errors.New("signal: killed")}},
 	}
 	for _, tt := range tests {
-		t.Run(tt.formula, func(t *testing.T) {
-			f := installedFormulasFake(map[string]bool{hop: true, shllFormula: true})
+		t.Run(tt.name, func(t *testing.T) {
+			f := installedFormulasFake(formulaPrefix+"hop", shllFormula)
 			base := f.respond
-			brewUninstalled := false
 			f.respond = func(req proc.Request) proc.Result {
-				if req.Name == brewBinary && req.Args[0] == "uninstall" {
-					brewUninstalled = true
-				}
-				if brewUninstalled && req.Name == brewBinary && req.Args[0] == "list" && req.Args[3] == tt.formula {
+				if req.Name == brewBinary && tt.match(req) {
 					return tt.result
 				}
 				return base(req)
@@ -189,15 +195,50 @@ func TestUninstall_VerificationFailureIsNotRemoval(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 			err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, nil)
-			if !errors.Is(err, errSilent) || !strings.Contains(stderr.String(), "could not verify removal with 'brew list --formula --versions "+tt.formula+"'") {
-				t.Errorf("runUninstall() = %v, stderr = %q, want verification failure for %s", err, &stderr, tt.formula)
+			if !errors.Is(err, errSilent) || !strings.Contains(stderr.String(), "could not read Homebrew inventory") {
+				t.Errorf("runUninstall() = %v, stderr = %q, want inventory error", err, &stderr)
+			}
+			for _, req := range f.recordedCalls() {
+				if req.Args[0] == "uninstall" {
+					t.Errorf("inventory failure allowed brew uninstall: %+v", req)
+				}
+			}
+			if stdout.Len() != 0 {
+				t.Errorf("stdout should omit the incomplete inventory and plan:\n%s", &stdout)
+			}
+		})
+	}
+}
+
+func TestUninstall_VerificationFailureIsNotRemoval(t *testing.T) {
+	for _, failure := range []proc.Result{{ExitCode: 2, Stderr: []byte("Error: Cellar unreadable")}, {Err: errors.New("signal: killed")}} {
+		t.Run(fmt.Sprintf("%+v", failure), func(t *testing.T) {
+			hop := formulaPrefix + "hop"
+			f := installedFormulasFake(hop, shllFormula)
+			base := f.respond
+			brewUninstalled := false
+			f.respond = func(req proc.Request) proc.Result {
+				if req.Args[0] == "uninstall" {
+					brewUninstalled = true
+				}
+				if brewUninstalled && req.Name == brewBinary && len(req.Args) == 4 && req.Args[2] == "--versions" {
+					return failure
+				}
+				return base(req)
+			}
+			installFakeRunner(t, f)
+
+			var stdout, stderr bytes.Buffer
+			err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, nil)
+			if !errors.Is(err, errSilent) || !strings.Contains(stderr.String(), "could not verify removal") {
+				t.Errorf("runUninstall() = %v, stderr = %q, want verification failure", err, &stderr)
+			}
+			if !invocationsContain(f.recordedCalls(), brewBinary, "uninstall", hop, shllFormula) {
+				t.Error("expected the removal before verification failure")
 			}
 			out := stdout.String()
-			if !strings.Contains(out, "1 succeeded, 1 failed") {
-				t.Errorf("unverified removal must count as a failure:\n%s", out)
-			}
-			if strings.Contains(out, "shll has been uninstalled") != (tt.formula != shllFormula) {
-				t.Errorf("farewell should depend on verified removal of shll:\n%s", out)
+			if strings.Contains(out, "succeeded") || strings.Contains(out, "shll has been uninstalled") {
+				t.Errorf("stdout should omit success and farewell when inventory is unreadable:\n%s", out)
 			}
 		})
 	}
@@ -205,7 +246,7 @@ func TestUninstall_VerificationFailureIsNotRemoval(t *testing.T) {
 
 func TestUninstall_DevBuildOnlyRemovesInstalledFormulas(t *testing.T) {
 	hop := formulaPrefix + "hop"
-	f := installedFormulasFake(map[string]bool{hop: true})
+	f := installedFormulasFake(hop)
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
@@ -227,7 +268,7 @@ func TestUninstall_DevBuildOnlyRemovesInstalledFormulas(t *testing.T) {
 }
 
 func TestUninstall_NothingInstalled(t *testing.T) {
-	f := installedFormulasFake(nil)
+	f := installedFormulasFake()
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
@@ -272,7 +313,7 @@ func TestUninstall_RejectsPositionalArgsBeforeBrew(t *testing.T) {
 }
 
 func TestUninstall_PromptAbortNoWrite(t *testing.T) {
-	f := installedFormulasFake(map[string]bool{formulaPrefix + "hop": true})
+	f := installedFormulasFake(formulaPrefix + "hop")
 	installFakeRunner(t, f)
 	installStdinTTY(t, true)
 
@@ -296,7 +337,7 @@ func TestUninstall_PromptAbortNoWrite(t *testing.T) {
 }
 
 func TestUninstall_PromptMalformedAnswerAborts(t *testing.T) {
-	f := installedFormulasFake(map[string]bool{formulaPrefix + "hop": true})
+	f := installedFormulasFake(formulaPrefix + "hop")
 	installFakeRunner(t, f)
 	installStdinTTY(t, true)
 
@@ -310,7 +351,7 @@ func TestUninstall_PromptMalformedAnswerAborts(t *testing.T) {
 }
 
 func TestUninstall_PromptAffirmativeProceeds(t *testing.T) {
-	f := installedFormulasFake(map[string]bool{formulaPrefix + "hop": true})
+	f := installedFormulasFake(formulaPrefix + "hop")
 	installFakeRunner(t, f)
 	installStdinTTY(t, true)
 	fixedClock(t)
@@ -326,7 +367,7 @@ func TestUninstall_PromptAffirmativeProceeds(t *testing.T) {
 
 func TestUninstall_CleanupHintsBeforeConfirmation(t *testing.T) {
 	hexokit := formulaPrefix + "hexokit"
-	f := installedFormulasFake(map[string]bool{hexokit: true, shllFormula: true})
+	f := installedFormulasFake(hexokit, shllFormula)
 	installFakeRunner(t, f)
 	installStdinTTY(t, true)
 
@@ -356,7 +397,7 @@ func TestUninstall_CleanupHintsBeforeConfirmation(t *testing.T) {
 }
 
 func TestUninstall_YesBypassesPrompt(t *testing.T) {
-	f := installedFormulasFake(map[string]bool{formulaPrefix + "hop": true})
+	f := installedFormulasFake(formulaPrefix + "hop")
 	installFakeRunner(t, f)
 	fixedClock(t)
 
@@ -373,7 +414,7 @@ func TestUninstall_YesBypassesPrompt(t *testing.T) {
 }
 
 func TestUninstall_NonTTYRefuses(t *testing.T) {
-	f := installedFormulasFake(map[string]bool{formulaPrefix + "hop": true})
+	f := installedFormulasFake(formulaPrefix + "hop")
 	installFakeRunner(t, f)
 	installStdinTTY(t, false) // non-interactive stdin
 
@@ -392,7 +433,7 @@ func TestUninstall_NonTTYRefuses(t *testing.T) {
 
 func TestUninstall_DryRunPreviewNoWritesBypassesGate(t *testing.T) {
 	hop, wt := formulaPrefix+"hop", formulaPrefix+"wt"
-	f := installedFormulasFake(map[string]bool{hop: true, wt: true, shllFormula: true})
+	f := installedFormulasFake(hop, wt, shllFormula)
 	installFakeRunner(t, f)
 	installStdinTTY(t, false)
 
@@ -418,7 +459,7 @@ func TestUninstall_DryRunPreviewNoWritesBypassesGate(t *testing.T) {
 func TestUninstall_BatchFailureExitsOne(t *testing.T) {
 	hop, hexokit := formulaPrefix+"hop", formulaPrefix+"hexokit"
 	for _, result := range []proc.Result{{ExitCode: 1}, {Err: proc.ErrNotFound}} {
-		f := installedFormulasFake(map[string]bool{hop: true, hexokit: true, shllFormula: true})
+		f := installedFormulasFake(hop, hexokit, shllFormula)
 		base := f.respond
 		f.respond = func(req proc.Request) proc.Result {
 			if req.Name == brewBinary && req.Args[0] == "uninstall" {
@@ -445,6 +486,18 @@ func TestUninstall_BatchFailureExitsOne(t *testing.T) {
 		for _, unexpected := range []string{"shll has been uninstalled", "an older version", "Done"} {
 			if strings.Contains(stdout.String(), unexpected) {
 				t.Errorf("stdout = %q, should omit success output %q", &stdout, unexpected)
+			}
+		}
+		// A failed batch must never recommend forcing removal: the retained-keg
+		// hint belongs only to a zero-exit uninstall that left an older keg.
+		if strings.Contains(stderr.String(), "--force") || strings.Contains(stderr.String(), "an older version") {
+			t.Errorf("stderr = %q, a failed batch must not suggest 'brew uninstall --force'", &stderr)
+		}
+		if result.Err == nil {
+			for _, name := range []string{"hop", "hexokit", "shll"} {
+				if want := fmt.Sprintf(stillInstalledFmt, name); !strings.Contains(stderr.String(), want) {
+					t.Errorf("stderr = %q, want %q for a tool the failed batch left installed", &stderr, want)
+				}
 			}
 		}
 	}

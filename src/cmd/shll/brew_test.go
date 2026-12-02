@@ -291,3 +291,30 @@ func TestTapName_NoTrailingSlash(t *testing.T) {
 		t.Fatalf("tapName = %q must not carry a trailing slash (that is formulaPrefix's job)", tapName)
 	}
 }
+
+func TestBrewTrustAvailable_CapturesOlderBrewUsage(t *testing.T) {
+	// Homebrew 4.x answers `brew trust --help` with its usage text and
+	// "Unknown command" on stderr: unavailable, and nothing may reach the
+	// terminal, so both streams must be captured.
+	for _, tt := range []struct {
+		name string
+		res  proc.Result
+		want bool
+	}{
+		{name: "older brew", res: proc.Result{ExitCode: 1, Stdout: []byte("Example usage:\n  brew search TEXT\n"), Stderr: []byte("Error: Unknown command: brew trust\n")}, want: false},
+		{name: "brew with trust", res: proc.Result{Stdout: []byte("Usage: brew trust [options] [target ...]\n")}, want: true},
+		{name: "brew missing", res: proc.Result{Err: proc.ErrNotFound}, want: false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &fakeRunner{respond: func(proc.Request) proc.Result { return tt.res }}
+			installFakeRunner(t, f)
+			if got := brewTrustAvailable(context.Background()); got != tt.want {
+				t.Errorf("brewTrustAvailable() = %v, want %v", got, tt.want)
+			}
+			calls := f.recordedCalls()
+			if len(calls) != 1 || calls[0].Transport != proc.TransportCaptureAll {
+				t.Errorf("calls = %+v, want one probe capturing both streams", calls)
+			}
+		})
+	}
+}

@@ -1,10 +1,10 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -29,6 +29,18 @@ const brewBinary = "brew"
 func runStreamedChild(ctx context.Context, stdout, stderr io.Writer, argv ...string) (int, error) {
 	return runStreamedChildWithHeartbeat(ctx, stdout, stderr, childSilenceHeartbeat, heartbeatPollInterval, argv...)
 }
+
+// runStreamedChildEnv is runStreamedChild with extra KEY=VALUE pairs appended to
+// the child's inherited environment.
+func runStreamedChildEnv(ctx context.Context, stdout, stderr io.Writer, env []string, argv ...string) (int, error) {
+	return runStreamedChildWithHeartbeatEnv(ctx, stdout, stderr, childSilenceHeartbeat, heartbeatPollInterval, env, argv...)
+}
+
+// brewNoAutoUpdateEnv pins a brew child to the tap metadata already on disk:
+// `brew upgrade` otherwise auto-updates the tap first whenever
+// HOMEBREW_AUTO_UPDATE_SECS has elapsed, which could swap in a newer formula
+// whose dependencies were never trusted.
+const brewNoAutoUpdateEnv = "HOMEBREW_NO_AUTO_UPDATE=1"
 
 // brewMissingHint is the exact stderr line printed by `shll update` when the
 // brew binary is not on PATH. Matches the original spec's required text verbatim
@@ -73,16 +85,19 @@ func hasBrew(ctx context.Context) bool {
 // probe in update.go — never a version-floor check (the probe is the contract).
 //
 //   - brew absent (proc.ErrNotFound) → false (the caller degrades).
-//   - `trust` unrecognized → brew exits non-zero, so proc.Run returns a non-nil
-//     error → false.
+//   - `trust` unrecognized → brew exits non-zero → false (its usage text and
+//     "Unknown command" stay captured, never printed).
 //   - `trust` recognized → exit 0, nil error → true.
 //
 // A captured non-ErrNotFound error means the subcommand is unknown on this brew,
 // so any error degrades to "unavailable". Routed through internal/proc per
 // Constitution I. Used as the capability gate by install, update, and doctor.
 func brewTrustAvailable(ctx context.Context) bool {
-	out, err := proc.Run(ctx, brewBinary, "trust", "--help")
-	if err != nil {
+	// Both streams are captured: an older brew answers `trust --help` with its
+	// full usage text and "Unknown command" on stderr, which must not leak into
+	// shll's own output (the probe is a silent read).
+	out, _, code, err := proc.RunCaptured(ctx, brewBinary, "trust", "--help")
+	if err != nil || code != 0 {
 		return false
 	}
 	// Defensive: a brew that prints help-style output but does not actually carry
@@ -197,32 +212,72 @@ func isInstalled(ctx context.Context, formula string) bool {
 	return installed
 }
 
-// brewListVersionArgs builds the version probe shared by installed checks and
-// post-uninstall verification.
-func brewListVersionArgs(formula string) []string {
-	return []string{"list", "--formula", "--versions", formula}
-}
-
-type formulaInstallState uint8
-
 const (
-	formulaUnknown formulaInstallState = iota
-	formulaInstalled
-	formulaAbsent
+	brewInventoryCommandErrorFmt = "%s: %w"
+	brewInventoryExitFmt         = "%s exited %d"
+	brewInventoryDiagnosticFmt   = "%w: %s"
 )
 
-// probeFormulaInstallState distinguishes the empty exit-1 response for an
-// absent formula from a failed Homebrew inventory read.
-func probeFormulaInstallState(ctx context.Context, formula string) (formulaInstallState, string) {
-	out, diagnostic, code, err := proc.RunCaptured(ctx, brewBinary, brewListVersionArgs(formula)...)
-	switch {
-	case err == nil && code == 0:
-		return formulaInstalled, parseBrewVersion(string(out))
-	case err == nil && code == 1 && len(bytes.TrimSpace(out)) == 0 && len(bytes.TrimSpace(diagnostic)) == 0:
-		return formulaAbsent, ""
-	default:
-		return formulaUnknown, ""
+// installedTapFormulae maps each installed formula among formulas (the suite —
+// suiteFormulae — before removal; just the removed targets when verifying) to its
+// newest keg version, from the per-formula
+// `brew list --formula --versions` probe — the same name-based read `shll
+// update` and the bootstrap use. It works for untrusted kegs on every supported
+// brew (6.0.4 and 7.x). Any read failure is an error, never a silent "absent".
+//
+// Deliberately name-based: a same-named formula from another tap, a damaged or
+// deleted install receipt, and a removed tap with its keg still installed are
+// out of scope — Homebrew offers no CLI that reports an untrusted keg's tap on
+// 6.0.x, and an uninstall of a namesake fails loudly in brew itself.
+func installedTapFormulae(ctx context.Context, formulas []string) (map[string]string, error) {
+	versions := make(map[string]string)
+	for _, formula := range formulas {
+		installed, version, err := probeSuiteFormula(ctx, formula)
+		if err != nil {
+			return nil, err
+		}
+		if installed {
+			versions[formula] = version
+		}
 	}
+	return versions, nil
+}
+
+// suiteFormulae lists shll's own formula followed by every brew-managed Roster
+// formula — the formulas shll's bundle covers.
+func suiteFormulae() []string {
+	formulas := []string{shllFormula}
+	for _, t := range Roster {
+		if t.brewManaged() {
+			formulas = append(formulas, t.Formula)
+		}
+	}
+	return formulas
+}
+
+// probeSuiteFormula is the tri-state per-formula presence read: exit 0 →
+// installed (newest keg version), exit 1 → absent (also what an untapped tap
+// returns), anything else → error.
+func probeSuiteFormula(ctx context.Context, formula string) (installed bool, version string, err error) {
+	args := []string{"list", "--formula", "--versions", formula}
+	out, diagnostic, code, runErr := proc.RunCaptured(ctx, brewBinary, args...)
+	switch {
+	case runErr != nil:
+		return false, "", fmt.Errorf(brewInventoryCommandErrorFmt, brewBinary+" "+argvString(args...), runErr)
+	case code == 0:
+		return true, parseBrewVersion(string(out)), nil
+	case code == 1:
+		return false, "", nil
+	}
+	return false, "", inventoryExitError(args, code, diagnostic)
+}
+
+func inventoryExitError(args []string, code int, diagnostic []byte) error {
+	err := fmt.Errorf(brewInventoryExitFmt, brewBinary+" "+argvString(args...), code)
+	if detail := strings.TrimSpace(string(diagnostic)); detail != "" {
+		err = fmt.Errorf(brewInventoryDiagnosticFmt, err, detail)
+	}
+	return err
 }
 
 // probeInstalledVersion returns the exit-code install fact (installed = the
@@ -240,7 +295,7 @@ func probeFormulaInstallState(ctx context.Context, formula string) (formulaInsta
 // whitespace rather than a regex). Callers that need only the boolean or the
 // version use the thin isInstalled/installedVersion wrappers.
 func probeInstalledVersion(ctx context.Context, formula string) (installed bool, version string) {
-	out, err := proc.Run(ctx, brewBinary, brewListVersionArgs(formula)...)
+	out, err := proc.Run(ctx, brewBinary, "list", "--formula", "--versions", formula)
 	if err != nil {
 		return false, ""
 	}

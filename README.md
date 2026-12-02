@@ -54,7 +54,7 @@ After the install outcome, `shll install` wires the machine automatically. It ru
 
 Pass `--no-trust` to skip the trust step entirely (for users who manage trust themselves). If your Homebrew is too old to ship `brew trust` (pre-6.0, where trust isn't required anyway), the trust step is skipped gracefully and the install proceeds.
 
-Re-run `shll install` to repair any missing roster tools. `--dry-run` runs read-only install-status probes and prints the commands it would run.
+Re-run `shll install` to repair any missing roster tools. `--dry-run` runs read-only install-status probes and lists the install commands for the missing tools (the real run also records per-formula trust before each install).
 
 Each install prints a `[N/M]` progress header, and a timing summary tail closes the run.
 

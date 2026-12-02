@@ -116,7 +116,7 @@ Constitution Principle V SHALL be amended: the toolkit is installed and removed 
 - Per-tool `depends_on` on `hexokit.rb`/`fab-kit.rb` — discussed and rejected (redundant with the shll bundle).
 - `shll update <tool>` subset targeting of installed tools — kept unchanged.
 - A `--no-trust` flag on `shll update` — not requested; brew's own refusal message remains the fallback.
-- Testing the Homebrew 6.0.4 floor — verified on 7.0.19; the added calls sit behind the existing capability probe.
+- Tap ownership of installed kegs — **user decision after the fifth review**: presence is name-based (`brew list --formula --versions sahil87/tap/<name>`, main's behavior for `shll update` and the bootstrap). Out of scope: a same-named formula from another tap (brew's own `brew uninstall` refuses it loudly), a damaged or deleted install receipt, and a removed tap with its keg still installed. Homebrew offers no CLI that reports an untrusted keg's tap on 6.0.x (`brew list --full-name` and `brew info --json=v2 --installed` both omit untrusted kegs there), so each heuristic surfaced a new brew-version quirk.
 
 ### Design Decisions
 
@@ -181,6 +181,22 @@ Constitution Principle V SHALL be amended: the toolkit is installed and removed 
 - [x] T015 [P] `scripts/install.sh` per R9 rework: capture `brew deps --direct` exit status before filtering; non-zero → stderr message and exit before installing/upgrading shll; empty successful list proceeds; `sh -n` passes; adjust installer smoke tests if they stub `brew deps` <!-- R9 --> <!-- rework: cycle 2 — add a shell regression test (scripts/test-install-rc.sh or a sibling run by .github/workflows/installer.yml) distinguishing a successful empty dependency list from a failed `brew deps` lookup, asserting the failure prevents both install and upgrade of shll -->
 - [x] T016 [P] Fix the stale alias example comment at `src/cmd/shll/tools.go:173-176` (`shll install run-kit` no longer valid; alias still valid for `shll update`); final `cd src && go build ./... && go vet ./... && go test ./...` <!-- R5 -->
 
+### Phase 6: Rework (cycle 3 — review findings)
+
+- [x] T017 Replace the name-based per-formula version probe used by `shll uninstall` (pre-batch target selection AND post-removal verification; `src/cmd/shll/brew.go` ~:217, `src/cmd/shll/uninstall.go` ~:211/~:222) with ONE installed-inventory read that identifies the owning tap — `brew info --json=v2 --installed` decoded with encoding/json (match on `full_name`/`tap`, so `other/tap/shll` or a core `hop` never counts as `sahil87/tap/…`; an empty inventory with no toolkit tap is a clean "nothing installed", never an error). A genuine inventory read error stays fatal (stop before removal; post-removal → unverified, exit 1). Retained older kegs are still detected from the inventory's per-formula installed versions. Tests: empty inventory + no tap (dev binary) exits 0 nothing-to-do; only `other/tap/shll` installed → not proposed; read error → stop; retained keg → exit 1 <!-- R6 -->
+- [x] T018 [P] `scripts/install.sh` `trust_shll`: whenever the tap already existed before this run (both the shll-absent reinstall path and the upgrade path), run `"$BREW" update --quiet` BEFORE dependency discovery, and run the subsequent `brew install`/`brew upgrade` of shll with `HOMEBREW_NO_AUTO_UPDATE=1` so it uses the same metadata the trust step read (a freshly cloned tap needs no refresh). Extend `scripts/test-install-trust.sh` with a previously-tapped-machine reinstall case asserting update-before-deps and the pinned install <!-- R9 -->
+- [x] T019 [P] Extend `scripts/test-install-trust.sh`: a successful mixed-tap `brew deps` response (assert only `sahil87/tap/` deps trusted, in order) and legacy tool names interleaved with install flags (assert the ignored-names note appears once, flags reach `shll install` in order, `shll update` gets no args); final `cd src && go build ./... && go vet ./... && go test ./...`, `sh -n scripts/install.sh`, both installer test scripts <!-- R9 R10 -->
+
+### Phase 7: Rework (manual, user-directed after exhaustion)
+
+- [x] T020 Gate the shll self-path on tap ownership: `brewOwnsFormula` (`src/cmd/shll/brew.go`, shared `brewListFullNameArgs` receipt list, also used by `installedTapFormulae`) in `runUpdate` (`src/cmd/shll/update.go`) so a same-named formula from another tap is never treated as brew-managed shll (no sahil87/tap trust, dependency read, or self-upgrade); `install.sh` `brew_owns_shll` replaces the bare-name `brew list --versions` check for the upgrade branch; regressions `TestUpdate_ForeignTapShllIsNotSelfManaged` and the `foreign` case in `scripts/test-install-trust.sh` (both verified to fail on the old check). Test fakes derive the receipt list from their per-formula answers unless they set `modelsFullNames` <!-- R4 R9 -->
+- [x] T021 Point the missing-tool skill gotcha at `shll install` (whole-roster `shll update` skips missing tools) and keep `shll update <tool>` for a tool predating `skill`, in `docs/site/skill.md` and the embedded `src/cmd/shll/skill/skill.md` (identical); drop the stray tracked `.status.yaml.4036230614` temp file <!-- R12 -->
+
+- [x] T022 Replace receipt-list-only ownership with positive-evidence ownership (verified in containers on Homebrew 6.0.4 and 7.0.19): presence from the tri-state per-formula `brew list --formula --versions` probe (works for untrusted kegs; exit 1 = absent incl. an untapped tap), ownership from the full-name list only when it names a tap — `sahil87/tap/X` ours, `other/X` or a warning-free bare core name elsewhere, a bare name brew warns about (damaged receipt) indeterminate → uninstall error, not listed (6.0.x hides untrusted kegs) ours. `installedTapFormulae` (uninstall targets + verification, retained kegs via probe versions), `formulaInstalledElsewhere` (update self-path, read only when shll is selected), `shll_from_other_tap` in `install.sh`. Removed the info-JSON read and dead `readBrewInventory`; uninstall fake rewritten to model brew (name-matched probe, hidden/damaged/retained kegs); new tests for hidden untrusted kegs, damaged receipt, probe failures, 6.0.x retained keg, update omitted/damaged/unreadable/foreign, subset skip, bootstrap `untrusted` mode <!-- R4 R6 R9 -->
+- [x] T023 Drop tap-ownership logic per user decision: `installedTapFormulae` (`src/cmd/shll/brew.go`) is the tri-state per-formula probe only (removed the full-name inventory, ownership classifier, `formulaInstalledElsewhere`, info-JSON read); `runUpdate` and `scripts/install.sh` return to main's name-based self-path check; removed ownership-only tests and the test fake's receipt-list synthesis; uninstall fake models the per-formula probe + retained kegs <!-- R4 R6 R9 -->
+- [x] T024 Quote the empty `HOMEBREW_NO_AUTO_UPDATE=""` in `scripts/test-install-trust.sh` (ShellCheck SC1007 failed the installer workflow's lint step; verified clean with koalaman/shellcheck v0.10.0 using the workflow's exact command); `TestUninstall_BatchFailureExitsOne` now asserts a failed batch reports each still-installed tool on stderr and never suggests `--force`; flattened the retained-keg test's redundant blocks <!-- R6 R9 -->
+- [x] T025 Pin shll's self-upgrade to the tap metadata whose dependencies were just trusted: `proc.Request.Env` + `proc.RunStreamedTailEnv` (`src/internal/proc/proc.go`, extra KEY=VALUE pairs on the inherited environment), `runStreamedChildEnv` + `brewNoAutoUpdateEnv` (`src/cmd/shll/brew.go`, `heartbeat.go`); `runUpdate` runs `brew upgrade sahil87/tap/shll` with `HOMEBREW_NO_AUTO_UPDATE=1` (only that child); `install.sh` pins its install/upgrade only when `trust_shll` actually refreshed and trusted (a brew without `brew trust` keeps normal auto-update, `brew_shll`); `shll standards` glossary names the shll-suite exception; tests `TestDefaultRunnerAppendsEnv`, `TestUpdate_SelfUpgradePinsTapMetadata` (verified failing without the pin), bootstrap `legacy` cases. The `printAliasNotices` dedupe nice-to-have is pre-existing on main and deliberately tested — left out of scope <!-- R3 R9 R12 -->
+- [x] T026 Post-pass should-fixes: uninstall verification probes only the removed targets (`installedTapFormulae(ctx, formulas)`; pre-removal scan still covers `suiteFormulae()`); `brewTrustAvailable` captures both streams (`proc.RunCaptured`) so an older brew's usage text and "Unknown command" never leak; README dry-run wording; tests `TestUninstall_VerificationProbesOnlyRemovedTargets`, `TestBrewTrustAvailable_CapturesOlderBrewUsage` <!-- R2 R6 -->
 ## Execution Order
 
 - T001 blocks T002
@@ -193,12 +209,12 @@ Constitution Principle V SHALL be amended: the toolkit is installed and removed 
 
 - [x] A-001 R1: The dependency helper returns only `sahil87/tap/`-prefixed names from `brew info --json=v2 sahil87/tap/shll`, decoded via encoding/json, ok=false on any failure
 - [x] A-002 R2: The trust helper writes `brew trust --formula` only for untrusted names (formula- and tap-level trust both honored) and trusts all when the trust list is unreadable
-- [x] A-003 R3: `shll update` trusts shll + formula deps after `brew update --quiet` and before `brew upgrade sahil87/tap/shll`, list sourced from the formula, never `Roster`
+- [x] A-003 R3: `shll update` trusts shll + formula deps after `brew update --quiet` and before `brew upgrade sahil87/tap/shll`, list sourced from the formula, never `Roster`. The self-upgrade runs with `HOMEBREW_NO_AUTO_UPDATE=1` so it uses the metadata checked by the trust step.
 - [x] A-004 R5: `shll install <anything>` exits 1 with the specified message and no brew call; bare install unchanged
-- [ ] A-005 R6: Bare `shll uninstall` performs exactly one `brew uninstall` with installed roster formulas in reverse-roster order and shll last when brew-installed **Review evidence.** On Homebrew 7.0.19, an empty inventory with the toolkit tap absent made uninstall exit 1. With only `other/tap/shll` installed, the preview included `sahil87/tap/shll`. The named version probe cannot establish installed tap membership (src/cmd/shll/brew.go:217).
+- [x] A-005 R6: Bare `shll uninstall` performs exactly one `brew uninstall` with installed roster formulas in reverse-roster order and shll last when brew-installed
 - [x] A-006 R7: `shll uninstall <anything>` exits 1 with the specified message and no brew call
 - [x] A-007 R8: doctor suggests `run 'shll install'` for a missing brew-managed tool in human and JSON output
-- [ ] A-008 R9: `install.sh` trusts shll and every `sahil87/tap/` direct dep before installing/upgrading shll, refreshing the tap first in the upgrade branch **Review evidence.** In a Homebrew 7.0.19 reinstall fixture with a pre-existing tap, the install-time auto-update introduced `gig` after dependency discovery. Only shll was trusted and brew refused the install (scripts/install.sh:288, scripts/install.sh:380).
+- [x] A-008 R9: `install.sh` trusts shll and every `sahil87/tap/` direct dep before installing/upgrading shll, refreshing the tap first in the upgrade branch
 - [x] A-009 R10: `install.sh` forwards only flags to `shll install`, prints the ignored-names note once when names are given, and runs `exec shll update` with no args
 - [x] A-010 R11: Constitution V amended (1.2.0, 2026-12-02) with the eval-safety, `not installed`, and update-skip invariants intact; context.md updated
 - [x] A-011 R12: No user doc, help text, or embedded skill describes subset install/uninstall; standards embed in sync
@@ -216,7 +232,7 @@ Constitution Principle V SHALL be amended: the toolkit is installed and removed 
 ### Scenario Coverage
 
 - [x] A-016 R2: Tests cover steady-state (all trusted → zero trust writes)
-- [x] A-017 R4: Tests cover dev-build skip, subset-excludes-shll skip, trust-unavailable skip, and dry-run preview rows
+- [x] A-017 R4: Tests cover dev-build skip, subset-excludes-shll skip, trust-unavailable skip, and dry-run preview rows.
 - [x] A-018 R6: Tests cover dev-build uninstall (no shll formula in the argv)
 
 ### Edge Cases & Error Handling
@@ -247,6 +263,19 @@ Constitution Principle V SHALL be amended: the toolkit is installed and removed 
 - [x] A-033: The update tool count is computed once and shared by the preview and live paths
 - [x] A-034: Trust membership (formula OR tap listed) is one shared predicate used by brew.go and doctor.go
 
+### Rework cycle 3
+
+- [x] A-035 **N/A**: superseded — tap-aware ownership was dropped by user decision (see Non-Goals); target selection and verification use the tri-state per-formula probe (A-040)
+- [x] A-036 R9: On a machine where the tap already existed, the bootstrap refreshes before dependency discovery and installs/upgrades shll with auto-update disabled, so trust and install use the same formula metadata
+- [x] A-037 R10: Installer regression tests cover mixed-tap dependency trust order and interleaved legacy names + flags
+
+### Rework (manual)
+
+- [x] A-038 **N/A**: superseded — foreign-tap namesakes are a Non-Goal by user decision; `shll update` and the bootstrap keep main's name-based self-path check
+- [x] A-039 R12: The skill gotcha sends a missing tool to `shll install`; both skill copies are identical; no stray state-file copy is tracked
+
+- [x] A-040 R6: Uninstall targets and post-removal verification come from the tri-state per-formula probe (exit 0 installed, exit 1 absent, anything else stops before removal / reports unverified); an untrusted keg is still targeted; a retained older keg is reported with exit 1
+- [x] A-041 R4: `shll update`'s self-path detection is main's name-based probe (no extra ownership read); `install.sh` uses main's `brew list --versions` check for its upgrade branch
 ## Notes
 
 - Check items as you review: `- [x]`
@@ -255,7 +284,7 @@ Constitution Principle V SHALL be amended: the toolkit is installed and removed 
 
 ## Deletion Candidates
 
-- `src/cmd/shll/tools.go:196` — The only production caller passes aliases that `resolveTargets` already validated and deduplicated. The printer can drop its second set and unknown-alias guard.
+- `src/internal/proc/proc.go:211` — Only tests still call the no-environment `RunStreamedTail` wrapper. The heartbeat path calls `RunStreamedTailEnv` for every streamed child.
 
 ## Assumptions
 
@@ -270,7 +299,8 @@ Constitution Principle V SHALL be amended: the toolkit is installed and removed 
 | 7 | Confident | install.sh ignores tool names with a note rather than failing | Public one-liner; old copy-pasted subset commands should still converge to the full suite | S:60 R:85 A:65 D:60 |
 | 8 | Confident | install.sh runs `brew update --quiet` before reading deps in the upgrade branch | A stale tap clone would hide newly added deps; brew upgrade's own auto-update runs too late | S:70 R:85 A:75 D:70 |
 | 9 | Confident | Constitution V amendment is MINOR (1.2.0) and lands in release 1 | Whole-suite install/uninstall is true after release 1; the formula-bundle sentence is added with release 2 | S:60 R:80 A:65 D:60 |
-| 10 | Confident | Verified on Homebrew 7.0.19 only; 6.0.4 floor untested | New calls sit behind the existing `brew trust --help` capability probe | S:65 R:80 A:70 D:65 |
+| 10 | Certain | Trust/dependency behavior verified on Homebrew 7.0.19 (brew-verification.md); listing behavior verified on both 6.0.4 and 7.0.19 in containers: the per-formula `brew list --formula --versions` probe sees untrusted kegs on both, exits 1 when absent or the tap is untapped; `brew list --full-name` omits untrusted kegs on 6.0.4 | Container-verified during manual rework | S:90 R:85 A:90 D:85 |
 | 11 | Certain | Update the install standard in release 1 to allow toolkit dependency edges only from the shll suite formula | The old blanket prohibition conflicts with the approved bundle design. The standard requires trust support to ship before any formula edges are enabled | S:85 R:90 A:90 D:80 |
+| 12 | Certain | Uninstall inventory = tri-state per-formula probe for shll + brew-managed Roster formulas (versions parsed from its output; newest keg planned); no full-name list, no info JSON | Works for untrusted kegs on 6.0.4 and 7.x; tap ownership dropped by user decision (Non-Goals) | S:90 R:85 A:90 D:85 |
 
-11 assumptions (3 certain, 8 confident, 0 tentative).
+12 assumptions (5 certain, 7 confident, 0 tentative).

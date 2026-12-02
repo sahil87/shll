@@ -44,7 +44,7 @@ When Homebrew is absent the script **bootstraps it headlessly** — the official
 eval "$(/opt/homebrew/bin/brew shellenv)"   # Apple Silicon; /usr/local/bin/brew on Intel, /home/linuxbrew/.linuxbrew/bin/brew on Linux
 ```
 
-The installer reuses an existing Homebrew installation. When Homebrew supports `brew trust`, the script ensures the tap exists and records trust for shll and its direct dependencies from `sahil87/tap` before installing or upgrading shll. If shll is already brew-managed, the script refreshes Homebrew metadata before reading those dependencies and upgrading shll.
+The installer reuses an existing Homebrew installation. When Homebrew supports `brew trust`, the script refreshes an existing `sahil87/tap` or clones it on first use. It records trust for shll and its direct dependencies from that tap, then installs or upgrades shll with auto-update disabled so Homebrew uses the formula metadata it just checked.
 
 The script hands off to `shll install`, then `shll update` after a successful install. The bootstrap forwards flags to `shll install` and invokes `shll update` without arguments.
 

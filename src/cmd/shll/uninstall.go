@@ -57,8 +57,8 @@ const (
 	uninstallPreviewLabel      = "toolkit"
 	retainedKegFmt             = "%s: an older version is still installed — run 'brew uninstall --force %s'"
 	stillInstalledFmt          = "%s: still installed after brew uninstall failed"
-	uninstallInventoryErrorFmt = "shll uninstall: could not read Homebrew inventory for %[1]s — run 'brew list --formula --versions %[1]s' to diagnose"
-	verifyUninstallFailedFmt   = "%s: could not verify removal with 'brew list --formula --versions %s'"
+	uninstallInventoryErrorFmt = "shll uninstall: could not read Homebrew inventory: %v"
+	verifyUninstallFailedFmt   = "shll uninstall: could not verify removal: %v"
 )
 
 const (
@@ -125,11 +125,12 @@ func runUninstall(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer
 		return errSilent
 	}
 
-	targets, err := uninstallTargets(ctx, stdout)
+	inventory, err := installedTapFormulae(ctx, suiteFormulae())
 	if err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, uninstallInventoryErrorFmt+"\n", err)
 		return errSilent
 	}
+	targets := uninstallTargets(stdout, inventory)
 	if len(targets) == 0 {
 		fmt.Fprintln(stdout, uninstallNothingMsg)
 		return nil
@@ -160,7 +161,18 @@ func runUninstall(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer
 		fmt.Fprintf(stderr, uninstallFailedFmt+"\n", err)
 		return errSilent
 	}
-	removed, shllRemoved := verifyUninstall(ctx, stderr, targets, code == 0)
+	// Verify only what this batch tried to remove: an unrelated, already-absent
+	// formula's probe must not turn a successful removal into a failure.
+	removedFormulas := make([]string, 0, len(targets))
+	for _, target := range targets {
+		removedFormulas = append(removedFormulas, target.tool.Formula)
+	}
+	inventory, err = installedTapFormulae(ctx, removedFormulas)
+	if err != nil {
+		fmt.Fprintf(stderr, verifyUninstallFailedFmt+"\n", err)
+		return errSilent
+	}
+	removed, shllRemoved := verifyUninstall(stderr, targets, inventory, code == 0)
 	if code == 0 {
 		fmt.Fprintln(stdout)
 		printSummaryTail(stdout, removed, len(targets), nowFunc().Sub(start), colorEnabled(stdout))
@@ -177,58 +189,45 @@ func runUninstall(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer
 
 // verifyUninstall checks the targets again because Homebrew can leave older
 // kegs behind when the uninstall exits successfully.
-func verifyUninstall(ctx context.Context, stderr io.Writer, targets []uninstallTarget, brewSucceeded bool) (removed int, shllRemoved bool) {
+func verifyUninstall(stderr io.Writer, targets []uninstallTarget, inventory map[string]string, brewSucceeded bool) (removed int, shllRemoved bool) {
 	for _, target := range targets {
 		formula := target.tool.Formula
-		state, _ := probeFormulaInstallState(ctx, formula)
-		switch state {
-		case formulaAbsent:
+		if _, installed := inventory[formula]; !installed {
 			removed++
 			shllRemoved = shllRemoved || formula == shllFormula
-		case formulaInstalled:
-			if brewSucceeded {
-				fmt.Fprintf(stderr, retainedKegFmt+"\n", target.tool.Name, formula)
-			} else {
-				fmt.Fprintf(stderr, stillInstalledFmt+"\n", target.tool.Name)
-			}
-		default:
-			fmt.Fprintf(stderr, verifyUninstallFailedFmt+"\n", target.tool.Name, formula)
+			continue
+		}
+		if brewSucceeded {
+			fmt.Fprintf(stderr, retainedKegFmt+"\n", target.tool.Name, formula)
+		} else {
+			fmt.Fprintf(stderr, stillInstalledFmt+"\n", target.tool.Name)
 		}
 	}
 	return removed, shllRemoved
 }
 
 // uninstallTargets reports skipped tools and collects installed formulas in
-// reverse roster order, with brew-managed shll last. An unreadable inventory
-// prevents building a complete removal plan.
-func uninstallTargets(ctx context.Context, stdout io.Writer) ([]uninstallTarget, error) {
+// reverse roster order, with brew-managed shll last.
+func uninstallTargets(stdout io.Writer, inventory map[string]string) []uninstallTarget {
 	var targets []uninstallTarget
 	for _, tool := range Roster {
 		if !tool.brewManaged() {
 			fmt.Fprintf(stdout, "%s: %s\n", tool.Name, delegatedUninstallNote)
 			continue
 		}
-		state, version := probeFormulaInstallState(ctx, tool.Formula)
-		switch state {
-		case formulaInstalled:
+		if version, installed := inventory[tool.Formula]; installed {
 			targets = append(targets, uninstallTarget{tool: tool, version: version})
-		case formulaAbsent:
+		} else {
 			fmt.Fprintf(stdout, "%s: %s\n", tool.Name, notInstalledLabel)
-		default:
-			return nil, fmt.Errorf(uninstallInventoryErrorFmt, tool.Formula)
 		}
 	}
 	slices.Reverse(targets)
-	state, version := probeFormulaInstallState(ctx, shllFormula)
-	switch state {
-	case formulaInstalled:
+	if version, installed := inventory[shllFormula]; installed {
 		self := shllSelf
 		self.Formula = shllFormula
 		targets = append(targets, uninstallTarget{tool: self, version: version})
-	case formulaUnknown:
-		return nil, fmt.Errorf(uninstallInventoryErrorFmt, shllFormula)
 	}
-	return targets, nil
+	return targets
 }
 
 // brewUninstallArgv serves both the dry-run preview and the streamed brew call.

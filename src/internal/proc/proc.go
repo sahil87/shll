@@ -156,6 +156,9 @@ type Request struct {
 	Dir       string
 	Stdout    io.Writer
 	Stderr    io.Writer
+	// Env holds extra KEY=VALUE pairs appended to the inherited environment
+	// (later entries win, per os/exec). nil inherits the environment unchanged.
+	Env []string
 }
 
 // Runner is the indirection that tests swap to inject fakes. The default
@@ -206,7 +209,13 @@ func RunForeground(ctx context.Context, name string, args ...string) (int, error
 // an error); when exec fails pre-start (binary not found → ErrNotFound, dir
 // missing, other I/O), code is -1 and err is non-nil.
 func RunStreamedTail(ctx context.Context, stdout, stderr io.Writer, name string, args ...string) (code int, tail []byte, err error) {
-	res := Runner(ctx, Request{Name: name, Args: args, Transport: TransportStreamTail, Stdout: stdout, Stderr: stderr})
+	return RunStreamedTailEnv(ctx, stdout, stderr, nil, name, args...)
+}
+
+// RunStreamedTailEnv is RunStreamedTail with extra KEY=VALUE pairs appended to
+// the child's inherited environment (see Request.Env).
+func RunStreamedTailEnv(ctx context.Context, stdout, stderr io.Writer, env []string, name string, args ...string) (code int, tail []byte, err error) {
+	res := Runner(ctx, Request{Name: name, Args: args, Transport: TransportStreamTail, Stdout: stdout, Stderr: stderr, Env: env})
 	if res.Err != nil {
 		return -1, res.Tail, res.Err
 	}
@@ -236,6 +245,9 @@ func defaultRunner(ctx context.Context, req Request) Result {
 	cmd := exec.CommandContext(ctx, req.Name, req.Args...)
 	if req.Dir != "" {
 		cmd.Dir = req.Dir
+	}
+	if len(req.Env) > 0 {
+		cmd.Env = append(os.Environ(), req.Env...)
 	}
 	switch req.Transport {
 	case TransportCapture:

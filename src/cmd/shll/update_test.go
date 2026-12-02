@@ -385,6 +385,45 @@ func TestUpdate_SelfNotBrewInstalled(t *testing.T) {
 	}
 }
 
+func TestUpdate_SelfUpgradePinsTapMetadata(t *testing.T) {
+	// The run refreshes the tap once and trusts that formula's dependencies, so
+	// the self-upgrade must not auto-update again (a newer formula could add an
+	// untrusted dependency). Only the self-upgrade carries the pin.
+	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+		if req.Name == brewBinary && len(req.Args) == 4 && req.Args[0] == "list" {
+			if req.Args[3] == shllFormula || req.Args[3] == formulaPrefix+"hop" {
+				return proc.Result{Stdout: []byte(req.Args[3] + " 1.0.0\n")}
+			}
+			return proc.Result{Err: errors.New("not installed")}
+		}
+		if isRkDesktopProbe(req) {
+			return rkDesktopStatusResult(false)
+		}
+		return proc.Result{}
+	}}
+	installFakeRunner(t, f)
+
+	var stdout, stderr bytes.Buffer
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil); err != nil {
+		t.Fatalf("runUpdate err = %v (stderr=%q)", err, stderr.String())
+	}
+	sawUpgrade := false
+	for _, req := range f.recordedCalls() {
+		isSelfUpgrade := req.Name == brewBinary && slices.Equal(req.Args, []string{"upgrade", shllFormula})
+		pinned := slices.Contains(req.Env, brewNoAutoUpdateEnv)
+		switch {
+		case isSelfUpgrade && !pinned:
+			t.Errorf("self-upgrade env = %v, want %s", req.Env, brewNoAutoUpdateEnv)
+		case !isSelfUpgrade && len(req.Env) > 0:
+			t.Errorf("%s %v carries env %v; only the self-upgrade is pinned", req.Name, req.Args, req.Env)
+		}
+		sawUpgrade = sawUpgrade || isSelfUpgrade
+	}
+	if !sawUpgrade {
+		t.Fatal("expected brew upgrade " + shllFormula)
+	}
+}
+
 func TestUpdate_OnlyShllInstalled(t *testing.T) {
 	// shll itself installed via brew, but no roster tools installed. shll
 	// update must still self-upgrade and exit 0 — the previous "No shll

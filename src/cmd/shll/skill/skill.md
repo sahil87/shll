@@ -50,6 +50,6 @@ One line each, keyed to the subcommand:
 ## Gotchas
 
 - **Two-step skill discovery.** `shll skill` alone is a *glossary* (one line per tool), not a dump of every bundle — call `shll skill <tool>` for the tool you actually need. Loading all bundles at once wastes context. A large-scope tool's core bundle lists topic pages; enumerate them with `shll skill <tool> topics` (one name per line, empty when the tool ships none) and reach one with `shll skill <tool> <topic>` (e.g. `shll skill rk display`), which fails with the tool's own unknown-topic error (its exit code and stderr propagated) when the topic is wrong.
-- **`shll skill <tool>` needs the tool installed and recent.** A tool not on PATH, or one whose version predates its `skill` subcommand, prints a one-line notice to stderr and exits 1 — run `shll update`.
+- **`shll skill <tool>` needs the tool installed and recent.** A tool not on PATH prints a one-line notice to stderr and exits 1 — run `shll install` (a whole-roster `shll update` skips missing tools). A tool whose installed version predates its `skill` subcommand does the same — run `shll update <tool>`.
 - **Homebrew ≥ 6.0.4 with tap trust.** The bootstrap records trust for shll and its tap dependencies. `shll install` trusts each missing formula before installing it.
 - **shll is stateless.** Every invocation re-derives facts (installed versions, latest releases) live — there is no cache to clear or config to seed.

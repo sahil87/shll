@@ -413,10 +413,11 @@ preflight() {
 # Re-trusting an already-trusted formula is a no-op.
 trust_shll() {
     if "$BREW" trust --help >/dev/null 2>&1; then
-        "$BREW" tap "$shll_tap"
-        if [ "$1" = upgrade ]; then
-            # Refresh before reading dependencies from the local tap.
+        installed_taps=$("$BREW" tap)
+        if printf '%s\n' "$installed_taps" | grep -Fxq "$shll_tap"; then
             "$BREW" update --quiet
+        else
+            HOMEBREW_NO_AUTO_UPDATE=1 "$BREW" tap "$shll_tap"
         fi
         "$BREW" trust --formula "$shll_formula"
         deps=$("$BREW" deps --direct "$shll_formula") || {
@@ -431,6 +432,20 @@ trust_shll() {
         done <<EOF
 $deps
 EOF
+        # The install/upgrade below must use exactly this formula metadata.
+        shll_metadata_pinned=1
+    fi
+}
+
+# brew_shll runs shll's own install/upgrade. After trust_shll refreshed the tap
+# and trusted that formula's dependencies, auto-update is disabled so brew
+# cannot swap in a newer formula with untrusted dependencies. On a brew without
+# `brew trust` (trust_shll did nothing) brew keeps its normal auto-update.
+brew_shll() {
+    if [ "$shll_metadata_pinned" -eq 1 ]; then
+        HOMEBREW_NO_AUTO_UPDATE=1 "$BREW" "$@"
+    else
+        "$BREW" "$@"
     fi
 }
 
@@ -500,17 +515,18 @@ main() {
 
     shll_tap=sahil87/tap
     shll_formula="$shll_tap/shll"
+    shll_metadata_pinned=0
     ignored_tool_names_note='note: tool names are ignored — the toolkit installs as a whole'
 
     phase_start "shll handoff"
     if ! command -v shll >/dev/null 2>&1; then
         echo "shll not found — installing $shll_formula via Homebrew..."
-        trust_shll install
-        "$BREW" install "$shll_formula"
+        trust_shll
+        brew_shll install "$shll_formula"
     elif "$BREW" list --versions "$shll_formula" >/dev/null 2>&1; then
         echo "shll found — upgrading $shll_formula via Homebrew..."
-        trust_shll upgrade
-        "$BREW" upgrade "$shll_formula"
+        trust_shll
+        brew_shll upgrade "$shll_formula"
     fi
 
     # Preserve install flags in order and accept old invocations with tool names.
