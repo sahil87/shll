@@ -55,15 +55,15 @@ The full happy/unhappy paths, in the order `runUpdate` evaluates them (`src/cmd/
 - **Zero args → whole-roster run, byte-for-byte unchanged.** `subset := len(args) > 0` is false, so the contract above (probe whole roster + shll self-upgrade) holds verbatim. This is the back-compat anchor.
 - **One or more args → operate on just the named subset.** The args form a *set*, not a sequence.
 
-**Valid targets for `update`**: the seven `Roster` names (`hexokit`, `rk-desktop`, `fab-kit`, `wt`, `idea`, `tu`, `hop`) **plus** the literal `shll`. `shll` is special — it is not in `Roster` (Constitution III — `Roster` is the sub-tool list), so the self-target name is the named constant `shllTargetToken = "shll"` (`src/cmd/shll/tools.go`). Naming `shll` engages the existing self-upgrade path (`brew upgrade sahil87/tap/shll`); see [shll self-upgrade](#shll-self-upgrade).
+**Valid targets for `update`**: the eight `Roster` names (`hexokit`, `rk-desktop`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`) **plus** the literal `shll`. `shll` is special — it is not in `Roster` (Constitution III — `Roster` is the sub-tool list), so the self-target name is the named constant `shllTargetToken = "shll"` (`src/cmd/shll/tools.go`). Naming `shll` engages the existing self-upgrade path (`brew upgrade sahil87/tap/shll`); see [shll self-upgrade](#shll-self-upgrade).
 
-**The legacy aliases `rk` and `run-kit` → `hexokit`.** `shll update rk` / `shll update run-kit` resolve via the `legacyAliases` map to the canonical `hexokit` tool, reported through `resolveTargets`' `aliased []string` return, so `runUpdate` prints a one-line `note: rk is now hexokit` / `note: run-kit is now hexokit` (`printAliasNotices`, to stdout, before the status line). The aliases are **not** advertised in the valid-targets diagnostic — `shll update foo` lists canonical names only (`valid targets: shll, hexokit, rk-desktop, fab-kit, wt, idea, tu, hop`, no `rk`/`run-kit`). An aliased target then follows the plain single-probe delegated-upgrade path (or the graceful skip / named `not installed` error when hexokit is absent). See [cli/commands §the legacy target aliases](/cli/commands.md#the-legacy-target-aliases).
+**The legacy aliases `rk` and `run-kit` → `hexokit`.** `shll update rk` / `shll update run-kit` resolve via the `legacyAliases` map to the canonical `hexokit` tool, reported through `resolveTargets`' `aliased []string` return, so `runUpdate` prints a one-line `note: rk is now hexokit` / `note: run-kit is now hexokit` (`printAliasNotices`, to stdout, before the status line). The aliases are **not** advertised in the valid-targets diagnostic — `shll update foo` lists canonical names only (`valid targets: shll, hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop`, no `rk`/`run-kit`). An aliased target then follows the plain single-probe delegated-upgrade path (or the graceful skip / named `not installed` error when hexokit is absent). See [cli/commands §the legacy target aliases](/cli/commands.md#the-legacy-target-aliases).
 
 **Roster-order processing.** A subset is always processed in `Roster` order regardless of arg order — `resolveTargets` returns the selected `Tool`s in roster order. Example: `shll update wt fab-kit` processes `fab-kit` then `wt`. When `shll` is among the targets it keeps its position as the **first** step (self-upgrade before the roster loop), exactly as in a whole-roster run — `shll update shll hop` runs `shll (self)` first, then `hop`. (The ordering contract: [Roster order](#roster-order).)
 
 **Validation is up front, before any work (`runUpdate` resolves the subset before `hasBrew`, the status line, and `probeRoster`).** Two error classes, both exit non-zero via `errSilent`:
 
-1. **Unknown / typo'd name** → `resolveTargets(args, true)` returns a non-nil error; `runUpdate` writes `shll update: <detail>` to stderr and returns `errSilent` with **zero brew/network side effect** (no probe, no `brew update`). All unknown args are reported at once (a better one-shot fix), e.g. `shll update: unknown targets "foo", "bar" (valid targets: shll, hexokit, rk-desktop, fab-kit, wt, idea, tu, hop)`.
+1. **Unknown / typo'd name** → `resolveTargets(args, true)` returns a non-nil error; `runUpdate` writes `shll update: <detail>` to stderr and returns `errSilent` with **zero brew/network side effect** (no probe, no `brew update`). All unknown args are reported at once (a better one-shot fix), e.g. `shll update: unknown targets "foo", "bar" (valid targets: shll, hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop)`.
 2. **Named-but-not-installed** → distinct from the whole-roster *graceful skip*. Because the user named the tool explicitly, its absence is surfaced as an error, not silently skipped. Enforced **after** probing (where install facts exist): every selected target that probed not-installed — including `shll` itself on a non-brew dev build (e.g. a `go install` binary, where `isInstalled(shllFormula)` is false) — is reported as `shll update: <name>: not installed`, all missing targets at once in roster order, before any `brew update`/upgrade.
 
 **How the subset is applied (no parallel loop).** `runUpdate` reuses the existing whole-roster code paths: after enforcing the not-installed error, it marks `probes[i].installed = false` for every roster tool *not* in the selection, and overrides `shllSelfInstalled` to `selfSelected && shllInstalled`. The existing `total`/upgrade-loop/dry-run/tail code then operates on the subset with no structural change (Design Decision #3 of this change — smallest diff, preserves every order-independent invariant).
@@ -237,30 +237,32 @@ Design Decision #3 ("sequential, not parallel") governs **upgrades only** — th
 
 ### Worked header example
 
-With shll brew-installed and the six brew-managed tools present (rk-desktop absent, per its probe), `shll update` (plain, non-TTY) frames the run as (blank lines shown explicitly):
+With shll brew-installed and the seven brew-managed tools present (rk-desktop absent, per its probe), `shll update` (plain, non-TTY) frames the run as (blank lines shown explicitly):
 
 ```
 Checking installed shll tools…
-==> [1/7] shll (self)
+==> [1/8] shll (self)
 <shll's brew upgrade output…>
 
-==> [2/7] hexokit
+==> [2/8] hexokit
 <hexokit's update output…>
 
-==> [3/7] fab-kit
+==> [3/8] fab-kit
 
-==> [4/7] wt
+==> [4/8] gig
 
-==> [5/7] idea
+==> [5/8] wt
 
-==> [6/7] tu
+==> [6/8] idea
 
-==> [7/7] hop
+==> [7/8] tu
 
-Done — 7 of 7 tools succeeded in 1m12s.
+==> [8/8] hop
+
+Done — 8 of 8 tools succeeded in 1m12s.
 ```
 
-An installed rk-desktop slots in as its own `==> [N/M] rk-desktop` header directly after hexokit (roster adjacency — the delegated `rk desktop update` streams like any other), raising `M` by one. This exact sequence (status line, `[1/7] shll (self)` first, a blank line before each subsequent header and before the tail, and the duration-bearing tail) is the `TestUpdate_HeadersAndTail` golden in `src/cmd/shll/update_test.go` (which installs a deterministic clock returning `t0` then `t0+72s` so the tail reads `in 1m12s`). `TestUpdate_HeaderPrecedesOutput` pins that the `==> [1/1] hop` header is in the buffer *before* hop's streamed upgrade runs; `TestUpdate_PartialFailureTail` pins the partial-failure tail `1 succeeded, 1 failed in 1m12s — see above.` and asserts the honesty constraint (no "updated"/"up-to-date").
+An installed rk-desktop slots in as its own `==> [N/M] rk-desktop` header directly after hexokit (roster adjacency — the delegated `rk desktop update` streams like any other), raising `M` by one. This exact sequence (status line, `[1/8] shll (self)` first, a blank line before each subsequent header and before the tail, and the duration-bearing tail) is the `TestUpdate_HeadersAndTail` golden in `src/cmd/shll/update_test.go` (which installs a deterministic clock returning `t0` then `t0+72s` so the tail reads `in 1m12s`). `TestUpdate_HeaderPrecedesOutput` pins that the `==> [1/1] hop` header is in the buffer *before* hop's streamed upgrade runs; `TestUpdate_PartialFailureTail` pins the partial-failure tail `1 succeeded, 1 failed in 1m12s — see above.` and asserts the honesty constraint (no "updated"/"up-to-date").
 
 ### Run duration and the clock seam
 
@@ -320,19 +322,20 @@ Pinned by `progress_test.go` (byte-exact sequence forms, disabled no-op, `bytes.
 Formatting lives in `ui.go`'s `printUpdatePreview` → `printPreviewRows`: a 2-space row indent (`previewIndent`), tool labels left-padded to the **longest label present** (including `shll (self)`, the widest at 11 chars when present), then a 2-space gap (`previewGap`) before the command — so commands line up in a readable column. The preview rows carry **no `[N/M]` counter and no blank-line spacing** — those are streaming-loop concerns; the preview is a static aligned table.
 
 ```
-Would update 7 tools (brew metadata refresh first):
+Would update 8 tools (brew metadata refresh first):
   shll (self)  brew upgrade sahil87/tap/shll
   hexokit      hexokit update
   fab-kit      fab-kit update
+  gig          gig update
   wt           wt update
   idea         idea update
   tu           tu update
   hop          hop update
 ```
 
-(`TestUpdate_DryRunPreviewWithSelf` golden — shll brew-installed, the six brew-managed tools present, rk-desktop absent, no tool advertises the flag.)
+(`TestUpdate_DryRunPreviewWithSelf` golden — shll brew-installed, the seven brew-managed tools present, rk-desktop absent, no tool advertises the flag.)
 
-**Graceful degradation (Constitution V).** The preview lists only actionable tools — uninstalled roster tools are omitted, exactly as they are skipped in the real upgrade loop. With only `hop` and `wt` installed and shll not brew-installed, the preview is exactly those two in roster order (`wt` then `hop`), header `Would update 2 tools (brew metadata refresh first):` (`TestUpdate_DryRunGracefulDegradation`). `TestUpdate_DryRunPreview` covers the six brew-managed tools with shll *not* brew-installed and `hexokit`/`hop` advertising the flag (so they read `… update --skip-brew-update`); `TestUpdate_RkDesktopDryRunPreview` pins that an installed rk-desktop previews its delegated `rk desktop update` row without executing it.
+**Graceful degradation (Constitution V).** The preview lists only actionable tools — uninstalled roster tools are omitted, exactly as they are skipped in the real upgrade loop. With only `hop` and `wt` installed and shll not brew-installed, the preview is exactly those two in roster order (`wt` then `hop`), header `Would update 2 tools (brew metadata refresh first):` (`TestUpdate_DryRunGracefulDegradation`). `TestUpdate_DryRunPreview` covers six brew-managed tools (all but gig) with shll *not* brew-installed and `hexokit`/`hop` advertising the flag (so they read `… update --skip-brew-update`); `TestUpdate_RkDesktopDryRunPreview` pins that an installed rk-desktop previews its delegated `rk desktop update` row without executing it.
 
 **Empty case.** When nothing is installed AND shll itself is not brew-installed, the dry-run path never reaches the preview builder — the shared nothing-to-do short-circuit (step 5) fires first, so stdout is exactly `Checking installed shll tools…\nNo shll tools installed.\n` (the `noToolsInstalledMsg` constant, shared with the non-dry-run short-circuit), exit 0, no preview table, no `brew update` (`TestUpdate_DryRunEmptyCase`).
 
@@ -352,7 +355,7 @@ The downstream consumer is HexoKit's dashboard update button (`handleShllUpdate`
 
 ## Roster order
 
-`shll update` probes and upgrades in `Roster` order (step 8 iterates `Roster`) — **importance-descending with dependency adjacency**: `hexokit, rk-desktop, fab-kit, wt, idea, tu, hop`. The tools a user reaches for first lead the list, and a tool sits immediately after the runtime it depends on (rk-desktop directly after hexokit, whose `rk desktop …` subcommands it delegates to). With shll itself brew-installed and the six brew-managed tools present (rk-desktop absent), the per-tool headers print as `==> [1/7] shll (self)` then `==> [2/7] hexokit`, `==> [3/7] fab-kit`, `==> [4/7] wt`, `==> [5/7] idea`, `==> [6/7] tu`, `==> [7/7] hop` (the `[N/M]` counters, 6vuo), each header after the first preceded by a blank line, with the `Done — 7 of 7 tools succeeded in 1m12s.` duration-bearing tail (`TestUpdate_HeadersAndTail` golden — see [Worked header example](#worked-header-example)).
+`shll update` probes and upgrades in `Roster` order (step 8 iterates `Roster`) — **importance-descending with dependency adjacency**: `hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop`. The tools a user reaches for first lead the list, and a tool sits immediately after the runtime it depends on (rk-desktop directly after hexokit, whose `rk desktop …` subcommands it delegates to). With shll itself brew-installed and the seven brew-managed tools present (rk-desktop absent), the per-tool headers print as `==> [1/8] shll (self)` then `==> [2/8] hexokit`, `==> [3/8] fab-kit`, `==> [4/8] gig`, `==> [5/8] wt`, `==> [6/8] idea`, `==> [7/8] tu`, `==> [8/8] hop` (the `[N/M]` counters, 6vuo), each header after the first preceded by a blank line, with the `Done — 8 of 8 tools succeeded in 1m12s.` duration-bearing tail (`TestUpdate_HeadersAndTail` golden — see [Worked header example](#worked-header-example)).
 
 This ordering is **output coherence and meaning**, not correctness: brew owns formula-dependency resolution (correct and idempotent regardless of walk order), each `<tool> update` is self-update-only (no tool's `update` cascades into another tool's upgrade during `shll update`), and each tool's `==> <tool>` section completes and is counted in the summary tail under its own header before the next tool runs. The exact order is enforced by `TestRosterOrder` (`src/cmd/shll/tools_test.go`) — a comment cannot fail CI, so the test guards against an accidental reorder. The roster declaration, the seam fields, and the shared ordering contract live in [cli/commands §hardcoded tool roster](/cli/commands.md#hardcoded-tool-roster). The order-independent update invariants (brew-missing bail, status line, single `brew update`, self-upgrade-before-roster, best-effort loop, summary tail, exit codes) are unaffected by the order; `TestUpdate_SelfUpgradeOrdering`/`TestUpdate_OneUpgradeFails` reference `Roster[0]` (hexokit) dynamically. (t26g)
 
@@ -489,7 +492,7 @@ Covered scenarios (`src/cmd/shll/update_test.go`):
 - `TestUpdate_NoUpdateArgvFallsBackToBrew` — a temporary single-entry roster with a `legacy` tool that has an empty `Update` argv → falls back to `brew upgrade <formula>`; no delegated update, no `--help` probe.
 - `TestUpdate_StatusLinePrecedesProbes` — stdout starts with `updateStatusLine` + `\n` before any probe/brew output.
 - `TestUpdate_BrewUpdateRunsExactlyOnce` — with `hexokit`/`hop`/`wt` installed, `brew update --quiet` runs exactly once for the whole run.
-- `TestUpdate_HeadersAndTail` — shll + the six brew-managed tools installed (rk-desktop absent per its probe); asserts the verbatim `[N/M]` headers (`==> [1/7] shll (self)` first, then `hexokit`, `fab-kit`, `wt`, `idea`, `tu`, `hop`), the blank line before each subsequent header and before the tail, and the duration-bearing `Done — 7 of 7 tools succeeded in 1m12s.` tail (installs a deterministic clock).
+- `TestUpdate_HeadersAndTail` — shll + the seven brew-managed tools installed (rk-desktop absent per its probe); asserts the verbatim `[N/M]` headers (`==> [1/8] shll (self)` first, then `hexokit`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`), the blank line before each subsequent header and before the tail, and the duration-bearing `Done — 8 of 8 tools succeeded in 1m12s.` tail (installs a deterministic clock).
 - `TestUpdate_HeaderPrecedesOutput` *(6vuo)* — the `==> [1/1] hop` header is in the buffer before hop's streamed upgrade runs.
 - `TestUpdate_PartialFailureTail` *(6vuo)* — `hop`+`wt` installed (shll not brewed → `total=2`), hop's delegated update AND its fallback fail → partial-failure tail `1 succeeded, 1 failed in 1m12s — see above.` with the duration before the em-dash; asserts the honesty constraint (no "updated"/"up-to-date").
 - `TestUpdate_DelegatedFailureBrewFallbackRescues` — `idea update` exits 1 → fallback note printed (carrying `exit code 1`), `brew upgrade sahil87/tap/idea` follows the failed delegation, run exits 0.
@@ -497,8 +500,8 @@ Covered scenarios (`src/cmd/shll/update_test.go`):
 - `TestUpdate_NoArgvFailureNoDoubleBrewUpgrade` — a no-`Update`-argv tool whose primary `brew upgrade` fails → exactly one brew upgrade, no fallback note.
 - `TestUpdate_DelegationUnlinkedKegSelfHeal` / `TestUpdate_DelegationUnlinkedKegLinkFails` — the relink heal: ErrNotFound → `brew link` between the two delegation attempts, relink note on stdout, no fallback after a successful retry; a failed link skips the retry (link failure on stderr, no relink note) and the fallback then rescues the tool.
 - `TestUpdate_EmptyCaseNoHeaderNoTail` *(6vuo)* — nothing installed → status line + `No shll tools installed.` only, with no `==>` header and no `Done —`/duration tail.
-- `TestUpdate_DryRunPreview` *(6vuo)* — shll NOT brew-installed, the six brew-managed tools installed (rk-desktop absent), `hexokit`/`hop` advertise the flag → verbatim aligned-column preview (`Would update 6 tools (brew metadata refresh first):` then padded rows in roster order, `hexokit`/`hop` reading `… update --skip-brew-update`).
-- `TestUpdate_DryRunPreviewWithSelf` *(6vuo)* — shll brew-installed + the six brew-managed tools, no flag advertised → preview lists `shll (self)` first (`brew upgrade sahil87/tap/shll`) then the roster order (`hexokit`, `fab-kit`, `wt`, `idea`, `tu`, `hop`), `shll (self)` is the widest label so all commands align under it.
+- `TestUpdate_DryRunPreview` *(6vuo)* — shll NOT brew-installed, six brew-managed tools installed (every brew-managed tool but gig; rk-desktop absent), `hexokit`/`hop` advertise the flag → verbatim aligned-column preview (`Would update 6 tools (brew metadata refresh first):` then padded rows in roster order, `hexokit`/`hop` reading `… update --skip-brew-update`).
+- `TestUpdate_DryRunPreviewWithSelf` *(6vuo)* — shll brew-installed + the seven brew-managed tools, no flag advertised → preview lists `shll (self)` first (`brew upgrade sahil87/tap/shll`) then the roster order (`hexokit`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`), `shll (self)` is the widest label so all commands align under it.
 - `TestUpdate_DryRunNoWrites` *(6vuo)* — read-only probes (`brew list`, a `<tool> update --help`) ARE recorded; `brew update --quiet`/`brew upgrade`/every `<tool> update`/every `brew upgrade <formula>` are NOT; and **zero** `TransportForeground`/`TransportStreamTail` calls.
 - `TestUpdate_DryRunGracefulDegradation` *(6vuo)* — only `hop`+`wt` installed → preview lists exactly `wt`, `hop` (roster order), header `Would update 2 tools (brew metadata refresh first):`.
 - `TestUpdate_DryRunEmptyCase` *(6vuo)* — nothing installed → dry-run mirrors the nothing-to-do message, no preview table, no `brew update`, exit 0.
