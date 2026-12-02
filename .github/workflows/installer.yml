@@ -85,7 +85,7 @@ jobs:
         run: |
           env -i HOME="$HOME" USER="$USER" TERM=dumb SHELL=/bin/zsh \
             PATH=/usr/bin:/bin:/usr/sbin:/sbin \
-            sh scripts/install.sh run-kit --no-agent-setup
+            sh scripts/install.sh hexokit --no-agent-setup
 
       - name: Startup files after install
         run: |

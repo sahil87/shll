@@ -36,7 +36,7 @@ const (
 // column), and installed (the version-style PATH probe result).
 //
 // Self marks the shll-self entry (the prepended manager row). It is `omitempty`,
-// so it is absent on the 6 managed tools and present (`true`) only on shll —
+// so it is absent on every managed roster tool and present (`true`) only on shll —
 // letting scripting consumers driving `brew install` filter shll out via
 // `select(.self != true)` before acting on the array.
 type listItem struct {
@@ -114,7 +114,7 @@ func probeInstalled(ctx context.Context) []bool {
 
 // repoURL returns the full source-repo URL for a tool, built from the named
 // githubOrgBase constant and the tool's explicit Repo slug (which is not always
-// equal to Name — rk's repo is run-kit). Single place the URL is composed, so
+// equal to Name — rk-desktop's repo is hexokit). Single place the URL is composed, so
 // the table column and the JSON repo field never drift.
 func repoURL(t Tool) string {
 	return githubOrgBase + t.Repo

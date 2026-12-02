@@ -1,16 +1,18 @@
 #!/bin/sh
 # HexoKit toolkit bootstrap — served at https://hexokit.com/install
-# (shll.ai/install is a byte copy). hexokit.com appends a product-first
-# default at deploy time: with no tool arguments it converges shll + HexoKit
-# only; this raw script alone converges everything.
+# (shll.ai/install is a byte copy). With no tool arguments it converges the
+# whole toolkit; name tools to converge only those.
 #
-#   curl -fsSL https://hexokit.com/install | sh                # shll + HexoKit (raw script: everything)
-#   curl -fsSL https://hexokit.com/install | sh -s -- hop wt   # converge a subset
+#   curl -fsSL https://hexokit.com/install | sh                  # the whole toolkit
+#   curl -fsSL https://hexokit.com/install | sh -s -- hexokit    # minimal: shll + HexoKit
+#   curl -fsSL https://hexokit.com/install | sh -s -- hop wt     # converge a subset
 #
 # This script owns the whole pre-brew phase: it preflights the tools the
 # install needs (git/CLT, curl, tmux), bootstraps Homebrew headlessly when
 # it's absent, and then solves the circularity that shll cannot trust/install
-# its own Homebrew formula before it exists. Everything else — the tool
+# its own Homebrew formula before it exists — and, when shll is already
+# brew-installed, upgrades it first so a stale shll never drives the
+# install. Everything else — the tool
 # roster, subset filtering, per-formula trust for the other tools, graceful
 # skips — lives in `shll install` / `shll update`, which this script hands
 # off to.
@@ -105,8 +107,10 @@ brew_rc_file() {
 # re-run — the line is inserted above the first of them; otherwise it is
 # appended, and the hand-off's `shll install` (shll setup shell, rk agent
 # setup) appends its blocks after it. Idempotent: a file that already
-# mentions `brew shellenv` is left alone. Never fatal: on any write failure
-# (or an unsupported shell) it falls back to printing the line.
+# mentions `brew shellenv` is left alone. The target is created when missing,
+# except a macOS ~/.bash_profile (see below). Never fatal: on any write
+# failure, a missing ~/.bash_profile, or an unsupported shell it falls back
+# to printing the line.
 persist_brew_shellenv() {
     brew_bin=$1
     line="eval \"\$($brew_bin shellenv)\""
@@ -123,6 +127,16 @@ persist_brew_shellenv() {
     # fresh account often has none — create it empty so the wiring lands.
     if [ "$(basename "${SHELL:-}")" = zsh ] && [ ! -e "${ZDOTDIR:-$HOME}/.zshrc" ]; then
         (: >>"${ZDOTDIR:-$HOME}/.zshrc") 2>/dev/null || true
+    fi
+
+    # macOS bash: never create ~/.bash_profile — a new one would make login
+    # bash skip ~/.profile (bash reads only the first of .bash_profile /
+    # .bash_login / .profile). rk's guard follows the same rule.
+    if [ "$rc" = "$HOME/.bash_profile" ] && [ ! -e "$rc" ]; then
+        echo "Homebrew installed. To make brew (and the installed tools) resolvable in future shells,"
+        echo "add this line to your shell startup file:"
+        echo "  $line"
+        return 0
     fi
 
     if [ -f "$rc" ] && grep -q 'brew shellenv' "$rc"; then
@@ -275,6 +289,17 @@ preflight() {
     # warning above (with its fix command) is the whole treatment.
 }
 
+# Homebrew 6.0+ requires a persisted trust record before a tap formula's
+# sandboxed install (or upgrade) may run. Detect the trust subcommand by
+# capability probe (never a version-floor check) — pre-6.0 brews have no
+# `brew trust` and no trust requirement, so skip the step silently there.
+# Re-trusting an already-trusted formula is a no-op.
+trust_shll() {
+    if "$BREW" trust --help >/dev/null 2>&1; then
+        "$BREW" trust --formula sahil87/tap/shll
+    fi
+}
+
 main() {
     phase_start "preflight"
     preflight
@@ -291,7 +316,11 @@ main() {
     if ! command -v brew >/dev/null 2>&1; then
         echo "Homebrew not found — installing it with the official installer (NONINTERACTIVE=1)..."
         osc_progress 3
-        NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+        # umask 022: brew.sh creates its prefix via sudo, and sudo ORs the
+        # caller's umask into its own — a restrictive login umask (Ubuntu
+        # 26.04 desktops ship 0007) leaves /home/linuxbrew root-owned 0750,
+        # and brew.sh then fails at its own `cd` into the prefix.
+        (umask 022 && NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)")
         osc_progress 0
         bootstrapped=1
     fi
@@ -338,14 +367,19 @@ main() {
     phase_start "shll handoff"
     if ! command -v shll >/dev/null 2>&1; then
         echo "shll not found — installing sahil87/tap/shll via Homebrew..."
-        # Homebrew 6.0+ requires a persisted trust record before a tap formula's
-        # sandboxed install may run. Detect the trust subcommand by capability
-        # probe (never a version-floor check) — pre-6.0 brews have no `brew
-        # trust` and no trust requirement, so skip the step silently there.
-        if "$BREW" trust --help >/dev/null 2>&1; then
-            "$BREW" trust --formula sahil87/tap/shll
-        fi
+        trust_shll
         "$BREW" install sahil87/tap/shll
+    elif "$BREW" list --versions sahil87/tap/shll >/dev/null 2>&1; then
+        # shll is already installed: upgrade it first, so a stale shll never
+        # drives the install (an old shll rejects roster names it predates —
+        # shll <= v0.1.33 rejects `hexokit`). `shll update` below upgrades shll
+        # too, but only after `shll install` has already parsed the args. An
+        # already-current formula is a no-op (brew exits 0). Gated on brew
+        # managing shll: a non-brew shll on PATH (a `just install` dev build)
+        # is left alone.
+        echo "shll found — upgrading sahil87/tap/shll via Homebrew..."
+        trust_shll
+        "$BREW" upgrade sahil87/tap/shll
     fi
 
     # Hand off to shll for the rest of the roster — converge to complete and

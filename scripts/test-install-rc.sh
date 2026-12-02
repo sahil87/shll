@@ -140,7 +140,21 @@ for variant in plain block; do
     else fail "unwritable file ($variant)"; cat "$work/out" >&2; fi
 done
 
-# 11. The real point, in a brand-new shell with a bare PATH (a fresh terminal):
+# 11. bash, no startup file: Linux creates ~/.bashrc; macOS never creates
+#     ~/.bash_profile (a new one would shadow ~/.profile) and prints the line.
+h=$(newhome t12)
+persist "$h" /bin/bash
+if [ "$(uname -s)" = Darwin ]; then
+    if [ ! -e "$h/$brc" ] && grep -q 'add this line to your shell startup file' "$work/out"; then
+        pass "bash (macOS): no ~/.bash_profile created, line printed"
+    else fail "bash (macOS): missing ~/.bash_profile"; ls -A "$h" >&2; fi
+else
+    if [ "$(tail -n 1 "$h/$brc" 2>/dev/null)" = "$line" ]; then
+        pass "bash (Linux): creates ~/.bashrc with the line"
+    else fail "bash (Linux): missing ~/.bashrc"; ls -A "$h" >&2; fi
+fi
+
+# 12. The real point, in a brand-new shell with a bare PATH (a fresh terminal):
 #     brew resolves, sourcing the shll-style rc raises no "command not found",
 #     and — on Linux, where the line shares .zshenv/.bashrc with rk's guard —
 #     the rk shims dir stays AHEAD of brew's bin (the tmux-guard doctor check).
@@ -158,6 +172,7 @@ for sh_name in zsh bash; do
         printf '%s\n' "$guard_block" >>"$h/.zshenv"
         printf 'command -v brew >/dev/null || echo "command not found: brew"\n' >>"$h/.zshrc"
     else
+        : >"$h/$brc" # macOS never gets a NEW .bash_profile (see test 11)
         persist "$h" "$sh_bin"
         printf '%s\n' "$guard_block" >>"$h/$brc"
         printf 'command -v brew >/dev/null || echo "command not found: brew"\n' >>"$h/$brc"

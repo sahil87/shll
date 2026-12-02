@@ -15,7 +15,7 @@ import (
 // contract — a comment cannot fail CI, so this test guards against an
 // accidental reorder.
 func TestRosterOrder(t *testing.T) {
-	want := []string{"run-kit", "rk-desktop", "fab-kit", "wt", "idea", "tu", "hop"}
+	want := []string{"hexokit", "rk-desktop", "fab-kit", "gig", "wt", "idea", "tu", "hop"}
 	if len(Roster) != len(want) {
 		t.Fatalf("len(Roster) = %d, want %d", len(Roster), len(want))
 	}
@@ -50,8 +50,8 @@ func TestRosterBrewManagedShape(t *testing.T) {
 // TestRkDesktopEntry pins the roster's first delegated (non-brew) entry: no
 // Formula (no brew helper may touch it), install/update delegating to
 // `rk desktop install`/`rk desktop update`, the installed-probe parsing the
-// `Installed:` line of `rk desktop status`, Repo pointing at run-kit (it ships
-// with run-kit — no repo of its own), no shell-init, and a SkillHint (required
+// `Installed:` line of `rk desktop status`, Repo pointing at hexokit (it ships
+// with hexokit — no repo of its own), no shell-init, and a SkillHint (required
 // of every entry by TestRosterSkillHints).
 func TestRkDesktopEntry(t *testing.T) {
 	tool, ok := rosterTool("rk-desktop")
@@ -76,8 +76,8 @@ func TestRkDesktopEntry(t *testing.T) {
 	if tool.Probe.LinePrefix != "Installed:" || tool.Probe.AbsentValue != "not installed" {
 		t.Errorf("rk-desktop Probe = %+v, want LinePrefix %q / AbsentValue %q", tool.Probe, "Installed:", "not installed")
 	}
-	if tool.Repo != "run-kit" {
-		t.Errorf("rk-desktop Repo = %q, want %q (it ships with run-kit)", tool.Repo, "run-kit")
+	if tool.Repo != "hexokit" {
+		t.Errorf("rk-desktop Repo = %q, want %q (it ships in the hexokit repo)", tool.Repo, "hexokit")
 	}
 	if len(tool.ShellInit) != 0 {
 		t.Errorf("rk-desktop must not carry ShellInit (no shell integration)")
@@ -124,10 +124,10 @@ func TestShllSelf_Descriptor(t *testing.T) {
 
 func TestShllSelf_NotInRoster(t *testing.T) {
 	// The descriptor must NOT have leaked into Roster (Constitution III +
-	// roster-order invariant). Roster stays exactly the 7 managed sub-tools
-	// (6 brew-managed + the delegated rk-desktop).
-	if len(Roster) != 7 {
-		t.Errorf("len(Roster) = %d, want 7 (managed sub-tools only)", len(Roster))
+	// roster-order invariant). Roster stays exactly the 8 managed sub-tools
+	// (7 brew-managed + the delegated rk-desktop).
+	if len(Roster) != 8 {
+		t.Errorf("len(Roster) = %d, want 8 (managed sub-tools only)", len(Roster))
 	}
 	if rosterHas(shllTargetToken) {
 		t.Error("shll must NOT be a Roster entry")
@@ -244,8 +244,8 @@ func TestResolveTargets_LegacyAliasResolvesToCanonical(t *testing.T) {
 			t.Fatalf("resolveTargets([rk], allowShll=%v) err = %v, want nil", allowShll, err)
 		}
 		got := toolNames(selected)
-		if len(got) != 1 || got[0] != "run-kit" {
-			t.Fatalf("resolveTargets([rk]) selected = %v, want [run-kit]", got)
+		if len(got) != 1 || got[0] != "hexokit" {
+			t.Fatalf("resolveTargets([rk]) selected = %v, want [hexokit]", got)
 		}
 		if len(aliased) != 1 || aliased[0] != "rk" {
 			t.Fatalf("resolveTargets([rk]) aliased = %v, want [rk]", aliased)
@@ -262,8 +262,8 @@ func TestResolveTargets_RepeatedAliasRecordedOnce(t *testing.T) {
 		t.Fatalf("resolveTargets([rk rk]) err = %v, want nil", err)
 	}
 	got := toolNames(selected)
-	if len(got) != 1 || got[0] != "run-kit" {
-		t.Fatalf("resolveTargets([rk rk]) selected = %v, want [run-kit]", got)
+	if len(got) != 1 || got[0] != "hexokit" {
+		t.Fatalf("resolveTargets([rk rk]) selected = %v, want [hexokit]", got)
 	}
 	if len(aliased) != 1 || aliased[0] != "rk" {
 		t.Fatalf("resolveTargets([rk rk]) aliased = %v, want [rk] (recorded once)", aliased)
@@ -277,8 +277,8 @@ func TestResolveTargets_ValidTargetsListsCanonicalOnly(t *testing.T) {
 	if err == nil {
 		t.Fatal("resolveTargets with unknown arg should error")
 	}
-	if !strings.Contains(err.Error(), "run-kit") {
-		t.Errorf("err = %v, want valid-targets to include canonical run-kit", err)
+	if !strings.Contains(err.Error(), "hexokit") {
+		t.Errorf("err = %v, want valid-targets to include canonical hexokit", err)
 	}
 	// The bare legacy token `rk` must NOT appear as a valid target (it appears only
 	// inside `run-kit`). Guard against a bare `, rk,` / `: rk,` listing.
@@ -290,7 +290,7 @@ func TestResolveTargets_ValidTargetsListsCanonicalOnly(t *testing.T) {
 func TestPrintAliasNotices(t *testing.T) {
 	var buf bytes.Buffer
 	printAliasNotices(&buf, []string{"rk"})
-	if got, want := buf.String(), "note: rk is now run-kit\n"; got != want {
+	if got, want := buf.String(), "note: rk is now hexokit\n"; got != want {
 		t.Errorf("printAliasNotices = %q, want %q", got, want)
 	}
 	// Empty slice prints nothing.
@@ -304,7 +304,142 @@ func TestPrintAliasNotices(t *testing.T) {
 	// legacyAliases is skipped (never a malformed `note: X is now ` line).
 	buf.Reset()
 	printAliasNotices(&buf, []string{"rk", "rk", "bogus"})
-	if got, want := buf.String(), "note: rk is now run-kit\n"; got != want {
+	if got, want := buf.String(), "note: rk is now hexokit\n"; got != want {
 		t.Errorf("printAliasNotices([rk rk bogus]) = %q, want %q", got, want)
+	}
+}
+
+// --- hexokit rename (run-kit → hexokit, change guq7) ---
+
+func TestRosterHexokitEntry(t *testing.T) {
+	tool, ok := rosterTool("hexokit")
+	if !ok {
+		t.Fatal("hexokit must be in the roster")
+	}
+	if tool.Formula != formulaPrefix+"hexokit" {
+		t.Errorf("hexokit Formula = %q, want %q", tool.Formula, formulaPrefix+"hexokit")
+	}
+	if got := strings.Join(tool.Update, " "); got != "hexokit update" {
+		t.Errorf("hexokit Update = %q, want %q", got, "hexokit update")
+	}
+	if tool.Repo != "hexokit" {
+		t.Errorf("hexokit Repo = %q, want %q", tool.Repo, "hexokit")
+	}
+	if got := strings.Join(tool.LegacyNames, ","); got != "rk,run-kit" {
+		t.Errorf("hexokit LegacyNames = %q, want %q", got, "rk,run-kit")
+	}
+	if rosterHas("run-kit") {
+		t.Error("run-kit must no longer be a canonical roster name (it is a legacy alias)")
+	}
+}
+
+func TestResolveTargets_RunKitAliasResolvesToHexokit(t *testing.T) {
+	// The prior canonical name `run-kit` is now a legacy alias of hexokit, on both
+	// update and install, and is recorded for the rename notice.
+	for _, allowShll := range []bool{true, false} {
+		selected, _, aliased, err := resolveTargets([]string{"run-kit"}, allowShll)
+		if err != nil {
+			t.Fatalf("resolveTargets([run-kit], allowShll=%v) err = %v, want nil", allowShll, err)
+		}
+		if got := toolNames(selected); len(got) != 1 || got[0] != "hexokit" {
+			t.Fatalf("resolveTargets([run-kit]) selected = %v, want [hexokit]", got)
+		}
+		if len(aliased) != 1 || aliased[0] != "run-kit" {
+			t.Fatalf("resolveTargets([run-kit]) aliased = %v, want [run-kit]", aliased)
+		}
+	}
+	// Both aliases together still select hexokit once and print one notice each.
+	selected, _, aliased, err := resolveTargets([]string{"run-kit", "rk"}, true)
+	if err != nil {
+		t.Fatalf("resolveTargets([run-kit rk]) err = %v", err)
+	}
+	if got := toolNames(selected); len(got) != 1 || got[0] != "hexokit" {
+		t.Fatalf("resolveTargets([run-kit rk]) selected = %v, want [hexokit]", got)
+	}
+	var buf bytes.Buffer
+	printAliasNotices(&buf, aliased)
+	if got, want := buf.String(), "note: run-kit is now hexokit\n"; got != want {
+		// Set semantics: rk maps to the already-wanted hexokit, so only the first
+		// alias seen is recorded.
+		t.Errorf("notices = %q, want %q", got, want)
+	}
+}
+
+// TestRosterGigEntry pins gig's registration (change bs53): a brew-managed tool
+// shaped like idea — own `update`, default `gig skill` argv, no shell
+// integration, no delegated seam, no legacy names, no proactive hint.
+func TestRosterGigEntry(t *testing.T) {
+	tool, ok := rosterTool("gig")
+	if !ok {
+		t.Fatal("gig must be in the roster")
+	}
+	if tool.Formula != formulaPrefix+"gig" {
+		t.Errorf("gig Formula = %q, want %q", tool.Formula, formulaPrefix+"gig")
+	}
+	if !tool.brewManaged() {
+		t.Error("gig must be brew-managed")
+	}
+	if got := strings.Join(tool.Update, " "); got != "gig update" {
+		t.Errorf("gig Update = %q, want %q", got, "gig update")
+	}
+	if got := strings.Join(skillArgv(tool), " "); got != "gig skill" {
+		t.Errorf("gig skill argv = %q, want %q", got, "gig skill")
+	}
+	if tool.Repo != "gig" {
+		t.Errorf("gig Repo = %q, want %q", tool.Repo, "gig")
+	}
+	if tool.Description == "" || tool.SkillHint == "" {
+		t.Errorf("gig needs a Description and a SkillHint, got %+v", tool)
+	}
+	if len(tool.ShellInit) != 0 || len(tool.Skill) != 0 || len(tool.Install) != 0 || tool.Probe != nil || len(tool.LegacyNames) != 0 || tool.ProactiveHint != "" {
+		t.Errorf("gig must carry no ShellInit/Skill/Install/Probe/LegacyNames/ProactiveHint, got %+v", tool)
+	}
+}
+
+// TestResolveTargets_GigIsValidTarget: `shll install gig` / `shll update gig`
+// resolve, and the valid-targets diagnostic lists gig after fab-kit.
+func TestResolveTargets_GigIsValidTarget(t *testing.T) {
+	selected, _, _, err := resolveTargets([]string{"gig"}, false)
+	if err != nil {
+		t.Fatalf("resolveTargets(gig) err = %v, want nil", err)
+	}
+	if got := toolNames(selected); len(got) != 1 || got[0] != "gig" {
+		t.Fatalf("selected = %v, want [gig]", got)
+	}
+	if got := validTargets(true); !strings.Contains(got, "fab-kit, gig, wt") {
+		t.Errorf("validTargets = %q, want gig between fab-kit and wt", got)
+	}
+}
+
+// TestLongHelp_RosterListsIncludeGig pins every hand-written roster and
+// valid-target list in the install/update/uninstall Long help (change bs53):
+// each names gig between fab-kit and wt. Whitespace is collapsed first because
+// the lists wrap across lines.
+func TestLongHelp_RosterListsIncludeGig(t *testing.T) {
+	collapse := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	cases := []struct {
+		cmd  string
+		long string
+		want []string
+	}{
+		{"install", newInstallCmd().Long, []string{
+			"(`hexokit`, `rk-desktop`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`)",
+			"(valid targets: hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop;",
+		}},
+		{"update", newUpdateCmd().Long, []string{
+			"(valid targets: shll, hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop;",
+		}},
+		{"uninstall", newUninstallCmd().Long, []string{
+			"(`hexokit`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`)",
+			"(valid targets: shll, hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop;",
+		}},
+	}
+	for _, c := range cases {
+		long := collapse(c.long)
+		for _, w := range c.want {
+			if !strings.Contains(long, w) {
+				t.Errorf("%s Long help must contain %q, got:\n%s", c.cmd, w, long)
+			}
+		}
 	}
 }
