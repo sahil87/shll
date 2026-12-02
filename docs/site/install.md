@@ -8,16 +8,16 @@ The deep guide to getting `shll` and the rest of the [HexoKit toolkit](https://h
 
 ## Bootstrap via Homebrew
 
-The recommended path is the one-liner — it bootstraps `shll` itself, then hands off to `shll install` and finishes with `shll update`, so what it installs converges to *complete and current*: missing tools are installed, and already-installed tools are upgraded. hexokit.com's copy is **product-first**: with no tool arguments it installs `shll` and HexoKit (`hexokit`) and prints the one command for the rest of the toolkit; name tools after `sh -s --` to pick exactly what you want. It needs curl to download: minimal Ubuntu/Debian images ship without it, so there run `sudo apt-get install -y curl` first.
+The recommended path is the one-liner — it bootstraps `shll` itself, then hands off to `shll install` and finishes with `shll update`, so what it installs converges to *complete and current*: missing tools are installed, and already-installed tools are upgraded. With no tool arguments it installs the whole toolkit — one command, no second step; name tools after `sh -s --` to pick exactly what you want. It needs curl to download: minimal Ubuntu/Debian images ship without it, so there run `sudo apt-get install -y curl` first.
 
 ```sh
-curl -fsSL https://hexokit.com/install | sh     # shll + HexoKit
-shll install                                    # the rest of the toolkit
+curl -fsSL https://hexokit.com/install | sh     # the whole toolkit
 ```
 
-Install a subset by naming tools after `sh -s --`:
+Install a subset by naming tools after `sh -s --` — `hexokit` alone is the minimal install (shll + HexoKit):
 
 ```sh
+curl -fsSL https://hexokit.com/install | sh -s -- hexokit
 curl -fsSL https://hexokit.com/install | sh -s -- hop wt
 ```
 

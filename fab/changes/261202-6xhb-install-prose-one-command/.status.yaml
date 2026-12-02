@@ -1,0 +1,58 @@
+id: 6xhb
+name: 261202-6xhb-install-prose-one-command
+created: 2026-12-02T06:34:52Z
+created_by: sahil87
+change_type: docs
+issues: []
+progress:
+    intake: done
+    apply: done
+    review: done
+    hydrate: done
+    ship: done
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 5
+    acceptance_count: 11
+    acceptance_completed: 11
+confidence:
+    certain: 5
+    confident: 3
+    tentative: 0
+    unresolved: 0
+    score: 4.8
+    fuzzy: true
+    dimensions:
+        signal: 76.3
+        reversibility: 87.5
+        competence: 84.4
+        disambiguation: 81.9
+stage_metrics:
+    intake: {started_at: "2026-12-02T06:34:52Z", driver: fab-new, iterations: 1, completed_at: "2026-12-02T06:42:05Z"}
+    apply: {started_at: "2026-12-02T06:48:26Z", driver: fab-fff, iterations: 3, completed_at: "2026-12-02T06:48:33Z"}
+    review: {started_at: "2026-12-02T06:48:33Z", driver: fab-fff, iterations: 3, completed_at: "2026-12-02T06:49:45Z"}
+    hydrate: {started_at: "2026-12-02T06:49:45Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-02T06:50:23Z"}
+    ship: {started_at: "2026-12-02T06:50:23Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-02T06:50:59Z"}
+prs:
+    - https://github.com/sahil87/shll/pull/111
+change_type_source: explicit
+base_branch: main
+true_impact:
+    added: 355
+    deleted: 22
+    net: 333
+    excluding:
+        added: 9
+        deleted: 9
+        net: 0
+    tests:
+        added: 0
+        deleted: 0
+        net: 0
+    computed_at: "2026-12-02T06:50:59Z"
+    computed_at_stage: ship
+summary: Install prose teaches one command for the whole toolkit; hexokit.com product-first default dropped from memory
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2026-12-02T06:50:59Z

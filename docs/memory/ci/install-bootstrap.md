@@ -7,7 +7,8 @@ description: "`scripts/install.sh` — the `curl … | sh` toolkit bootstrap ser
 The copy-paste install one-liner. Source: `scripts/install.sh`.
 
 ```sh
-curl -fsSL https://hexokit.com/install | sh                # shll + HexoKit (hexokit.com's product-first default; the raw script alone converges everything)
+curl -fsSL https://hexokit.com/install | sh                # the whole toolkit
+curl -fsSL https://hexokit.com/install | sh -s -- hexokit   # minimal: shll + HexoKit
 curl -fsSL https://hexokit.com/install | sh -s -- hop wt   # converge a subset
 ```
 
@@ -116,7 +117,7 @@ The script SHALL announce its three phases (preflight → brew bootstrap → shl
 
 ## The hexokit.com raw-fetch URL contract
 
-`scripts/install.sh` on `main` is what hexokit.com serves at `hexokit.com/install`. The site repo's (`sahil87/hexokit-site`) deploy fetches `https://raw.githubusercontent.com/sahil87/shll/main/scripts/install.sh` into its `public/install` with a fail-hard `curl -f`, then appends a **product-first composition block**: with no tool arguments the served script runs `main hexokit` (installs `shll` + HexoKit only; it passes the legacy `run-kit` target instead when an installed shll rejects `hexokit`) and prints `shll install` as the next step for the rest of the toolkit; tool arguments pass through unchanged. The raw script alone converges the whole roster. `shll.ai/install` is a byte copy of hexokit.com's composed file, refreshed by the redirect stub's deploy (D4 of the rebrand plan — the endpoint is baked into shipped binaries and never lapses). The script's header comment names hexokit.com as the served host and describes the composition.
+`scripts/install.sh` on `main` is what hexokit.com serves at `hexokit.com/install`. The site repo's (`sahil87/hexokit-site`) deploy fetches `https://raw.githubusercontent.com/sahil87/shll/main/scripts/install.sh` into its `public/install` with a fail-hard `curl -f`. The served script's no-args behavior matches the raw script — it converges the whole roster in one command, with no second step; tool arguments pass through unchanged, and `sh -s -- hexokit` is the documented minimal install. How the site composes the served file is hexokit-site's concern (its `docs/memory/build-deploy/install-endpoint.md`). `shll.ai/install` is a byte copy of hexokit.com's composed file, refreshed by the redirect stub's deploy (D4 of the rebrand plan — the endpoint is baked into shipped binaries and never lapses). The script's header comment names hexokit.com as the served host and shows the whole-toolkit, minimal (`hexokit`), and subset invocations.
 
 **The path is load-bearing.** Renaming or moving `scripts/install.sh` breaks the site deploy (the raw-fetch 404s). This is why the local dev script lives at a different path — see [The local dev script](#the-local-dev-script).
 
@@ -125,6 +126,12 @@ The script SHALL announce its three phases (preflight → brew bootstrap → shl
 `scripts/install-local.sh` is the **local dev install script** (bash: `./scripts/build.sh`, then copy `./bin/shll` to `~/.local/bin/shll`), delegated to by the `justfile` `install` recipe — `just install` builds and installs the binary locally. The bootstrap owns the pinned `scripts/install.sh` path (see the URL contract above). (m1zt)
 
 ## Design Decisions
+
+### The bare one-liner installs the whole toolkit
+**Decision**: With no tool arguments the one-liner — raw or as served at hexokit.com — converges the full roster plus shell and agent setup; `sh -s -- hexokit` is the documented way to install less. shll's install prose teaches one command, never "bootstrap, then `shll install`".
+**Why**: On four real machine setups people skipped the second `shll install` step, leaving `wt` missing and `rk riff` failing.
+**Rejected**: Keeping hexokit.com's product-first default (shll + HexoKit) with a printed "now run `shll install`" hint — the hint was already printed and still missed.
+*Introduced by*: 261202-6xhb-install-prose-one-command
 
 ### Script owns the pre-brew phase; `shll install` / `shll update` own everything post-brew
 **Decision**: All logic that must run before brew and shll exist — preflight probes, the headless Homebrew bootstrap, `$BREW`/shellenv handling, and the shll self-trust/install — lives in `scripts/install.sh`; the script then hands off to `shll install "$@"` + `exec shll update <tools>`. Roster knowledge, subset filtering, per-formula trust for the other tools, and graceful skips stay in Go.
