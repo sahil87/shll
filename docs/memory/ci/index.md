@@ -8,5 +8,5 @@
 
 | File | Description |
 |------|-------------|
-| [install-bootstrap](install-bootstrap.md) | `scripts/install.sh` — the `curl … | sh` toolkit bootstrap served at hexokit.com/install: POSIX-sh, truncation-guarded, owns the pre-brew phase (git/curl preflight; on Linux before brew, apt prerequisites and a never-prompting sudo check; headless Homebrew bootstrap, `$BREW` + shellenv), capability-probed tap-trust, installs or upgrades shll, tty-gated phase lines, then `shll install "$@"` + `exec shll update` (tool names only). Load-bearing — hexokit-site raw-fetches it from `main`. |
-| [release-workflow](release-workflow.md) | `release.yml` — cross-compile, publish a GitHub Release, and update the Homebrew tap on `v*` tags. Carries no hexokit.com publish step — hexokit.com pulls via its own scheduled `shll help-dump` job. |
+| [install-bootstrap](install-bootstrap.md) | `scripts/install.sh` — POSIX toolkit bootstrap served at hexokit.com/install. Covers preflight, headless Homebrew and shellenv, per-formula trust using shll’s direct tap dependencies, metadata pinning, and the flags-only hand-off to `shll install` followed by bare `shll update`. |
+| [release-workflow](release-workflow.md) | `release.yml` — cross-compiles, publishes GitHub Releases, and updates the Homebrew tap for `v*` tags. Covers the two-release suite dependency rollout and hexokit.com’s scheduled help-tree pull. |

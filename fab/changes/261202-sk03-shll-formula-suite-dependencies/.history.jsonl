@@ -30,3 +30,5 @@
 {"action":"re-entry","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-02T22:15:59Z"}
 {"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"hydrate","ts":"2026-12-02T22:22:27Z"}
 {"event":"review","result":"passed","ts":"2026-12-02T22:22:27Z"}
+{"cmd":"fab-continue","event":"command","ts":"2026-12-02T22:29:09Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"ship","ts":"2026-12-02T22:31:24Z"}

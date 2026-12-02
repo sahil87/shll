@@ -8,8 +8,8 @@ progress:
     intake: done
     apply: done
     review: done
-    hydrate: active
-    ship: pending
+    hydrate: done
+    ship: active
     review-pr: pending
 plan:
     generated: true
@@ -32,24 +32,26 @@ stage_metrics:
     intake: {started_at: "2026-12-02T19:55:24Z", driver: fab-new, iterations: 1, completed_at: "2026-12-02T20:17:33Z"}
     apply: {started_at: "2026-12-02T22:13:11Z", driver: fab-fff, iterations: 9, completed_at: "2026-12-02T22:15:59Z"}
     review: {started_at: "2026-12-02T22:15:59Z", driver: fab-fff, iterations: 9, completed_at: "2026-12-02T22:22:27Z"}
-    hydrate: {started_at: "2026-12-02T22:22:27Z", driver: fab-fff, iterations: 1}
+    hydrate: {started_at: "2026-12-02T22:22:27Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-02T22:31:24Z"}
+    ship: {started_at: "2026-12-02T22:31:24Z", driver: fab-fff, iterations: 1}
 prs: []
 base_branch: main
 change_type_source: explicit
 true_impact:
-    added: 1697
-    deleted: 1478
-    net: 219
+    added: 2002
+    deleted: 1499
+    net: 503
     excluding:
-        added: 1083
-        deleted: 1419
-        net: -336
+        added: 1392
+        deleted: 1439
+        net: -47
     tests:
-        added: 547
-        deleted: 820
-        net: -273
-    computed_at: "2026-12-02T22:15:59Z"
-    computed_at_stage: apply
+        added: 697
+        deleted: 834
+        net: -137
+    computed_at: "2026-12-02T22:31:24Z"
+    computed_at_stage: hydrate
+summary: Makes shll install and uninstall whole-suite commands and prepares Homebrew formula trust before shll install or self-upgrade.
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-02T22:22:27Z
+last_updated: 2026-12-02T22:31:24Z

@@ -1,10 +1,10 @@
 ---
 type: memory
-description: "`shll update` — brew detection, probe-spec installed-detection for delegated (non-brew) roster entries, sequential delegated upgrades with brew-only self-heals (relink, brew-upgrade fallback), exit-code aggregation, the `What changed:` release digest, placement-gated agent-skill refresh with `--yes`/`-y` forwarding, a linear streamed write phase (null-stdin streamed-tail children, a still-waiting heartbeat for silent children, OSC 9;4 progress on TTY stderr), and the `rk`/`run-kit` aliases."
+description: "`shll update` — run-wide Homebrew refresh, per-formula trust and pinned shll self-upgrade, installed-tool selection and delegated upgrades, dry-run, exit-code aggregation, release digest, and placement-gated agent-skill refresh."
 ---
 # cli/update
 
-`shll update` — refreshes brew metadata once, self-upgrades `shll`, then upgrades every installed shll tool by **delegating to that tool's own `update` subcommand** (falling back to `brew upgrade` only for a brew-managed tool that exposes no `update`; a delegated (non-brew) tool's `Update` argv IS its update path — there is no brew fallback for it).
+`shll update` — refreshes brew metadata, establishes any missing formula trust, self-upgrades brew-managed shll when selected, then upgrades every installed shll tool by **delegating to that tool's own `update` subcommand** (falling back to `brew upgrade` only for a brew-managed tool that exposes no `update`; a delegated (non-brew) tool's `Update` argv IS its update path — there is no brew fallback for it).
 
 Source: `src/cmd/shll/update.go`, with shared brew helpers in `src/cmd/shll/brew.go`.
 
@@ -32,7 +32,7 @@ The full happy/unhappy paths, in the order `runUpdate` evaluates them (`src/cmd/
 
 6. **Refresh metadata once.** `runChild(brewBinary, "update", "--quiet")` (`update.go`) — routed through the shared streamed-tail helper (null stdin, live tee — see [Null-stdin streamed children](#null-stdin-streamed-children)), so users see brew's progress as it runs. Run exactly **once** per invocation, after probing and before any upgrade. Because each delegated `<tool> update --skip-brew-update` skips its own internal `brew update`, this is the only metadata refresh for the whole run (vs. N redundant refreshes if each tool refreshed independently — Design Decision #2 of this change). The streamed transport returns `(code, nil)` on a non-zero subprocess exit and `(_, err)` only on an exec/transport failure, so the branch checks **both** `code != 0` and `err != nil`. On failure, write `shll update: brew update failed: <detail>` to stderr and return `errSilent` (exit 1) — no upgrades attempted.
 
-7. **shll self-upgrade (when brew-installed).** If step (4) reported shll itself as brew-installed, print the `shll (self)` per-tool header (see [Per-tool output separation](#per-tool-output-separation)) then run `brew upgrade sahil87/tap/shll` via the streamed-tail helper (`runChild(brewBinary, "upgrade", shllFormula)`) *before* the roster loop. shll has no `update` subcommand to call on itself, so this stays a direct `brew upgrade` (not delegated). See [shll self-upgrade](#shll-self-upgrade) for rationale and edge cases. Failures here go through the same best-effort `anyFailed` path as roster failures, and contribute to the `total`/`succeeded` counts feeding the summary tail. **On success**, `shll update` re-queries `installedVersion(ctx, shllFormula)` (a cheap captured read) and records a bump against `beforeShll` if it changed — the digest input (r01z).
+7. **shll self-upgrade.** If brew-managed shll is selected, print the `shll (self)` header, run the [formula trust step](#trust-posture-and-the-homebrew-604-floor), then stream `brew upgrade sahil87/tap/shll` with `HOMEBREW_NO_AUTO_UPDATE=1` on that child. A failed upgrade contributes to `anyFailed`. On success, re-read the installed shll version for the digest.
 
 8. **Sequential per-tool upgrade (delegated).** For each installed tool in roster order, print its per-tool header then call `upgradeTool(ctx, stdout, stderr, t, probes[i])`. On a successful (exit 0) upgrade, re-query the version via `toolAfterVersion(ctx, t)` (a brew read for brew-managed tools, the Probe spec for delegated tools — never a brew read for a formula-less tool) and record a bump against `probes[i].beforeVersion` if it changed (the digest input, r01z). Dispatch:
    - **delegated (non-brew) tool** → its `Update` argv verbatim (`rk desktop update`) — no `--skip-brew-update` probe or append, no brew fallback. (t26g)
@@ -52,7 +52,7 @@ The full happy/unhappy paths, in the order `runUpdate` evaluates them (`src/cmd/
 
 `shll update [tool...]` accepts zero or more positional tool-name args (`Args: cobra.ArbitraryArgs`, parsed args threaded into `runUpdate`). The grammar mirrors `brew upgrade <formula>` — positional, not a `--only` flag.
 
-- **Zero args → whole-roster run, byte-for-byte unchanged.** `subset := len(args) > 0` is false, so the contract above (probe whole roster + shll self-upgrade) holds verbatim. This is the back-compat anchor.
+- **Zero args select the whole roster and brew-managed shll.** The installed-tool snapshot from the probe phase determines which roster tools get delegated updates.
 - **One or more args → operate on just the named subset.** The args form a *set*, not a sequence.
 
 **Valid targets for `update`**: the eight `Roster` names (`hexokit`, `rk-desktop`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`) **plus** the literal `shll`. `shll` is special — it is not in `Roster` (Constitution III — `Roster` is the sub-tool list), so the self-target name is the named constant `shllTargetToken = "shll"` (`src/cmd/shll/tools.go`). Naming `shll` engages the existing self-upgrade path (`brew upgrade sahil87/tap/shll`); see [shll self-upgrade](#shll-self-upgrade).
@@ -63,7 +63,7 @@ The full happy/unhappy paths, in the order `runUpdate` evaluates them (`src/cmd/
 
 **Validation is up front, before any work (`runUpdate` resolves the subset before `hasBrew`, the status line, and `probeRoster`).** Two error classes, both exit non-zero via `errSilent`:
 
-1. **Unknown / typo'd name** → `resolveTargets(args, true)` returns a non-nil error; `runUpdate` writes `shll update: <detail>` to stderr and returns `errSilent` with **zero brew/network side effect** (no probe, no `brew update`). All unknown args are reported at once (a better one-shot fix), e.g. `shll update: unknown targets "foo", "bar" (valid targets: shll, hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop)`.
+1. **Unknown / typo'd name** → `resolveTargets(args)` returns a non-nil error; `runUpdate` writes `shll update: <detail>` to stderr and returns `errSilent` with **zero brew/network side effect** (no probe, no `brew update`). All unknown args are reported at once (a better one-shot fix), e.g. `shll update: unknown targets "foo", "bar" (valid targets: shll, hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop)`.
 2. **Named-but-not-installed** → distinct from the whole-roster *graceful skip*. Because the user named the tool explicitly, its absence is surfaced as an error, not silently skipped. Enforced **after** probing (where install facts exist): every selected target that probed not-installed — including `shll` itself on a non-brew dev build (e.g. a `go install` binary, where `isInstalled(shllFormula)` is false) — is reported as `shll update: <name>: not installed`, all missing targets at once in roster order, before any `brew update`/upgrade.
 
 **How the subset is applied (no parallel loop).** `runUpdate` reuses the existing whole-roster code paths: after enforcing the not-installed error, it marks `probes[i].installed = false` for every roster tool *not* in the selection, and overrides `shllSelfInstalled` to `selfSelected && shllInstalled`. The existing `total`/upgrade-loop/dry-run/tail code then operates on the subset with no structural change (Design Decision #3 of this change — smallest diff, preserves every order-independent invariant).
@@ -74,7 +74,7 @@ The full happy/unhappy paths, in the order `runUpdate` evaluates them (`src/cmd/
 
 **`--dry-run` previews the filtered subset.** The dry-run branch runs after the subset filter, so it previews only the validated subset in roster order (shll-self first when selected), header `Would update N tools (brew metadata refresh first):` with `N` = subset size. See [`--dry-run`](#--dry-run).
 
-**Shared resolver, single-sourced with `Roster`.** Both `runUpdate` and `runInstall` call `resolveTargets(args, allowShll)` (`src/cmd/shll/tools.go`) — `update` passes `allowShll=true`, `install` passes `false`. It performs **name validation only** (no brew/subprocess calls — the install-status check stays in the run functions where brew facts exist), and derives its valid-name list from the live `Roster` (via `rosterHas`/`validTargets`) so the two commands can never drift. See [cli/install §positional args](/cli/install.md#positional-tool-name-args--subset-targeting) for the symmetric (roster-only) install behavior.
+**Target resolver.** `runUpdate` uses `resolveTargets(args)` in `tools.go` to validate names against `Roster` and the `shll` self target. It resolves the `rk` and `run-kit` aliases to `hexokit`. `runUpdate` checks whether selected tools are installed after the name-only validation.
 
 ## Version capture + the "What changed:" digest
 
@@ -144,7 +144,7 @@ Covered end-to-end by `TestUpdate_DigestPrintsForBumpedTools` (bump → digest w
 
 `shll update` self-upgrades `shll` itself before iterating the roster. The behavior is contingent on detection (step 4):
 
-- **Brew-installed shll** (`brew install sahil87/tap/shll`) → self-upgrade runs as `brew upgrade sahil87/tap/shll` immediately after the metadata refresh, before any roster upgrade. The mid-run binary on disk gets replaced; the running process keeps its mapped image and finishes normally; a follow-up `shll` invocation picks up the new binary. Pinned by `TestUpdate_AllInstalled` and `TestUpdate_SelfUpgradeOrdering`.
+- **Brew-installed shll** → the self-upgrade runs after metadata refresh and formula trust, before any roster upgrade. Homebrew can install missing dependencies of the incoming shll formula. The roster update loop uses the installed-tool snapshot from before the self-upgrade. The mid-run binary on disk gets replaced, and the running process keeps its mapped image and finishes normally; a follow-up `shll` invocation picks up the new binary. Pinned by `TestUpdate_AllInstalled` and `TestUpdate_SelfUpgradeOrdering`.
 - **Dev build** (e.g. `go install ./cmd/shll`) → `isInstalled(ctx, shllFormula)` returns false, the self-upgrade is skipped silently, and the roster loop proceeds normally. Pinned by `TestUpdate_SelfNotBrewInstalled`. This avoids `brew upgrade` errors that would otherwise fire on a non-brew-managed binary (Constitution V — Graceful Degradation).
 
 The self-upgrade does not delegate — shll has no `update` subcommand to call on itself, so it stays a direct `brew upgrade shllFormula`. `shll` is intentionally **not** added to `Roster`: `Roster` is the *sub-tool* roster (Constitution III — Tool Roster Source of Truth); commingling shll itself would distort `shll version`'s output (which already prints shll separately) and `shll shell-init`'s iteration semantics.
@@ -155,15 +155,22 @@ Ordering rationale: self-upgrade runs *before* the roster loop so the on-disk bi
 
 ## Trust posture and the Homebrew 6.0.4 floor
 
-`shll update`'s brew write calls (`brew update --quiet`, the `brew upgrade sahil87/tap/shll` self-upgrade, and the no-`Update`-argv `brew upgrade <formula>` fallback) ride the streamed-tail transport (`proc.RunStreamedTail` via `runStreamedChild`) with **no environment injection** — in particular, no `HOMEBREW_NO_REQUIRE_TAP_TRUST=1` override (0854, closing backlog `[tkch]`; the Homebrew Linux-sandbox trust bug that once motivated one is fixed upstream in 6.0.4). shll requires Homebrew ≥ 6.0.4, documented in the README, not gated in code.
+`shll update` checks `brew trust --help` quietly before the self-upgrade. The probe captures both streams and requires exit 0 and help output mentioning `trust`. The trust step runs only when the self-upgrade is selected and the capability is available. The documented Homebrew floor is 6.0.4.
 
-**`shll update` deliberately does NOT mutate trust** — silently changing trust state on an upgrade command violates least-surprise. Per-formula trust is established by `shll install` (see [cli/install §per-formula trust before install](/cli/install.md#per-formula-trust-before-install)); [cli/doctor](/cli/doctor.md#the-trust-sub-check) surfaces any installed-but-untrusted tool so the user can re-run `shll install`. `internal/proc` carries no per-request env surface (no `Request.Env`, no `RunForegroundEnv`) — see [internal/proc](/internal/proc.md).
+After `brew update --quiet` succeeds:
+
+1. Read trust via `brew trust --json=v1`. A formula listed explicitly or covered by a trusted tap needs no write. An unreadable trust list makes each distinct candidate eligible for an idempotent trust write.
+2. Establish any missing trust for `sahil87/tap/shll` before reading its metadata. Homebrew can require trust to load shll's formula.
+3. `shllTapDependencies` captures `brew info --json=v2 sahil87/tap/shll`, decodes `.formulae[0].dependencies`, and keeps entries prefixed with `sahil87/tap/` in Homebrew's order. An empty dependency list is valid. The helper reports discovery failure if the subprocess fails or the formula record cannot be decoded.
+4. Run `brew trust --formula <name>` once for each distinct untrusted dependency. Trust writes are per formula.
+
+A failed trust or dependency discovery prints `shll update: could not trust shll's formula dependencies (continuing)` to stderr and the self-upgrade proceeds. The trust step alone does not affect the exit status. shll sets `HOMEBREW_NO_AUTO_UPDATE=1` only on the self-upgrade child. See [internal/proc](/internal/proc.md#per-request-environment).
 
 ## Detection
 
 `probeInstalledVersion(ctx, formula)` in `src/cmd/shll/brew.go` is the single source of truth for "is this brew formula installed" and for the installed version (r01z):
 
-- Calls `brew list --formula --versions <formula>` via `proc.Run` (capture transport) — the **sole** such invocation in `cmd/shll` (the boolean- and version-only helpers are wrappers over it).
+- Calls `brew list --formula --versions <formula>` via `proc.Run` (capture transport) — the update and install presence probe. [Uninstall](/cli/uninstall.md#inventory-and-removal-order) uses the same brew command with tri-state exit handling.
 - Returns `(installed bool, version string)`: `installed` is `err == nil` (`brew list --versions <formula>` exits 0 when installed, 1 when not); `version` is `parseBrewVersion(stdout)` (the max keg version, `""` on any failure). The install fact keys on the exit code; the version parse is a best-effort second return.
 - `isInstalled(ctx, formula)` wraps it (`installed, _ := probeInstalledVersion(...)`) so boolean-only callers (`install.go`'s partition, the shll-self check, `changelog.go`'s no-range probe) share the one read; `installedVersion(ctx, formula)` returns just the version (see [version capture](#version-capture--the-what-changed-digest)).
 
@@ -210,12 +217,15 @@ Pinned by `TestUpdate_DelegatedFailureBrewFallbackRescues` (fail → note + fall
 | `brew list --formula --versions <formula>` (in `isInstalled`) | `proc.Run` (capture) | Same — it's a probe, not user-facing. |
 | `rk desktop status` (delegated installed-probe) | `proc.RunCaptured` (both streams captured) | Same — a probe; both streams are captured so a platform-refusal message on either stream is detectable. |
 | `<tool> update --help` (brew-managed capability probe) | `proc.Run` (capture) | Probe — captured so shll can branch on flag support. `proc.Run` (TransportCapture) captures **stdout** but still streams **stderr** through; the probe writes its meaningful output to stdout and is silent on stderr in the normal case, so concurrent stderr interleaving is a rare, cosmetic edge (see "Sequential, not parallel" below). Never issued for a delegated (non-brew) tool. |
+| `brew trust --help`, `brew trust --json=v1`, and `brew info --json=v2 sahil87/tap/shll` | `proc.RunCaptured` | Read trust capability, state, and dependency metadata. |
+| `brew trust --formula <name>` | `proc.RunStreamedTailEnv` via the shared helper | Stream self-upgrade trust writes. |
+| `brew upgrade sahil87/tap/shll` | `proc.RunStreamedTailEnv` | Stream the self-upgrade with `HOMEBREW_NO_AUTO_UPDATE=1`. |
 | `brew update --quiet` | `proc.RunStreamedTail` (null stdin, live tee + bounded tail) | Brew's progress streamed to user's terminal; a prompt attempt reads EOF instead of hanging. |
 | `<tool> update [--skip-brew-update]` / `rk desktop update` (delegated upgrade) | `proc.RunStreamedTail` (null stdin, live tee + bounded tail) | User-visible upgrade; the tool's own progress + side-effect output streams to the terminal. |
-| `brew upgrade <formula>` (self-upgrade + no-`Update`-argv fallback) / `brew link <tool>` (relink heal) | `proc.RunStreamedTail` (null stdin, live tee + bounded tail) | Same — preserves brew's colored progress output. |
+| `brew upgrade <formula>` (roster fallback) / `brew link <tool>` (relink heal) | `proc.RunStreamedTail` (null stdin, live tee + bounded tail) | Same — preserves brew's colored progress output. |
 | `shll setup agent [--yes]` (end-of-run agent-skill refresh) | `proc.RunForeground` (inherited stdio) | The one deliberate exception — hexokit's hook confirmation is a documented interactive path when `--yes` is absent (Design Decision below). |
 
-This split is a Constitution-aligned choice: probes capture (so shll can branch on the result), user-visible write operations stream live (so the user sees brew / the tool working) with null stdin (so a prompt attempt fails fast). All write-phase children route through `proc.RunStreamedTail` via the shared `runStreamedChild` helper (`brew.go`), which also arms the [silence heartbeat](#silence-heartbeat-on-write-phase-children) — there is no per-request env override (see [trust posture](#trust-posture-and-the-homebrew-604-floor)). See [Null-stdin streamed children](#null-stdin-streamed-children) and [internal/proc §TransportStreamTail](/internal/proc.md#transportstreamtail-used-by-procrunstreamedtail).
+Read-only probes capture the data they need. Upgrade, trust, and relink children use null stdin, a live tee, bounded tail capture, and the [silence heartbeat](#silence-heartbeat-on-write-phase-children). The heartbeat wrapper calls `RunStreamedTailEnv` for all streamed children, with an empty override for ordinary writes. See [internal/proc](/internal/proc.md#transportstreamtail-used-by-procrunstreamedtail).
 
 ## Sequential, not parallel — scoped to *upgrades*
 
@@ -272,21 +282,21 @@ The duration in the summary tail is measured via an injectable package-level clo
 
 ## Null-stdin streamed children
 
-Every write-phase child — `brew update --quiet`, the shll-self `brew upgrade`, the relink heal's `brew link`, each delegated `<tool> update [--skip-brew-update]` / `rk desktop update`, and the brew-upgrade fallbacks — runs through `runStreamedChild(ctx, stdout, stderr, argv...)` (`src/cmd/shll/brew.go`), the shared thin wrapper over `proc.RunStreamedTail` (yud0):
+The Homebrew refresh, trust, upgrade, and relink calls and the delegated tool upgrades use `runStreamedChild` and its shared heartbeat. The self-upgrade uses `runStreamedChildEnv` to set the child-specific environment. Both paths use `proc.RunStreamedTailEnv` with the following transport behavior.
 
 - **Null stdin (`cmd.Stdin = nil`).** A child that attempts an interactive prompt reads EOF and fails fast instead of hanging the walk — the toolkit's prompt-free standard is *enforced*, not accommodated (a genuinely unavoidable question reads `/dev/tty` in the tool itself). The end-of-run agent-skill refresh is the one exception — it keeps `proc.RunForeground` (inherited stdin) because its hexokit hook confirmation is a documented interactive path when `--yes` is absent.
 - **Live tee, never buffered.** Child stdout/stderr stream to the run's writers in real time; children see a pipe, so tty-only child rendering (e.g. brew progress bars) degrades — accepted, since the toolkit standard already requires children to behave non-interactively. The blind spot that leaves — a brew download that renders nothing on a pipe — is what the [silence heartbeat](#silence-heartbeat-on-write-phase-children) below covers (e3x5).
 - **Bounded tail capture, currently unconsumed.** The transport also captures the last ~4KB of interleaved output (`tailRingSize`) into `Result.Tail`; no caller consumes it (kept for API stability — see [internal/proc §TransportStreamTail](/internal/proc.md#transportstreamtail-used-by-procrunstreamedtail)). A failed child's cause is already visible in the linear scrollback, so no tail re-print frame exists.
-- **Exit-code semantics unchanged.** A non-zero exit is reported via `code` with `err == nil` (the caller branches on the code); `ErrNotFound`/pre-start I/O failures surface as `(-1, err)` — the same contract `proc.RunForeground` had, so the relink-heal/fallback branching is untouched. Delegation argvs (`upgradeArgv`, `--skip-brew-update` probing, `t.Install`) are byte-identical; only the transport changed.
+- **Exit-code reporting.** A nonzero child exit returns its code with `err == nil`. `ErrNotFound` and pre-start I/O failures return `(-1, err)`.
 
 ## Silence heartbeat on write-phase children
 
-Every child that rides `runStreamedChild` — so every write-phase child of `shll update` AND `shll install` (brew update/upgrade/install/link/trust, each delegated `<tool> update` / `rk desktop update`) — is watched for silence (e3x5). `runStreamedChild` (`brew.go`) is a one-liner over `runStreamedChildWithHeartbeat` (`src/cmd/shll/heartbeat.go`), which wraps both tee writers in an `activityWriter` (stamps a `silenceWatch` on every write, forwards bytes verbatim) and runs one watcher goroutine for the child's lifetime:
+Streamed Homebrew and delegated tool writes are watched for silence. `runStreamedChildWithHeartbeatEnv` in `heartbeat.go` wraps both tee writers in an `activityWriter` that marks a `silenceWatch` on each write and forwards bytes verbatim. One watcher goroutine runs for the child’s lifetime.
 
 - **Trigger.** No byte on either stream for `childSilenceHeartbeat` (30s) → one line on **stderr** (diagnostics, principle №2), from the named constant `childHeartbeatFmt`: `shll: still waiting on 'brew upgrade sahil87/tap/shll' (no output for 30s; a slow or stalled download is the usual cause, and no deadline is imposed)`. Plain ASCII — it lands on every stream kind, so it carries none of the glyphs `ui.go` degrades. The argv is `argvString`'s rendering; the silence is `formatDuration`'s.
 - **Back-off, reset on output.** The required silence doubles after each line (30s, 1m, 2m, 4m, …) so a long stall yields a short series, not a fixed-interval drumbeat (principle №9); any child output resets both the clock and the threshold. `silenceWatch.due` owns that arithmetic and is unit-tested with synthetic times; the watcher polls it every `heartbeatPollInterval` (1s).
 - **Never a deadline.** The watcher only prints — it never cancels the context or signals the child, so the update standard's brew-safety clause is untouched and exit-code semantics pass through unchanged.
-- **Outside the transport.** The heartbeat writes to the caller's stderr directly — not through the `activityWriter` (so it does not reset the clock) and not through `internal/proc` (so it never enters the bounded tail ring; the tail stays pure child output). The watcher is stopped and joined before `runStreamedChild` returns, so no line can land after the child's exit is reported. `internal/proc` is unchanged.
+- **Outside the transport.** The heartbeat writes to the caller's stderr directly — not through the `activityWriter` (so it does not reset the clock) and not through `internal/proc` (so it never enters the bounded tail ring; the tail stays pure child output). The watcher is stopped and joined before `runStreamedChild` returns, so no line can land after the child's exit is reported.
 - **Real clock.** The watch runs on `time.Now`, deliberately NOT the `nowFunc` seam (clock.go): that seam feeds the summary tail's duration golden a scripted sequence of times, and a poller reading it would consume those values. Timing tests pass millisecond thresholds through `runStreamedChildWithHeartbeat` instead; an instant child (every existing fake-runner test) emits zero heartbeat bytes, so the goldens are byte-identical.
 - **Why it exists.** Observed 2026-09-12: `shll update shll` sat for minutes on `brew upgrade sahil87/tap/shll` while the bottle download crawled over a degraded route to `release-assets.githubusercontent.com` (one of GitHub's four anycast IPs unreachable from the machine, ~10s per connect attempt, brew's HEAD probe of the asset alone 45s). Homebrew 6's download queue renders progress only on a TTY and goes quiet whenever its download concurrency is above 1; shll's tee hands brew a pipe, so between `==> Fetching …` and the finished download the terminal showed nothing — a slow download indistinguishable from a hang.
 
@@ -307,11 +317,13 @@ Pinned by `progress_test.go` (byte-exact sequence forms, disabled no-op, `bytes.
 
 ## `--dry-run`
 
-`shll update --dry-run` previews the exact commands the run **would** execute, then exits 0 **without any write**. The flag is a cobra bool (`dryRunFlag = "dry-run"`, usage `dryRunFlagUsage`, both named constants in `update.go`), wired in `newUpdateCmd` and read in `RunE` into the new `dryRun bool` parameter on `runUpdate`.
+`shll update --dry-run` previews the update plan using current local metadata, then exits 0 **without any write**. The flag is a cobra bool (`dryRunFlag = "dry-run"`, usage `dryRunFlagUsage`, both named constants in `update.go`), wired in `newUpdateCmd` and read in `RunE` into the new `dryRun bool` parameter on `runUpdate`.
 
-**Reads run; writes do not — the safety contract.** Dry-run is *not* a no-op: the read-only probes the command already runs still run (they are reads, and the preview accuracy depends on them) — `hasBrew`, the full `probeRoster` (install detection via `brew list --formula --versions` or the delegated `rk desktop status` Probe spec, plus the `<tool> update --help` `--skip-brew-update` capability check for brew-managed tools), and the shll-self `brew list`. But **no write** is performed below the probe phase: NO `brew update --quiet` (it mutates brew's local metadata — itself a side effect), NO `brew upgrade`, NO `<tool> update` / `rk desktop update`. The guarantee is **structural**: the dry-run branch (`update.go`) returns before `start := nowFunc()` and the whole write phase, so no write path is reachable. `TestUpdate_DryRunNoWrites` asserts both directions — the read-only probes (`brew list`, a `<tool> update --help`) ARE recorded, while `brew update --quiet`, `brew upgrade shllFormula`, every `<tool> update` write, and every `brew upgrade <formula>` are NOT — and additionally asserts **zero `TransportForeground`/`TransportStreamTail` calls** (all writes ride one of the two write transports, so their absence is a clean structural check).
+Dry-run reads installed versions, delegated flag support, and the self-upgrade's local trust and formula metadata. It returns before the write phase and uses no metadata refresh, trust writes, upgrades, or agent setup. `TestUpdate_DryRunNoWrites` checks the subprocess transports used by the preview.
 
-**The preview.** A header line `Would update N tools (brew metadata refresh first):` (`updatePreviewHeaderFmt`), then one aligned row per actionable tool. The "brew metadata refresh first" annotation reflects that the *real* run calls `brew update --quiet` once up front — but dry-run does NOT run it. Rows are built in `runUpdate` (`update.go`) from probe results: `shll (self)` first when brew-installed (`brew upgrade sahil87/tap/shll`), then each installed roster tool in roster order. The per-tool command string is `argvString(upgradeArgv(t, probes[i].supportsSkipFlag)...)` — i.e. rendered from the **same `upgradeArgv` the live run uses** (`update.go`, the single source of truth shared by `upgradeTool` and the preview), so the preview can never drift from what the run would do. Per-tool argv dispatch:
+The header `Would update N tools (brew metadata refresh first):` counts tools. When brew-managed shll is selected, `shll (self)` lists the applicable `brew trust --formula <name>` commands before `brew upgrade sahil87/tap/shll`. If dependency discovery fails, the preview still shows any known shll trust write and prints that dependency trust will be resolved at run time. The installed roster tools follow in roster order, with commands built via the live run's `upgradeArgv` helper.
+
+Per-tool argv dispatch:
 
 - delegated (non-brew) tool → its `Update` argv verbatim (`rk desktop update`)
 - has `Update` argv + supports the flag → `<tool> update --skip-brew-update`
@@ -359,9 +371,21 @@ The downstream consumer is HexoKit's dashboard update button (`handleShllUpdate`
 
 This ordering is **output coherence and meaning**, not correctness: brew owns formula-dependency resolution (correct and idempotent regardless of walk order), each `<tool> update` is self-update-only (no tool's `update` cascades into another tool's upgrade during `shll update`), and each tool's `==> <tool>` section completes and is counted in the summary tail under its own header before the next tool runs. The exact order is enforced by `TestRosterOrder` (`src/cmd/shll/tools_test.go`) — a comment cannot fail CI, so the test guards against an accidental reorder. The roster declaration, the seam fields, and the shared ordering contract live in [cli/commands §hardcoded tool roster](/cli/commands.md#hardcoded-tool-roster). The order-independent update invariants (brew-missing bail, status line, single `brew update`, self-upgrade-before-roster, best-effort loop, summary tail, exit codes) are unaffected by the order; `TestUpdate_SelfUpgradeOrdering`/`TestUpdate_OneUpgradeFails` reference `Roster[0]` (hexokit) dynamically. (t26g)
 
-## Spec-locked Design Decisions for this subcommand
+## Design Decisions
 
-These lock the contract. #2/#3/#9 come from the original `update` spec; the delegation/probe/parallel-probe decisions from cczs; the header/tail/stream-discipline contract from y630.
+### Use the latest shll formula for trust
+
+**Decision**: Read direct tap dependencies from the freshly refreshed shll formula. Establish trust for shll first and then for any untrusted tap dependencies.
+**Why**: The running binary performs the self-upgrade. Formula metadata can name new dependencies beyond its compiled roster and is readable once shll itself is trusted.
+**Rejected**: Trusting from `Roster` can miss a formula introduced by the incoming release. Trusting the whole tap grants broader trust than the upgrade needs.
+*Introduced by*: 261202-sk03-shll-formula-suite-dependencies
+
+### Keep the self-upgrade on the metadata read for trust
+
+**Decision**: Set `HOMEBREW_NO_AUTO_UPDATE=1` for the streamed shll upgrade child after the run-wide metadata refresh.
+**Why**: The formula loaded during the upgrade is the one used to determine which dependencies need trust.
+**Rejected**: Letting the upgrade auto-update the tap can replace the formula between dependency discovery and the upgrade.
+*Introduced by*: 261202-sk03-shll-formula-suite-dependencies
 
 ### #2 Installed detection via `brew list`, not symlink resolution
 
@@ -446,7 +470,7 @@ This is the reason for the early short-circuit in step 5 above. The check is a l
 
 > **Decision**: A silent write-phase child gets a still-waiting line on stderr after 30s of no output, backing off (doubling) between lines; shll still never bounds or signals brew.
 > **Why**: The failure the user experiences is a *silent* wait, not a wrong result — visibility fixes it fully. brew legitimately blocks for minutes on the network, so any bound would either fire on healthy slow runs or be too long to help, and the standard's brew-safety clause forbids short timeouts and `SIGKILL`. The line names the exact child argv and the silence so far — what a user needs to decide whether to keep waiting.
-> **Rejected**: a bounded `brew fetch` phase before `brew upgrade` (killing a brew child orphans its `curl` — observed live: the SIGTERM'd brew left `curl` running against the very `.incomplete` file the next attempt resumes — and the standard says no short timeouts; a fetch phase also repeats brew's own HEAD probe); a pty for brew children (already rejected for the transport — new dependency and platform surface, and tty progress bars would pollute the tail ring); defaulting `HOMEBREW_DOWNLOAD_CONCURRENCY=1` so brew prints `==> Downloading <url>` on a pipe (adds the URL line, but silently changes brew's download behavior for every shll-spawned brew — and by inheritance every delegated tool's brew — and contradicts the no-environment-injection posture; a candidate follow-up, not part of this change); a fixed-interval heartbeat (a 10-minute stall would print 20 near-identical lines).
+> **Rejected**: a bounded `brew fetch` phase before `brew upgrade` (killing a brew child orphans its `curl` — observed live: the SIGTERM'd brew left `curl` running against the very `.incomplete` file the next attempt resumes — and the standard says no short timeouts; a fetch phase also repeats brew's own HEAD probe); a pty for brew children (already rejected for the transport — new dependency and platform surface, and tty progress bars would pollute the tail ring); defaulting `HOMEBREW_DOWNLOAD_CONCURRENCY=1` so brew prints `==> Downloading <url>` on a pipe (adds the URL line, but silently changes brew's download behavior for every shll-spawned brew — and by inheritance every delegated tool's brew — without addressing silence from other subprocesses); a fixed-interval heartbeat (a 10-minute stall would print 20 near-identical lines).
 > *Introduced by*: 260912-e3x5-update-silence-heartbeat
 
 ### Real clock for the watch, explicit timings for tests
@@ -471,6 +495,8 @@ This is the reason for the early short-circuit in step 5 above. The check is a l
 > *Introduced by*: 260820-t26g-roster-desktop-entry
 
 ## Test seam
+
+`TestUpdate_ShllFormulaDependencyTrust` covers shll-before-discovery ordering, prefix filtering, already-trusted formulas, unsupported Homebrew, warning and continuation, and dry-run trust rows. `TestUpdate_SelfUpgradePinsTapMetadata` pins the environment passed to the self-upgrade.
 
 All `update_test.go` tests inject a fake via `proc.Runner` (`installFakeRunner` t.Cleanup helper in `src/cmd/shll/update_test.go`). No real brew or sub-tool subprocess is ever spawned. The fake records every `proc.Request` so tests assert: which formulas were queried, which `--help` probes ran, which upgrades ran (delegated vs. brew-upgrade), the order of operations, the exit code, and the captured stdout/stderr writers.
 

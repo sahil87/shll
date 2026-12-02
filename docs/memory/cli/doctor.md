@@ -21,7 +21,7 @@ fab-kit    FAIL           installed but 'fab-kit --version' failed — try 'brew
 wt         OK    v1.4.0   wired
 idea       OK    v0.3.1
 tu         WARN  v2.0.0   not wired — run 'shll setup shell' then 'exec $SHELL'
-hop        FAIL           run 'brew install sahil87/tap/hop'
+hop        FAIL           run 'shll install'
 
 4 of 8 tools have problems. Run the suggested commands above, then re-run shll doctor.
 ```
@@ -123,7 +123,7 @@ Plain ASCII so they render identically on a non-TTY and inside `--json`. Named c
 The actionable hint on each non-OK line (and in the JSON `suggestion` field) is one of these named format strings — the exact wording is part of the user contract, so it lives in one place:
 
 ```go
-suggestMissingFmt               = "run 'brew install %s'"                                                                                        // %s = tool.Formula (e.g. sahil87/tap/hop); brew-managed tools only
+suggestMissing                  = "run 'shll install'"
 suggestUnreportableFmt          = "installed but '%s --version' failed — try 'brew reinstall %s'"                                                  // (tool.Name, tool.Formula)
 suggestDelegatedMissingFmt      = "run '%s'"                                                                                                      // %s = delegated install argv joined (e.g. rk desktop install) (t26g)
 suggestDelegatedUnreportableFmt = "'%s' reported no installed version — try reinstalling it"                                                      // %s = probe argv joined (e.g. rk desktop status) (t26g)
@@ -135,7 +135,7 @@ suggestNotTrustedFmt            = "formula not trusted — run 'shll install' (o
 
 `suggestCorruptBlock` is deliberately distinct from `suggestNotWired`: when `locateBlock` reports `partial` (an opening `# >>> shll >>>` sentinel with no matching close), `shll setup shell` would **refuse** to modify the file (exit 2), so telling the user to "run `shll setup shell`" plainly would send them into a dead end. The corrupt-block hint points at manual cleanup first.
 
-OK tools carry no suggestion (empty string).
+A missing brew-managed tool suggests `shll install` in human and JSON output. OK tools carry no suggestion (empty string).
 
 ## The version probe — `probeVersion` (why a local helper)
 
@@ -197,7 +197,7 @@ func (tf trustFact) trusts(formula string) bool {
 
 **Ordering and scope inside `evaluateTool`.** The trust check runs **after** the binary checks (which return FAIL first, so a binary FAIL dominates) and **before** the wiring check. It applies to **all** installed brew-managed roster tools, not just shell-init ones — every formula needs trust to upgrade, and delegated tools never reach `evaluateTool` (`runDoctor` branches on `tool.brewManaged()` first), so no formula-less trust lookup can occur (t26g). When `trust.available && !trust.trusts(tool.Formula)`, `evaluateTool` sets `markerWarn` with `suggestNotTrustedFmt` and returns. The trust WARN and the unwired WARN are **co-equal under worst-check-wins** (both WARN → identical exit), so when a tool is both untrusted and unwired, the trust warning is the one surfaced — an untrusted tool's next upgrade is refused outright (higher user impact than an unwired-but-functional tool). The decision is presentation only — the exit code is unaffected.
 
-**The `shll` self row is unchanged** — it is built directly by `shllDoctorResult()` (no `evaluateTool`, no trust check); shll's own trust is the README bootstrap concern, not a roster-tool check. Not-installed tools already FAIL on the binary check, so trust is moot there.
+**The `shll` self row** comes from `shllDoctorResult()`. Formula trust applies to installed brew-managed roster tools. The [bootstrap](/ci/install-bootstrap.md) and [self-upgrade](/cli/update.md#trust-posture-and-the-homebrew-604-floor) handle trust for shll itself.
 
 **No `trusted` JSON field** — the untrusted state is reflected through the existing `Status: "WARN"` + `Suggestion` fields, so text and `--json` stay derived from the one `doctorResult` struct (adding a field would be a larger, less-reversible schema change). The read-only and any-FAIL→exit-1 / `--json` contracts hold — the trust sub-check's own subprocesses are `brew trust --help` (gate) and `brew trust --json=v1` (query), both read-only. (The legacy `rk --version` PATH fallback belongs to the [version probe](#the-version-probe--probeversion-why-a-local-helper), not the trust query; all remain strictly read-only, no brew writes.)
 
@@ -226,7 +226,7 @@ type doctorResult struct {
   {"tool": "wt",  "status": "OK",   "version": "v1.4.0", "on_path": true,  "version_ok": true,  "shell_init": true,  "wired": true,  "suggestion": ""},
   {"tool": "rk-desktop", "status": "OK", "version": "v1.2.3", "on_path": true, "version_ok": true, "shell_init": false, "wired": false, "suggestion": ""},
   {"tool": "tu",  "status": "WARN", "version": "v2.0.0", "on_path": true,  "version_ok": true,  "shell_init": true,  "wired": false, "suggestion": "not wired — run 'shll setup shell' then 'exec $SHELL'"},
-  {"tool": "hop", "status": "FAIL", "version": "",       "on_path": false, "version_ok": false, "shell_init": true,  "wired": false, "suggestion": "run 'brew install sahil87/tap/hop'"}
+  {"tool": "hop", "status": "FAIL", "version": "",       "on_path": false, "version_ok": false, "shell_init": true,  "wired": false, "suggestion": "run 'shll install'"}
 ]
 ```
 
@@ -267,7 +267,7 @@ A render error (`--json` marshal failure) writes `shll doctor: <err>` to stderr 
 `doctor_test.go` (test-alongside, per `code-quality.md`) drives `runDoctor` with `bytes.Buffer` writers, a fake `proc.Runner` (`doctorFake(states map[string]doctorVersionState)` — per-tool `--version` behavior, defaulting absent tools to `dvOK`), and a map-backed env (`rcEnv(rcDir)` resolves zsh and points `ZDOTDIR`/`HOME` at a `t.TempDir()` rc file, so the wiring check NEVER touches the real `~/.zshrc`). `writeWiredRC`/`writeUnwiredRC`/`writeCorruptRC` build the rc fixtures (wired uses `tNewBlockZsh`; corrupt writes an `openSentinel` with no matching close). **Trust (0854):** the fake also answers `brew trust --help` (the availability gate) and `brew trust --json=v1` (the trust set) with a configurable trusted-set, **defaulting to "all trusted"** so the existing all-OK goldens stay unchanged. **Delegated probe (t26g):** the fake also answers rk-desktop's `rk desktop status` probe (matched via `isRkDesktopProbe`, answered with `rkDesktopStatusResult`), keyed on `states["rk-desktop"]` and defaulting to installed like the `--version` branch.
 
 - `TestDoctor_AllOKWired` — all tools installed + a wired rc → every line OK, no problem tail; shell-init tools show `wired`, others do not.
-- `TestDoctor_MissingBinaryFails` — `hop` missing → FAIL line, install suggestion (`brew install sahil87/tap/hop`), problem tail, exit `errSilent`.
+- `TestDoctor_MissingBinaryFails` — `hop` missing → FAIL line, install suggestion (`shll install`), problem tail, exit `errSilent`.
 - `TestDoctor_UnreportableVersionFails` — `fab-kit` both `dvUnreportable` (proc error) and `dvEmpty` (empty normalize) → FAIL, reinstall suggestion (`fab-kit --version' failed`, `brew reinstall sahil87/tap/fab-kit`), exit `errSilent`.
 - `TestDoctor_UnwiredShellInitWarnsExitZero` — installed but unwired rc → `hexokit`/`wt`/`tu`/`hop` WARN, `idea`/`fab-kit`/`gig` OK (no wiring check), not-wired suggestion, exit 0.
 - `TestDoctor_CorruptBlockWarnsWithDistinctSuggestion` — rc file with an unclosed shll sentinel (`writeCorruptRC`) → `hexokit`/`wt`/`tu`/`hop` WARN with `suggestCorruptBlock` (NOT the plain `suggestNotWired`), exit 0.
