@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -2034,8 +2033,9 @@ func isRefreshCall(req proc.Request) bool {
 	return req.Name == shllTargetToken && slices.Equal(req.Args, refreshArgs)
 }
 
-// refreshPreviewLine is the dry-run preview line for that refresh.
-var refreshPreviewLine = fmt.Sprintf(updatePreviewSkillRefreshFmt, "shll setup agent --yes")
+// refreshPreviewLine is the dry-run preview line for that refresh — the exact
+// user-visible line, not built from the production format string.
+const refreshPreviewLine = "Then: shll setup agent --yes (refresh placed agent skills)"
 
 func TestUpdate_RefreshesPlacedAgentSkills(t *testing.T) {
 	f := shllOnlyInstalledFake()
@@ -2447,34 +2447,29 @@ func TestUpdate_NoArgvFailureNoDoubleBrewUpgrade(t *testing.T) {
 
 // --- --yes on `shll update` is an accepted no-op (change dk79) -----------------
 
-// runUpdateCmd drives `shll update` through its cobra command (the only place the
-// --yes flag exists now that runUpdate takes no yes parameter). RunE reads the real
-// environment, so HOME is pointed at home for the placement probe.
-func runUpdateCmd(t *testing.T, home string, argv ...string) (stdout, stderr string, err error) {
+// runUpdateCmd drives `shll update` through the real root command (the only place
+// the --yes flag exists now that runUpdate takes no yes parameter). RunE reads the
+// real environment, so HOME is pointed at home for the placement probe. The argv
+// handed to cobra is always explicit and non-nil — a nil SetArgs would make cobra
+// fall back to the test binary's own os.Args.
+func runUpdateCmd(t *testing.T, home string, flags ...string) (stdout, stderr string, err error) {
 	t.Helper()
 	t.Setenv("HOME", home)
-	cmd := newUpdateCmd()
-	var outBuf, errBuf bytes.Buffer
-	cmd.SetOut(&outBuf)
-	cmd.SetErr(&errBuf)
-	cmd.SetArgs(argv)
-	err = cmd.Execute()
-	return outBuf.String(), errBuf.String(), err
+	return runRootCmd(t, append([]string{"update"}, flags...))
 }
 
 func TestUpdate_YesFlagAcceptedAndInert(t *testing.T) {
 	// HexoKit's dashboard runs `shll update --yes`: both spellings must still
 	// parse, and must change nothing — the flag-less run already refreshes with
 	// --yes, so every form spawns the identical set of calls.
-	run := func(t *testing.T, argv ...string) (calls []proc.Request, stdout string) {
+	run := func(t *testing.T, flags ...string) []proc.Request {
 		t.Helper()
 		f := shllOnlyInstalledFake()
 		installFakeRunner(t, f)
-		stdout, stderr, err := runUpdateCmd(t, placeAgentSkillHome(t, "# stale placement\n"), argv...)
-		if err != nil {
-			t.Fatalf("shll update %v err = %v; stderr=%q", argv, err, stderr)
+		if _, stderr, err := runUpdateCmd(t, placeAgentSkillHome(t, "# stale placement\n"), flags...); err != nil {
+			t.Fatalf("shll update %v err = %v; stderr=%q", flags, err, stderr)
 		}
-		return f.recordedCalls(), stdout
+		return f.recordedCalls()
 	}
 	argvOf := func(calls []proc.Request) []string {
 		out := make([]string, 0, len(calls))
@@ -2485,14 +2480,13 @@ func TestUpdate_YesFlagAcceptedAndInert(t *testing.T) {
 		return out
 	}
 
-	baseline, _ := run(t)
+	baseline := run(t)
 	if !invocationsContain(baseline, shllTargetToken, refreshArgs...) {
 		t.Fatalf("flag-less run must refresh with `shll setup agent --yes`, calls: %+v", baseline)
 	}
 	for _, flag := range []string{"--" + yesFlag, "-" + yesFlagShorthand} {
 		t.Run(flag, func(t *testing.T) {
-			calls, _ := run(t, flag)
-			if got, want := argvOf(calls), argvOf(baseline); !slices.Equal(got, want) {
+			if got, want := argvOf(run(t, flag)), argvOf(baseline); !slices.Equal(got, want) {
 				t.Errorf("`shll update %s` calls = %v, want the flag-less set %v", flag, got, want)
 			}
 		})
@@ -2500,13 +2494,13 @@ func TestUpdate_YesFlagAcceptedAndInert(t *testing.T) {
 }
 
 func TestUpdate_DryRunYesMatchesDryRun(t *testing.T) {
-	run := func(t *testing.T, argv ...string) string {
+	run := func(t *testing.T, flags ...string) string {
 		t.Helper()
 		f := shllOnlyInstalledFake()
 		installFakeRunner(t, f)
-		stdout, stderr, err := runUpdateCmd(t, placeAgentSkillHome(t, "# stale placement\n"), argv...)
+		stdout, stderr, err := runUpdateCmd(t, placeAgentSkillHome(t, "# stale placement\n"), flags...)
 		if err != nil {
-			t.Fatalf("shll update %v err = %v; stderr=%q", argv, err, stderr)
+			t.Fatalf("shll update %v err = %v; stderr=%q", flags, err, stderr)
 		}
 		for _, c := range f.recordedCalls() {
 			if c.Name == shllTargetToken {
@@ -2525,10 +2519,12 @@ func TestUpdate_DryRunYesMatchesDryRun(t *testing.T) {
 }
 
 func TestUpdate_YesNeverLeaksIntoToolArgvs(t *testing.T) {
-	// hexokit is installed and advertises --skip-brew-update, and a placement
-	// exists so the refresh DOES run with --yes — which must stay confined to the
-	// refresh: the per-tool delegated update argv is fixed by the update standard.
-	base := installedOnly(formulaPrefix + "hexokit")
+	// hexokit is installed and advertises --skip-brew-update, shll itself is
+	// brew-installed so the self-upgrade runs, and a placement exists so the
+	// refresh DOES run with --yes — which must stay confined to the refresh: the
+	// per-tool delegated update argv and the self-upgrade are fixed by the update
+	// standard.
+	base := installedOnly(formulaPrefix+"hexokit", shllFormula)
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
 		if req.Name == "hexokit" && isUpdateHelpProbe(req) {
 			return helpAdvertisesSkipFlag()
@@ -2545,6 +2541,9 @@ func TestUpdate_YesNeverLeaksIntoToolArgvs(t *testing.T) {
 	calls := f.recordedCalls()
 	if !invocationsContain(calls, "hexokit", "update", skipBrewUpdateFlag) {
 		t.Fatalf("expected the unchanged `hexokit update %s` argv, calls: %+v", skipBrewUpdateFlag, calls)
+	}
+	if !invocationsContain(calls, brewBinary, "upgrade", shllFormula) {
+		t.Fatalf("expected the unchanged `brew upgrade %s` self-upgrade, calls: %+v", shllFormula, calls)
 	}
 	if !invocationsContain(calls, shllTargetToken, refreshArgs...) {
 		t.Fatalf("expected the `shll setup agent --yes` refresh, calls: %+v", calls)

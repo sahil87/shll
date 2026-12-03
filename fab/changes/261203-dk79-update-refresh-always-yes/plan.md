@@ -91,44 +91,48 @@ The placement gate, subprocess (not in-process) execution, ordering after the ro
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `refreshArgv` is parameterless and returns exactly `[shll, setup, agent, --yes]` from existing constants.
-- [ ] A-002 R2: With a placement and no flag, the refresh subprocess argv is `shll setup agent --yes`; `runUpdate` and `refreshPlacedAgentSkills` no longer take a `yes` parameter.
-- [ ] A-003 R3: `shll update` registers `--yes` with shorthand `-y`, visible in help, with usage text saying it is accepted for compatibility and has no effect.
-- [ ] A-004 R4: `shll update --dry-run` with a placement prints `Then: shll setup agent --yes (refresh placed agent skills)` and spawns nothing.
-- [ ] A-005 R6: `README.md` and `docs/site/skill.md` state the refresh runs with `--yes` and never prompts; the embedded skill copy matches the canonical file.
+- [x] A-001 R1: `refreshArgv` is parameterless and returns exactly `[shll, setup, agent, --yes]` from existing constants.
+- [x] A-002 R2: With a placement and no flag, the refresh subprocess argv is `shll setup agent --yes`; `runUpdate` and `refreshPlacedAgentSkills` no longer take a `yes` parameter.
+- [x] A-003 R3: `shll update` registers `--yes` with shorthand `-y`, visible in help, with usage text saying it is accepted for compatibility and has no effect.
+- [x] A-004 R4: `shll update --dry-run` with a placement prints `Then: shll setup agent --yes (refresh placed agent skills)` and spawns nothing.
+- [x] A-005 R6: `README.md` and `docs/site/skill.md` state the refresh runs with `--yes` and never prompts; the embedded skill copy matches the canonical file.
 
 ### Behavioral Correctness
 
-- [ ] A-006 R2: A flag-less `shll update` no longer runs the two-token `shll setup agent` refresh — no code path composes a `--yes`-less refresh argv.
-- [ ] A-007 R3: `shll update --yes` and `shll update -y` execute without an unknown-flag error or deprecation output and produce the same refresh argv as the flag-less run.
-- [ ] A-008 R3: The `Long` help describes the refresh as always forwarding `--yes` and still contains the literal `--skip-brew-update`.
+- [x] A-006 R2: A flag-less `shll update` no longer runs the two-token `shll setup agent` refresh — no code path composes a `--yes`-less refresh argv.
+- [x] A-007 R3: `shll update --yes` and `shll update -y` execute without an unknown-flag error or deprecation output and produce the same refresh argv as the flag-less run.
+- [x] A-008 R3: The `Long` help describes the refresh as always forwarding `--yes` and still contains the literal `--skip-brew-update`.
 
 ### Scenario Coverage
 
-- [ ] A-009 R2: A test drives a flag-less run with a placement and asserts the `shll setup agent --yes` subprocess.
-- [ ] A-010 R4: Tests cover the dry-run preview with a placement (line present, nothing spawned), without a placement (line absent), and `--dry-run --yes` matching `--dry-run`.
-- [ ] A-011 R3: A test executes `shll update --yes` / `-y` through cobra.
+- [x] A-009 R2: A test drives a flag-less run with a placement and asserts the `shll setup agent --yes` subprocess.
+- [x] A-010 R4: Tests cover the dry-run preview with a placement (line present, nothing spawned), without a placement (line absent), and `--dry-run --yes` matching `--dry-run`.
+- [x] A-011 R3: A test executes `shll update --yes` / `-y` through cobra.
 
 ### Edge Cases & Error Handling
 
-- [ ] A-012 R5: With no placement, no refresh subprocess is spawned and the negative assertion targets the new three-token argv (not vacuous).
-- [ ] A-013 R5: A failing refresh subprocess still warns `(continuing)` and leaves the exit code unchanged; shll off PATH still skips silently; the refresh still uses `proc.RunForeground`.
-- [ ] A-014 R5: `--yes` appears in no `<tool> update` or `brew upgrade` argv, proven with a placement present.
-- [ ] A-015 R5: Standalone `shll setup agent`, bare `shll setup`, hidden `shll agent-setup`, and `shll install` code paths and their tests are unmodified and pass.
+- [x] A-012 R5: With no placement, no refresh subprocess is spawned and the negative assertion targets the new three-token argv (not vacuous).
+- [x] A-013 R5: A failing refresh subprocess still warns `(continuing)` and leaves the exit code unchanged; shll off PATH still skips silently; the refresh still uses `proc.RunForeground`.
+- [x] A-014 R5: `--yes` appears in no `<tool> update` or `brew upgrade` argv, proven with a placement present.
+- [x] A-015 R5: Standalone `shll setup agent`, bare `shll setup`, hidden `shll agent-setup`, and `shll install` code paths and their tests are unmodified and pass.
 
 ### Code Quality
 
-- [ ] A-016 Pattern consistency: New code follows naming and structural patterns of surrounding code
-- [ ] A-017 No unnecessary duplication: Existing utilities reused where applicable
-- [ ] A-018 No magic strings: the refresh argv and help text use the existing named constants; no new literals for tool or flag names
-- [ ] A-019 Subprocess routing: the refresh still goes through `internal/proc`, never raw `os/exec`
-- [ ] A-020 Readability: no dead parameters or stale comments remain describing `--yes` threading through `shll update`
+- [x] A-016 Pattern consistency: New code follows naming and structural patterns of surrounding code
+- [x] A-017 No unnecessary duplication: Existing utilities reused where applicable.
+- [x] A-018 No magic strings: the refresh argv and help text use the existing named constants; no new literals for tool or flag names
+- [x] A-019 Subprocess routing: the refresh still goes through `internal/proc`, never raw `os/exec`
+- [x] A-020 Readability: no dead parameters or stale comments remain describing `--yes` threading through `shll update`.
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `src/cmd/shll/update_test.go:2090` — `TestUpdate_DryRunYesMatchesDryRun` at line 2496 now exercises the same placed, flag-less dry-run through Cobra and checks both the preview line and the absence of a refresh subprocess. It covers both assertions in `TestUpdate_DryRunPreviewsSkillRefresh`.
 
 ## Assumptions
 

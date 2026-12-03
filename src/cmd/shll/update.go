@@ -321,9 +321,9 @@ func runUpdate(ctx context.Context, env func(string) string, stdout, stderr io.W
 
 	// runChild runs one write-phase child (brew update/upgrade, delegated
 	// <tool> update) via the shared streamed-tail helper (null stdin, live
-	// tee — see runStreamedChild). The end-of-run
-	// agent-skill refresh deliberately stays on RunForeground (inherited
-	// stdin — the documented interactive path).
+	// tee — see runStreamedChild). The end-of-run agent-skill refresh is not
+	// one of these: it stays on RunForeground (inherited stdio). It always
+	// runs with --yes, so it never asks for confirmation either.
 	runChild := func(argv ...string) (int, error) {
 		return runStreamedChild(ctx, stdout, stderr, argv...)
 	}

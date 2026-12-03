@@ -24,8 +24,8 @@ const brewBinary = "brew"
 // line — see heartbeat.go), so a slow brew download reads as a wait rather
 // than a hang. Exit-code semantics pass through RunStreamedTail unchanged
 // (non-zero exit is reported via code, err stays nil). The end-of-run
-// agent-skill refresh deliberately does NOT use this — it keeps RunForeground
-// (inherited stdin, the documented interactive path).
+// agent-skill refresh does NOT use this — it keeps RunForeground (inherited
+// stdio). It always runs with --yes, so it is prompt-free all the same.
 func runStreamedChild(ctx context.Context, stdout, stderr io.Writer, argv ...string) (int, error) {
 	return runStreamedChildWithHeartbeat(ctx, stdout, stderr, childSilenceHeartbeat, heartbeatPollInterval, argv...)
 }
