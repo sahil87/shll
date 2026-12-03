@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -84,6 +85,118 @@ func invocationsContain(calls []proc.Request, name string, args ...string) bool 
 		}
 	}
 	return false
+}
+
+func TestUpdate_ShllFormulaDependencyTrust(t *testing.T) {
+	const info = `{"formulae":[{"dependencies":["gcc","sahil87/tap/future"]}]}`
+	const partialTrust = `{"formulae":["sahil87/tap/shll"]}`
+	const completeTrust = `{"formulae":["sahil87/tap/shll","sahil87/tap/future"]}`
+	const refresh = "brew update --quiet"
+	const capability = "brew trust --help"
+	const lookup = "brew info --json=v2 sahil87/tap/shll"
+	const trustList = "brew trust --json=v1"
+	const trustSelf = "brew trust --formula sahil87/tap/shll"
+	const trustFuture = "brew trust --formula sahil87/tap/future"
+	const upgrade = "brew upgrade sahil87/tap/shll"
+
+	tests := []struct {
+		name               string
+		args               []string
+		devBuild           bool
+		trustUnavailable   bool
+		infoRequiresTrust  bool
+		dryRun             bool
+		info, trustState   string
+		trustExit          int
+		selfTrustExit      int
+		wantWarning        bool
+		wantPreviewTrust   string
+		wantPreviewNote    bool
+		wantBrewOperations []string
+	}{
+		{name: "trust future dependency before upgrade", info: info, trustState: partialTrust, wantBrewOperations: []string{refresh, capability, trustList, lookup, trustFuture, upgrade}},
+		{name: "empty trust store", info: info, infoRequiresTrust: true, trustState: `{}`, wantBrewOperations: []string{refresh, capability, trustList, trustSelf, lookup, trustFuture, upgrade}},
+		{name: "unreadable trust list", info: info, infoRequiresTrust: true, trustState: `invalid JSON`, wantBrewOperations: []string{refresh, capability, trustList, trustSelf, lookup, trustFuture, upgrade}},
+		{name: "steady state", info: info, trustState: completeTrust, wantBrewOperations: []string{refresh, capability, trustList, lookup, upgrade}},
+		{name: "dev build", devBuild: true, wantBrewOperations: []string{refresh}},
+		{name: "subset excludes shll", args: []string{"hop"}, wantBrewOperations: []string{refresh}},
+		{name: "trust unavailable", trustUnavailable: true, wantBrewOperations: []string{refresh, capability, upgrade}},
+		{name: "read failure after shll trust", info: "invalid JSON", trustState: `{}`, infoRequiresTrust: true, wantWarning: true, wantBrewOperations: []string{refresh, capability, trustList, trustSelf, lookup, upgrade}},
+		{name: "dependency trust write failure", info: info, trustState: partialTrust, trustExit: 1, wantWarning: true, wantBrewOperations: []string{refresh, capability, trustList, lookup, trustFuture, upgrade}},
+		{name: "self trust write failure", trustState: `{}`, selfTrustExit: 1, wantWarning: true, wantBrewOperations: []string{refresh, capability, trustList, trustSelf, upgrade}},
+		{name: "dry-run with readable formula", dryRun: true, info: info, trustState: partialTrust, wantPreviewTrust: trustFuture, wantBrewOperations: []string{capability, trustList, lookup}},
+		{name: "dry-run with untrusted formula", dryRun: true, info: info, infoRequiresTrust: true, trustState: `{}`, wantPreviewTrust: trustSelf, wantPreviewNote: true, wantBrewOperations: []string{capability, trustList, lookup}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			selfTrusted := false
+			f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+				switch argvString(append([]string{req.Name}, req.Args...)...) {
+				case "brew --version", refresh, upgrade:
+					return proc.Result{}
+				case "brew list --formula --versions sahil87/tap/shll":
+					if !tt.devBuild {
+						return proc.Result{Stdout: []byte("shll 1.0.0\n")}
+					}
+				case "brew list --formula --versions sahil87/tap/hop", "hop update":
+					return proc.Result{}
+				case capability:
+					if !tt.trustUnavailable {
+						return proc.Result{Stdout: []byte("Usage: brew trust")}
+					}
+				case lookup:
+					if tt.infoRequiresTrust && !selfTrusted {
+						return proc.Result{ExitCode: 1, Stderr: []byte("Refusing to load untrusted formula")}
+					}
+					return proc.Result{Stdout: []byte(tt.info)}
+				case trustList:
+					return proc.Result{Stdout: []byte(tt.trustState)}
+				case trustSelf:
+					selfTrusted = tt.selfTrustExit == 0
+					return proc.Result{ExitCode: tt.selfTrustExit}
+				case trustFuture:
+					return proc.Result{ExitCode: tt.trustExit}
+				}
+				return proc.Result{Err: proc.ErrNotFound}
+			}}
+			installFakeRunner(t, f)
+			var stdout, stderr bytes.Buffer
+			if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, tt.dryRun, false, tt.args); err != nil {
+				t.Fatalf("runUpdate() = %v, stderr: %s", err, &stderr)
+			}
+			var got []string
+			for _, req := range f.recordedCalls() {
+				if tt.dryRun && req.Transport != proc.TransportCapture && req.Transport != proc.TransportCaptureAll {
+					t.Errorf("dry-run made a write: %+v", req)
+				}
+				if req.Name == brewBinary && req.Args[0] != "list" && req.Args[0] != "--version" {
+					got = append(got, brewBinary+" "+argvString(req.Args...))
+				}
+			}
+			if !slices.Equal(got, tt.wantBrewOperations) {
+				t.Errorf("brew operations = %v, want %v", got, tt.wantBrewOperations)
+			}
+			wantStderr := ""
+			if tt.wantWarning {
+				wantStderr = shllDependencyTrustWarning + "\n"
+			}
+			if stderr.String() != wantStderr {
+				t.Errorf("stderr = %q, want %q", &stderr, wantStderr)
+			}
+			if tt.dryRun {
+				out := stdout.String()
+				if !strings.Contains(out, "Would update 2 tools") || !strings.Contains(out, "  shll (self)  "+tt.wantPreviewTrust+"\n  shll (self)  "+upgrade+"\n") {
+					t.Errorf("preview should show the trust row first and count tools, got:\n%s", out)
+				}
+				if tt.wantPreviewNote != strings.Contains(out, "Dependency trust will be resolved at run time.") {
+					t.Errorf("preview dependency note presence = %t, want %t:\n%s", !tt.wantPreviewNote, tt.wantPreviewNote, out)
+				}
+				if tt.wantPreviewNote && strings.Contains(out, trustFuture) {
+					t.Errorf("preview included a dependency it could not discover:\n%s", out)
+				}
+			}
+		})
+	}
 }
 
 func TestUpdate_BrewMissing(t *testing.T) {
@@ -269,6 +382,45 @@ func TestUpdate_SelfNotBrewInstalled(t *testing.T) {
 		if !invocationsContain(calls, tool.Update[0], tool.Update[1:]...) {
 			t.Errorf("expected delegated %s update (%s)", tool.Name, argvString(tool.Update...))
 		}
+	}
+}
+
+func TestUpdate_SelfUpgradePinsTapMetadata(t *testing.T) {
+	// The run refreshes the tap once and trusts that formula's dependencies, so
+	// the self-upgrade must not auto-update again (a newer formula could add an
+	// untrusted dependency). Only the self-upgrade carries the pin.
+	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+		if req.Name == brewBinary && len(req.Args) == 4 && req.Args[0] == "list" {
+			if req.Args[3] == shllFormula || req.Args[3] == formulaPrefix+"hop" {
+				return proc.Result{Stdout: []byte(req.Args[3] + " 1.0.0\n")}
+			}
+			return proc.Result{Err: errors.New("not installed")}
+		}
+		if isRkDesktopProbe(req) {
+			return rkDesktopStatusResult(false)
+		}
+		return proc.Result{}
+	}}
+	installFakeRunner(t, f)
+
+	var stdout, stderr bytes.Buffer
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil); err != nil {
+		t.Fatalf("runUpdate err = %v (stderr=%q)", err, stderr.String())
+	}
+	sawUpgrade := false
+	for _, req := range f.recordedCalls() {
+		isSelfUpgrade := req.Name == brewBinary && slices.Equal(req.Args, []string{"upgrade", shllFormula})
+		pinned := slices.Contains(req.Env, brewNoAutoUpdateEnv)
+		switch {
+		case isSelfUpgrade && !pinned:
+			t.Errorf("self-upgrade env = %v, want %s", req.Env, brewNoAutoUpdateEnv)
+		case !isSelfUpgrade && len(req.Env) > 0:
+			t.Errorf("%s %v carries env %v; only the self-upgrade is pinned", req.Name, req.Args, req.Env)
+		}
+		sawUpgrade = sawUpgrade || isSelfUpgrade
+	}
+	if !sawUpgrade {
+		t.Fatal("expected brew upgrade " + shllFormula)
 	}
 }
 

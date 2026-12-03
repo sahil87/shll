@@ -2,7 +2,7 @@
 
 ## Overview
 
-`shll` is a meta-CLI for the HexoKit toolkit. It composes operations that span all the per-tool CLIs (`hop`, `wt`, `fab-kit`, `gig`, `rk`, `tu`, `idea`) so users have one entry point for cross-toolkit concerns.
+`shll` is a meta-CLI for the HexoKit toolkit. It composes operations across the tool roster so users have one entry point for managing the suite.
 
 The name predates the HexoKit rebrand: it came from the toolkit's original landing domain, shll.ai, which is now a permanent redirect host for [hexokit.com](https://hexokit.com). The site's repo is `sahil87/hexokit-site` (`/home/sahil/code/sahil87/hexokit-site`); `sahil87/shll.ai` holds only the redirect stub.
 
@@ -38,7 +38,9 @@ shll/
 
 | Command | Purpose |
 |---------|---------|
-| `shll update` | Run `brew update` once, self-upgrade shll, then delegate to each installed tool's own `update` (with `--skip-brew-update` when supported) — falling back to `brew upgrade sahil87/tap/<formula>` only for a tool with no `update` subcommand |
+| `shll install` | Install or repair the whole suite by installing missing roster tools, then run shell and agent setup |
+| `shll uninstall` | Remove the installed Homebrew-managed roster and brew-managed shll in one brew call |
+| `shll update` | Refresh brew metadata once, record missing trust for shll and its formula's tap dependencies before self-upgrading, then delegate to installed tools' `update` commands. Tool names can scope an update |
 | `shll shell-init <shell>` | Concatenate the shell-init output of all shll tools that expose one (today: `hexokit shell-init`, `wt shell-init`, `tu shell-init`, `hop shell-init`) |
 | `shll version` | Print versions of `shll` itself and every installed shll tool |
 
@@ -46,21 +48,27 @@ shll/
 
 | Tool | Brew formula | Has `update`? | Has `shell-init`/`shell-setup`? |
 |------|--------------|---------------|---------------------------------|
+| `hexokit` (`rk`) | `sahil87/tap/hexokit` | yes | yes (`shell-init`) |
+| `rk-desktop` | — | `rk desktop update` | no |
 | `fab-kit` | `sahil87/tap/fab-kit` | yes | no |
 | `gig` | `sahil87/tap/gig` | yes | no |
-| `hexokit` (`rk`) | `sahil87/tap/hexokit` | yes | yes (`shell-init`) |
-| `tu` | `sahil87/tap/tu` | yes | yes (`shell-init`) |
-| `hop` | `sahil87/tap/hop` | yes | yes (`shell-init`) |
 | `wt` | `sahil87/tap/wt` | yes | yes (`shell-init`) |
 | `idea` | `sahil87/tap/idea` | yes | no |
+| `tu` | `sahil87/tap/tu` | yes | yes (`shell-init`) |
+| `hop` | `sahil87/tap/hop` | yes | yes (`shell-init`) |
+
+The shll formula is the suite bundle in the second release of the dependency rollout. A tool formula must never depend on `sahil87/tap/shll`: HexoKit calls shll at runtime, and shll's suite dependency on HexoKit would make that formula edge cyclic. `rk-desktop` is managed through `rk desktop install` and `rk desktop update`.
 
 Every brew-managed tool exposes an `update` subcommand. `shll update` upgrades each installed tool by **delegating to that tool's own `update`** (appending `--skip-brew-update` when the tool advertises it) rather than calling `brew upgrade <formula>` directly — this preserves each tool's post-upgrade side effects, e.g. rk's daemon restart (Constitution Principle IV). A tool with no `update` subcommand would fall back to `brew upgrade`. Per-tool `update` commands continue to work standalone (Constitution Principle IV) — `shll update` does not deprecate them.
 
 ## External commands shll invokes
 
 - `brew update --quiet` (once per `shll update`)
-- `brew info --json=v2 sahil87/tap/<formula>`
+- `brew info --json=v2 sahil87/tap/shll` (reads tap dependencies after the metadata refresh)
+- `brew trust --help`, `brew trust --json=v1`, and `brew trust --formula <formula>` (capability, current trust state, and per-formula trust)
 - `brew upgrade sahil87/tap/<formula>` (shll self-upgrade, and the fallback for a tool with no `update` subcommand)
+- `brew install sahil87/tap/<formula>` (each missing brew-managed roster tool)
+- `brew uninstall <formula…>` (the installed suite in one call)
 - `brew list --formula --versions sahil87/tap/<formula>` (or `command -v <tool>` for presence check)
 - `<tool> update --help` (capability probe — checks for the `--skip-brew-update` substring)
 - `<tool> update [--skip-brew-update]` (delegated per-tool upgrade in `shll update`)

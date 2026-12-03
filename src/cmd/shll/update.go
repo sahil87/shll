@@ -35,6 +35,9 @@ const skipBrewUpdateFlag = "--skip-brew-update"
 // Tool.Name. Named per code-quality.md (no magic strings).
 const shllSelfLabel = "shll (self)"
 
+const shllDependencyTrustWarning = "shll update: could not trust shll's formula dependencies (continuing)"
+const shllDependencyTrustPreviewNote = "Note: shll's formula dependencies could not be read. Dependency trust will be resolved at run time."
+
 // noToolsInstalledMsg is the nothing-to-do message for `shll update` (no roster tool
 // installed AND shll itself not brew-installed). Shared by the normal short-circuit and
 // the dry-run empty case so both read identically. Named per code-quality.md.
@@ -58,8 +61,10 @@ func newUpdateCmd() *cobra.Command {
 		Short: "brew update + per-tool update for shll and every installed shll tool",
 		Long: `Update shll itself and every installed shll tool.
 
-shll update runs ` + "`brew update --quiet`" + ` once, then ` + "`brew upgrade sahil87/tap/shll`" + `
-(when shll itself was installed via brew), then delegates to each installed roster
+shll update runs ` + "`brew update --quiet`" + ` once. When upgrading a brew-managed
+shll, it establishes trust for shll before reading its refreshed formula. It then
+records any missing trust for its tap dependencies before running ` + "`brew upgrade sahil87/tap/shll`" + `.
+It then delegates to each installed roster
 tool's own ` + "`update`" + ` subcommand (with ` + "`--skip-brew-update`" + ` when the tool
 advertises it) so each tool's post-upgrade side effects (e.g. rk's daemon restart)
 are preserved. rk-desktop is not a brew formula — it delegates to ` + "`rk desktop update`" + `
@@ -126,8 +131,8 @@ type probeResult struct {
 // runUpdate is the implementation seam for `shll update`. Extracted from the
 // cobra factory so update_test.go can drive it directly with bytes.Buffer
 // writers and a fake proc.Runner. When dryRun is set, the read-only probes still
-// run (they are reads) but NO write is performed — no `brew update --quiet`, no
-// `brew upgrade`, no `<tool> update` — and the planned commands are previewed.
+// run and the planned commands are previewed without refreshing metadata,
+// writing trust, or upgrading tools.
 //
 // args are the positional tool-name targets. Empty args = the whole-roster run
 // (unchanged behavior). One or more args restrict the run to that validated
@@ -150,11 +155,11 @@ func runUpdate(ctx context.Context, env func(string) string, stdout, stderr io.W
 
 	// Resolve the subset UP FRONT — before hasBrew, the status line, and any
 	// probe — so an unknown target fails loudly with no brew/network side effect.
-	// allowShll=true: shll itself is a valid `update` target (the motivating
+	// shll itself is a valid `update` target (the motivating
 	// `shll update shll` case). Empty args yields an empty selection and the
 	// subset==false path below keeps the whole-roster behavior.
 	subset := len(args) > 0
-	selected, selfSelected, aliased, err := resolveTargets(args, true)
+	selected, selfSelected, aliased, err := resolveTargets(args)
 	if err != nil {
 		fmt.Fprintf(stderr, "shll update: %v\n", err)
 		return errSilent
@@ -245,15 +250,18 @@ func runUpdate(ctx context.Context, env func(string) string, stdout, stderr io.W
 		}
 	}
 
-	anyInstalled := false
+	// Count the selected, installed tools once for both preview and progress.
+	total := 0
+	if shllSelfInstalled {
+		total++
+	}
 	for _, p := range probes {
 		if p.installed {
-			anyInstalled = true
-			break
+			total++
 		}
 	}
 
-	if !anyInstalled && !shllSelfInstalled {
+	if total == 0 {
 		fmt.Fprintln(stdout, noToolsInstalledMsg)
 		return nil
 	}
@@ -265,8 +273,10 @@ func runUpdate(ctx context.Context, env func(string) string, stdout, stderr io.W
 	// Critically, NO `brew update --quiet`, NO `brew upgrade`, NO `<tool> update`
 	// is invoked below this point in dry-run.
 	if dryRun {
-		rows := make([]previewRow, 0, len(Roster)+1)
+		var rows []previewRow
+		depsAvailable := true
 		if shllSelfInstalled {
+			rows, depsAvailable = previewShllFormulaTrust(ctx)
 			rows = append(rows, previewRow{label: shllSelfLabel, cmd: argvString(brewBinary, "upgrade", shllFormula)})
 		}
 		for i, t := range Roster {
@@ -275,7 +285,10 @@ func runUpdate(ctx context.Context, env func(string) string, stdout, stderr io.W
 			}
 			rows = append(rows, previewRow{label: t.Name, cmd: argvString(upgradeArgv(t, probes[i].supportsSkipFlag)...)})
 		}
-		printUpdatePreview(stdout, rows)
+		printUpdatePreview(stdout, rows, total)
+		if !depsAvailable {
+			fmt.Fprintln(stdout, shllDependencyTrustPreviewNote)
+		}
 		// The real run ends with the conditional agent-skill refresh; preview it
 		// under the same placement guard so the dry-run mirrors the live path
 		// (principle №5 — an inaccurate preview is worse than none). Kept out of
@@ -337,22 +350,9 @@ func runUpdate(ctx context.Context, env func(string) string, stdout, stderr io.W
 	// output is written to (stdout) and never to stderr. succeeded feeds the
 	// summary tail; it counts by exit code only, mirroring the anyFailed facts.
 	//
-	// total (M) is the per-tool counter denominator and MUST be known before the
-	// loop so each header can read `[N/M]`. It is the count of installed roster
-	// tools plus 1 when shll itself is brew-installed — derived up front from the
-	// probe results and shllSelfInstalled, not incremented inside the loop. pos is
-	// the running 1-based position; shll (self) is [1/M] and the first header.
+	// pos is the running 1-based position. shll (self) is the first header.
 	color := colorEnabled(stdout)
 	succeeded := 0
-	total := 0
-	for _, p := range probes {
-		if p.installed {
-			total++
-		}
-	}
-	if shllSelfInstalled {
-		total++
-	}
 	pos := 0
 
 	// updateHeader emits the per-tool header with a blank line before every header
@@ -382,11 +382,18 @@ func runUpdate(ctx context.Context, env func(string) string, stdout, stderr io.W
 	// subcommand to call on itself, so this stays a direct brew upgrade.
 	if shllSelfInstalled {
 		updateHeader(shllSelfLabel)
+		if !trustShllFormulaDependencies(ctx, stdout, stderr) {
+			fmt.Fprintln(stderr, shllDependencyTrustWarning)
+		}
 		// shll's pre-upgrade formula version (beforeShll) was captured above by the
 		// single probeInstalledVersion read — a captured brew read, not the running
 		// process's ldflags version, so the digest reports the brew-formula
 		// transition the upgrade performed.
-		code, err := runChild(brewBinary, "upgrade", shllFormula)
+		// The run already refreshed the tap (`brew update --quiet` above) and
+		// trusted the dependencies of exactly that formula, so the upgrade must
+		// not auto-update again and pick up a newer formula with untrusted
+		// dependencies (brewNoAutoUpdateEnv).
+		code, err := runStreamedChildEnv(ctx, stdout, stderr, []string{brewNoAutoUpdateEnv}, brewBinary, "upgrade", shllFormula)
 		if err != nil {
 			fmt.Fprintf(stderr, "shll update: shll: %v\n", err)
 			anyFailed = true
@@ -480,6 +487,36 @@ func runUpdate(ctx context.Context, env func(string) string, stdout, stderr io.W
 		return errSilent
 	}
 	return nil
+}
+
+// trustShllFormulaDependencies establishes trust for shll before asking
+// Homebrew to load its formula. A trusted shll formula can report dependencies
+// even when the dependencies themselves still need trust.
+func trustShllFormulaDependencies(ctx context.Context, stdout, stderr io.Writer) bool {
+	if !brewTrustAvailable(ctx) {
+		return true
+	}
+	state, _ := brewTrustList(ctx)
+	if !trustUntrustedFormulae(ctx, stdout, stderr, state, []string{shllFormula}) {
+		return false
+	}
+	deps, ok := shllTapDependencies(ctx)
+	return ok && trustUntrustedFormulae(ctx, stdout, stderr, state, deps)
+}
+
+// previewShllFormulaTrust shows the self-trust write even if Homebrew cannot
+// load the formula without it. The second result reports discovery availability.
+func previewShllFormulaTrust(ctx context.Context) ([]previewRow, bool) {
+	if !brewTrustAvailable(ctx) {
+		return nil, true
+	}
+	state, _ := brewTrustList(ctx)
+	deps, ok := shllTapDependencies(ctx)
+	var rows []previewRow
+	for _, name := range state.untrustedFormulae(append([]string{shllFormula}, deps...)) {
+		rows = append(rows, previewRow{label: shllSelfLabel, cmd: argvString(brewTrustArgv(name)...)})
+	}
+	return rows, ok
 }
 
 // toolAfterVersion returns just the post-upgrade version for a tool ("" when

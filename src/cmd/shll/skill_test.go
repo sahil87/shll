@@ -240,7 +240,7 @@ func TestSkill_NotInstalled_OneLineNoticeExit1(t *testing.T) {
 		t.Errorf("not-installed must write nothing to stdout, got %q", stdout.String())
 	}
 	diag := stderr.String()
-	if !strings.Contains(diag, "idea") || !strings.Contains(diag, "not installed") {
+	if !strings.Contains(diag, "idea is not installed — run 'shll install'") {
 		t.Errorf("stderr should be a one-line not-installed notice, got %q", diag)
 	}
 	if strings.Count(strings.TrimRight(diag, "\n"), "\n") != 0 {
@@ -589,7 +589,7 @@ func TestSkillTopic_NotInstalled_OneLineNoticeExit1(t *testing.T) {
 		t.Errorf("not-installed must write nothing to stdout, got %q", stdout.String())
 	}
 	diag := stderr.String()
-	if !strings.Contains(diag, "idea") || !strings.Contains(diag, "not installed") {
+	if !strings.Contains(diag, "idea is not installed — run 'shll install'") {
 		t.Errorf("stderr should be the one-line not-installed notice, got %q", diag)
 	}
 	if strings.Count(strings.TrimRight(diag, "\n"), "\n") != 0 {

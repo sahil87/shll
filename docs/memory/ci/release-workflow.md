@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "`release.yml` — cross-compile, publish a GitHub Release, and update the Homebrew tap on `v*` tags. Carries no hexokit.com publish step — hexokit.com pulls via its own scheduled `shll help-dump` job."
+description: "`release.yml` — cross-compiles, publishes GitHub Releases, and updates the Homebrew tap for `v*` tags. Covers the two-release suite dependency rollout and hexokit.com’s scheduled help-tree pull."
 ---
 # ci/release-workflow
 
@@ -23,7 +23,7 @@ Per Constitution VI, releases are cut by tagging `v*`; the workflow cross-compil
 4. **Extract version from tag** (`steps.version`) — emits `tag` (e.g. `v0.5.0`) and `version` (`0.5.0`).
 5. **Cross-compile** — `darwin/{arm64,amd64}` + `linux/{arm64,amd64}`, `CGO_ENABLED=0`, ldflags `-X main.version=<tag>`, tarred into `dist/`.
 6. **Determine release notes base tag** + **Create GitHub Release** (`softprops/action-gh-release`, attaches `dist/*.tar.gz`).
-7. **Update Homebrew tap** — clones `sahil87/homebrew-tap` with `HOMEBREW_TAP_TOKEN`, renders `Formula/shll.rb` from a template, commits and pushes directly (single-repo, no race).
+7. **Update Homebrew tap** — clones `sahil87/homebrew-tap` with `HOMEBREW_TAP_TOKEN`, renders `Formula/shll.rb` from `.github/formula-template.rb`, commits and pushes directly (single-repo, no race).
 
 All third-party actions are pinned to commit SHAs.
 
@@ -33,7 +33,18 @@ hexokit.com's integration is pull-based: its own scheduled job (`scheduled-help-
 
 The JSON contract `help-dump` produces is documented in [cli/help-dump-contract](/cli/help-dump-contract.md).
 
+## Homebrew formula rollout
+
+The release 1 template carries no toolkit `depends_on` entries. Release 1 supplies formula dependency trust in `shll update` and the bootstrap, plus whole-suite install and uninstall. Release 2 is the formula-bundle step defined by the [roster contract](/cli/commands.md#homebrew-suite-formula).
+
 ## Design Decisions
+
+### Ship dependency trust before formula edges
+
+**Decision**: Use two releases. Release 1 ships the trust support with the existing formula template. Release 2 adds the roster `depends_on` entries to the template and a test to guard against drift.
+**Why**: The running binary performs the self-upgrade. Homebrew 7.0.19 container verification showed that Homebrew refuses to load an untrusted dependency during that upgrade. A binary with the trust step can prepare the incoming formula before upgrading. The [bootstrap](/ci/install-bootstrap.md) can recover installations that skip release 1.
+**Rejected**: Shipping trust support and formula dependency edges together can strand existing users on a binary that cannot establish the required trust.
+*Introduced by*: 261202-sk03-shll-formula-suite-dependencies
 
 ### No push transport — hexokit.com pulls
 **Decision**: The release workflow carries no hexokit.com publish step; the `help-dump` producer stays in shll, and hexokit.com's scheduled puller owns the transport.

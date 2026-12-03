@@ -67,7 +67,7 @@ Run 'shll skill <tool>' for that tool's full agent skill bundle ('shll skill <to
 1. **Legacy alias** — before roster resolution, `if canonical, ok := legacyAliases[name]; ok && rosterHas(canonical)` rewrites `name` (so `shll skill rk` and `shll skill run-kit` → `hexokit skill`, never a literal `rk skill`/`run-kit skill`). Same `legacyAliases` map `resolveTargets` consults — skill carries no bespoke alias logic (see [cli/commands §the legacy target aliases](/cli/commands.md#the-legacy-target-aliases)).
 2. **`shll` self-token** (`name == shllTargetToken`) → `writeShllOwnBundle` (below), served in-process.
 3. **A Roster tool** (`rosterTool(name)` hit) → the byte-identical `<tool> skill` passthrough (below).
-4. **Unknown name** → `errExitCode{code: usageExitCode, msg: "shll skill: unknown tool %q (valid: %s)"}` (exit 2 — the conformance usage-error convention). The valid list is `validTargets(true)` — `allowShll=true`, so `shll` IS advertised as a valid skill target here (unlike `install`, where `shll` is rejected). No subprocess is spawned for an unknown name.
+4. **Unknown name** → `errExitCode{code: usageExitCode, msg: "shll skill: unknown tool %q (valid: %s)"}` (exit 2 — the conformance usage-error convention). The valid list is `validTargets()`, which includes `shll` and the canonical roster names. No subprocess is spawned for an unknown name.
 
 ### The byte-identical passthrough (`proc.RunCaptured`)
 
@@ -81,7 +81,7 @@ out, _, code, err := proc.RunCaptured(subCtx, argv[0], argv[1:]...)
 
 `proc.RunCaptured` buffers **both** the child's stdout and stderr and returns its exit code, passing *neither* stream through (see [internal/proc §RunCaptured / TransportCaptureAll](/internal/proc.md#runcaptured--transportcaptureall)). That is exactly what skill needs: **stream captured stdout byte-identical on success, suppress captured stderr on failure** so only shll's own one-line notice reaches the user. The classification (invoke-and-classify — no separate `--help`-substring probe, because `skill` either prints or errors):
 
-- **`errors.Is(err, proc.ErrNotFound)`** (not on PATH) → one stderr line `skillNotInstalledFmt` (`shll skill: %s is not installed — run 'shll install %s'`, tool name twice) + `errSilent` (exit 1). Operational, not usage.
+- **`errors.Is(err, proc.ErrNotFound)`** (not on PATH) → one stderr line `skillNotInstalledFmt` (`shll skill: %s is not installed — run 'shll install'`, with the tool name in the diagnostic) + `errSilent` (exit 1). Operational, not usage.
 - **`err != nil`** (pre-start I/O failure, no usable exit code) → `shll skill: %s: %v` + `errSilent` (exit 1).
 - **`code != 0`** (ran to completion but failed — most likely the installed version predates `skill`, so the unknown-command exits non-zero) → `skillUnsupportedFmt` (`shll skill: %s does not support 'skill' — its installed version may predate it (try 'shll update %s')`, tool name twice) + `errSilent` (exit 1). The notice is **hedged, not imperative**: the tool may already be current (in which case updating changes nothing), so it names the likely cause without promising the remedy and scopes the update suggestion to the one tool. The child's captured stderr is suppressed in favor of this one notice.
 - **`code == 0`** → `stdout.Write(out)` — byte-identical passthrough, no framing, no rendering (stdout is data per the standard's invocation contract). A write error is `errSilent`.
@@ -99,7 +99,7 @@ The composer grammar collides with the standard's bare-form contract (`shll skil
 
 ## `shll skill <tool> <topic>` — a topic page (verbatim passthrough)
 
-`writeSkillTopic(ctx, stdout, stderr, name, topic)` serves one of a tool's topic pages. **Tool-arg resolution mirrors `writeSkillBundle` exactly** — legacy alias (`rk`/`run-kit`→`hexokit`, so `shll skill rk <topic>` invokes `hexokit skill <topic>`, never a literal `rk`) → `shll` self-token → roster lookup → unknown name → `errExitCode{code: usageExitCode, msg: "shll skill: unknown tool %q (valid: %s)"}` (exit 2, `validTargets(true)`, no subprocess). For a Roster tool it resolves the same `skillArgv(tool)` (so fab-kit's topics route through `fab skill <topic>`) and appends the topic, then invokes through the same capture-all transport under the same `skillProbeTimeout` (2s):
+`writeSkillTopic(ctx, stdout, stderr, name, topic)` serves one of a tool's topic pages. **Tool-arg resolution mirrors `writeSkillBundle` exactly** — legacy alias (`rk`/`run-kit`→`hexokit`, so `shll skill rk <topic>` invokes `hexokit skill <topic>`, never a literal `rk`) → `shll` self-token → roster lookup → unknown name → `errExitCode{code: usageExitCode, msg: "shll skill: unknown tool %q (valid: %s)"}` (exit 2, `validTargets()`, no subprocess). For a Roster tool it resolves the same `skillArgv(tool)` (so fab-kit's topics route through `fab skill <topic>`) and appends the topic, then invokes through the same capture-all transport under the same `skillProbeTimeout` (2s):
 
 ```go
 argv := skillArgv(tool)
@@ -112,7 +112,7 @@ The final args are built by **copying** the resolved tail before appending the t
 
 **What diverges is the failure classification.** Where the one-arg form *suppresses* the child's stderr and *rewraps* every non-zero exit into a curated `skillUnsupportedFmt` notice at exit 1, the two-arg form *propagates* — because the `skill` standard's unknown-topic contract ("non-zero exit with the valid topics on stderr") must survive the composer unmodified. The classification (order matters — first match wins):
 
-- **`errors.Is(err, proc.ErrNotFound)`** (not on PATH) → one stderr line `skillNotInstalledFmt` + `errSilent` (exit 1). Classified **before** any exit-code question — the not-installed notice takes precedence over propagation.
+- **`errors.Is(err, proc.ErrNotFound)`** (not on PATH) → one stderr line `skillNotInstalledFmt`, which points to bare `shll install`, + `errSilent` (exit 1). Classified **before** any exit-code question — the not-installed notice takes precedence over propagation.
 - **`err != nil`** (pre-start I/O failure, no usable exit code) → `shll skill: %s: %v` + `errSilent` (exit 1).
 - **`code < 0`** (the deadline/signal-kill sentinel — see below) → one curated `skillTopicTimeoutFmt` line + `errSilent` (exit 1). Operational.
 - **`code > 0`** (ran to completion but failed — an unknown topic, or a version predating the topic; the two are not reliably distinguishable from exit codes and stderr-sniffing is fragile) → **write the child's captured stderr bytes verbatim** (`stderr.Write(childErr)`), then `return &errExitCode{code: code}` with an empty `msg`. `translateExit` exits with the mirrored child code and writes nothing further, so the child's own stderr is the only diagnostic. This is the deliberate divergence: **propagate, do not rewrap.**

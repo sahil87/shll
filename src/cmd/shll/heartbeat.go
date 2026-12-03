@@ -115,6 +115,12 @@ func (a *activityWriter) Write(p []byte) (int, error) {
 // output. Exit-code semantics pass through unchanged (non-zero exit via code,
 // err only for exec failures).
 func runStreamedChildWithHeartbeat(ctx context.Context, stdout, stderr io.Writer, silence, poll time.Duration, argv ...string) (int, error) {
+	return runStreamedChildWithHeartbeatEnv(ctx, stdout, stderr, silence, poll, nil, argv...)
+}
+
+// runStreamedChildWithHeartbeatEnv is runStreamedChildWithHeartbeat with extra
+// KEY=VALUE pairs for the child's environment (proc.Request.Env).
+func runStreamedChildWithHeartbeatEnv(ctx context.Context, stdout, stderr io.Writer, silence, poll time.Duration, env []string, argv ...string) (int, error) {
 	watch := newSilenceWatch(time.Now(), silence)
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
@@ -123,10 +129,10 @@ func runStreamedChildWithHeartbeat(ctx context.Context, stdout, stderr io.Writer
 		defer wg.Done()
 		heartbeatLoop(watch, stderr, argvString(argv...), poll, stop)
 	}()
-	code, _, err := proc.RunStreamedTail(ctx,
+	code, _, err := proc.RunStreamedTailEnv(ctx,
 		&activityWriter{w: stdout, watch: watch},
 		&activityWriter{w: stderr, watch: watch},
-		argv[0], argv[1:]...)
+		env, argv[0], argv[1:]...)
 	close(stop)
 	wg.Wait()
 	return code, err

@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,29 +25,48 @@ func installStdinTTY(t *testing.T, tty bool) {
 	stdinIsTTY = func(io.Reader) bool { return tty }
 }
 
-// installedFormulasFake returns a fakeRunner whose `brew list --formula --versions
-// <formula>` reports installed (with a version line) exactly for the formulas in
-// `installed`, and not-installed otherwise. brew --version succeeds. brew
-// uninstall/install succeed (exit 0). The keg name reported for a formula is its
-// last path segment (so sahil87/tap/hexokit → `run-kit`).
-func installedFormulasFake(installed map[string]bool) *fakeRunner {
-	return &fakeRunner{respond: func(req proc.Request) proc.Result {
-		if req.Name != brewBinary {
-			return proc.Result{}
+// brewKegs models Homebrew's keg inventory as `shll uninstall` reads it:
+// `brew list --formula --versions <formula>` exits 0 with `<name> <versions…>`
+// when installed and 1 when absent; `brew uninstall` removes the named kegs,
+// except that `retain` keeps an older keg behind with a zero exit (Homebrew
+// removes only the linked keg without --force).
+type brewKegs struct {
+	installed map[string][]string // formula → versions
+	retain    map[string]string   // formula → version left behind by uninstall
+}
+
+func (b *brewKegs) respond(req proc.Request) proc.Result {
+	if req.Name != brewBinary {
+		return proc.Result{Err: proc.ErrNotFound}
+	}
+	switch {
+	case slices.Equal(req.Args, []string{"--version"}):
+		return proc.Result{}
+	case len(req.Args) == 4 && slices.Equal(req.Args[:3], []string{"list", "--formula", "--versions"}):
+		if versions, ok := b.installed[req.Args[3]]; ok {
+			return proc.Result{Stdout: []byte(req.Args[3] + " " + strings.Join(versions, " ") + "\n")}
 		}
-		if len(req.Args) > 0 && req.Args[0] == "list" {
-			formula := req.Args[len(req.Args)-1]
-			if installed[formula] {
-				leaf := formula
-				if i := strings.LastIndex(formula, "/"); i >= 0 {
-					leaf = formula[i+1:]
-				}
-				return proc.Result{Stdout: []byte(leaf + " 1.0.0\n")}
+		return proc.Result{ExitCode: 1}
+	case req.Args[0] == "uninstall":
+		for _, name := range req.Args[1:] {
+			if old, ok := b.retain[name]; ok {
+				b.installed[name] = []string{old}
+				continue
 			}
-			return proc.Result{Err: errors.New("not installed")}
+			delete(b.installed, name)
 		}
 		return proc.Result{}
-	}}
+	}
+	return proc.Result{Err: errors.New("unexpected brew arguments")}
+}
+
+// installedFormulasFake installs each named formula at version 1.0.0.
+func installedFormulasFake(names ...string) *fakeRunner {
+	kegs := &brewKegs{installed: make(map[string][]string, len(names))}
+	for _, name := range names {
+		kegs.installed[name] = []string{"1.0.0"}
+	}
+	return &fakeRunner{respond: kegs.respond}
 }
 
 func fixedClock(t *testing.T) {
@@ -53,134 +74,252 @@ func fixedClock(t *testing.T) {
 	installFakeClock(t, t0, t0.Add(72*time.Second))
 }
 
-// --- R2 / R5: no-args sweep skips missing + reverse-roster order ---
-
-func TestUninstall_NoArgsSweepReverseOrderSkipsMissing(t *testing.T) {
-	// hop and wt installed; the other four absent. shll not part of the sweep.
-	f := installedFormulasFake(map[string]bool{
-		formulaPrefix + "hop": true,
-		formulaPrefix + "wt":  true,
-	})
+func TestUninstall_WholeSuiteOneStreamedCall(t *testing.T) {
+	hop, gig, hexokit := formulaPrefix+"hop", formulaPrefix+"gig", formulaPrefix+"hexokit"
+	f := installedFormulasFake(hop, gig, hexokit, shllFormula)
 	installFakeRunner(t, f)
 	fixedClock(t)
 
 	var stdout, stderr bytes.Buffer
 	if err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, nil); err != nil {
-		t.Fatalf("runUninstall err = %v, want nil", err)
+		t.Fatalf("runUninstall() = %v, stderr: %s", err, &stderr)
 	}
-
-	calls := f.recordedCalls()
-	// hop and wt uninstalled; the missing four not.
-	if !invocationsContain(calls, brewBinary, "uninstall", formulaPrefix+"hop") {
-		t.Errorf("expected brew uninstall of hop, calls: %+v", calls)
-	}
-	if !invocationsContain(calls, brewBinary, "uninstall", formulaPrefix+"wt") {
-		t.Errorf("expected brew uninstall of wt")
-	}
-	for _, name := range []string{"idea", "tu", "hexokit", "fab-kit"} {
-		if invocationsContain(calls, brewBinary, "uninstall", formulaPrefix+name) {
-			t.Errorf("did not expect brew uninstall of not-installed %s", name)
+	var writes []proc.Request
+	for _, req := range f.recordedCalls() {
+		if req.Transport != proc.TransportCapture && req.Transport != proc.TransportCaptureAll {
+			writes = append(writes, req)
 		}
 	}
-	// shll is NEVER part of a no-args sweep.
-	if invocationsContain(calls, brewBinary, "uninstall", shllFormula) {
-		t.Errorf("shll must NOT be uninstalled in a no-args sweep")
+	if len(writes) != 1 || writes[0].Transport != proc.TransportStreamTail ||
+		!invocationsContain(writes, brewBinary, "uninstall", hop, gig, hexokit, shllFormula) {
+		t.Errorf("writes = %+v, want one streamed uninstall in reverse roster order with shll last", writes)
 	}
-	// Reverse-roster order: hop (a dependent) is uninstalled before wt (a leaf).
-	hopIdx, wtIdx := -1, -1
-	for i, c := range calls {
-		if c.Name == brewBinary && len(c.Args) == 2 && c.Args[0] == "uninstall" {
-			switch c.Args[1] {
-			case formulaPrefix + "hop":
-				hopIdx = i
-			case formulaPrefix + "wt":
-				wtIdx = i
-			}
-		}
-	}
-	if hopIdx < 0 || wtIdx < 0 || hopIdx > wtIdx {
-		t.Errorf("expected hop uninstalled before wt (reverse-roster), hopIdx=%d wtIdx=%d", hopIdx, wtIdx)
-	}
-	// The absent tools are reported `not installed` (repair-path skip).
-	if !strings.Contains(stdout.String(), "idea: "+notInstalledLabel) {
-		t.Errorf("expected `idea: not installed` skip line, stdout: %q", stdout.String())
-	}
-}
-
-// --- R4: named-but-not-installed exits 0 ---
-
-func TestUninstall_NamedNotInstalledExitsZero(t *testing.T) {
-	f := installedFormulasFake(map[string]bool{}) // nothing installed
-	installFakeRunner(t, f)
-
-	var stdout, stderr bytes.Buffer
-	if err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, []string{"hop"}); err != nil {
-		t.Fatalf("runUninstall err = %v, want nil (named-but-absent is a success)", err)
-	}
-	if invocationsContain(f.recordedCalls(), brewBinary, "uninstall", formulaPrefix+"hop") {
-		t.Errorf("no brew uninstall expected for an absent named tool")
-	}
-	if !strings.Contains(stdout.String(), "hop: "+notInstalledLabel) {
-		t.Errorf("expected `hop: not installed`, stdout: %q", stdout.String())
-	}
-}
-
-// --- R3: unknown-target hard error, no brew side effect ---
-
-func TestUninstall_UnknownTargetHardErrors(t *testing.T) {
-	f := installedFormulasFake(map[string]bool{})
-	installFakeRunner(t, f)
-
-	var stdout, stderr bytes.Buffer
-	err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, []string{"bogus"})
-	if !errors.Is(err, errSilent) {
-		t.Fatalf("runUninstall err = %v, want errSilent", err)
-	}
-	if !strings.Contains(stderr.String(), `unknown target "bogus"`) {
-		t.Errorf("stderr = %q, want unknown-target diagnostic", stderr.String())
-	}
-	// Valid-target list includes shll (allowShll=true) but never rk.
-	if !strings.Contains(stderr.String(), "shll, hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop") {
-		t.Errorf("stderr = %q, want the canonical valid-target list", stderr.String())
-	}
-	// No brew work at all — resolution happens before hasBrew.
-	for _, c := range f.recordedCalls() {
-		if c.Name == brewBinary {
-			t.Errorf("no brew call expected on unknown target, got %+v", c)
+	for _, want := range []string{"rk-desktop: " + delegatedUninstallNote, "curl -fsSL https://hexokit.com/install | sh",
+		"Done — 4 of 4 tools succeeded in 1m12s.", "hexokit daemon stop", shellUnwireHint} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Errorf("stdout missing %q:\n%s", want, &stdout)
 		}
 	}
 }
 
-// --- R3: rk alias resolves to run-kit with the shared notice ---
-
-func TestUninstall_LegacyAliasResolvesWithNotice(t *testing.T) {
-	// A migrated machine: run-kit installed (leaf run-kit), no residual rk keg.
-	f := installedFormulasFake(map[string]bool{formulaPrefix + "hexokit": true})
+func TestUninstall_VerifiesEveryTargetAndReportsRetainedKeg(t *testing.T) {
+	// `brew uninstall` removes the linked keg and can exit 0 while an older keg
+	// remains; verification re-probes each target so the leftover is reported.
+	hop := formulaPrefix + "hop"
+	kegs := &brewKegs{
+		installed: map[string][]string{hop: {"1.0.0"}, shllFormula: {"1.0.0", "2.0.0"}},
+		retain:    map[string]string{shllFormula: "1.0.0"},
+	}
+	f := &fakeRunner{respond: kegs.respond}
 	installFakeRunner(t, f)
 	fixedClock(t)
 
 	var stdout, stderr bytes.Buffer
-	if err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, []string{"rk"}); err != nil {
-		t.Fatalf("runUninstall err = %v, want nil", err)
+	err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, nil)
+	if code := translateExit(err); code != 1 {
+		t.Fatalf("exit code = %d, want 1 with a keg still installed", code)
 	}
-	if !strings.Contains(stdout.String(), "note: rk is now hexokit") {
-		t.Errorf("expected rk→hexokit alias notice, stdout: %q", stdout.String())
+	const hint = "shll: an older version is still installed — run 'brew uninstall --force sahil87/tap/shll'"
+	if !strings.Contains(stderr.String(), hint) {
+		t.Errorf("stderr = %q, want hint %q", &stderr, hint)
 	}
-	if !invocationsContain(f.recordedCalls(), brewBinary, "uninstall", formulaPrefix+"hexokit") {
-		t.Errorf("expected brew uninstall of hexokit via the rk alias")
+	out := stdout.String()
+	if !strings.Contains(out, shllFormula+"  (2.0.0)") || !strings.Contains(out, "1 succeeded, 1 failed") ||
+		strings.Contains(out, "shll has been uninstalled") {
+		t.Errorf("stdout should show the newest planned version and report partial removal:\n%s", out)
+	}
+	if !invocationsContain(f.recordedCalls(), brewBinary, "uninstall", hop, shllFormula) {
+		t.Error("expected one batch uninstall")
 	}
 }
 
-// --- R6: prompt abort on `n` ---
+func TestUninstall_VerificationProbesOnlyRemovedTargets(t *testing.T) {
+	// Only hop is installed. After removal, a probe of the never-targeted gig
+	// fails — verification must not read it, so the removal still succeeds.
+	hop, gig := formulaPrefix+"hop", formulaPrefix+"gig"
+	f := installedFormulasFake(hop)
+	base := f.respond
+	removed := false
+	f.respond = func(req proc.Request) proc.Result {
+		if req.Name == brewBinary && req.Args[0] == "uninstall" {
+			removed = true
+		}
+		if removed && len(req.Args) == 4 && req.Args[3] == gig {
+			return proc.Result{ExitCode: 2, Stderr: []byte("Error: Cellar unreadable")}
+		}
+		return base(req)
+	}
+	installFakeRunner(t, f)
+	fixedClock(t)
+
+	var stdout, stderr bytes.Buffer
+	if err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, nil); err != nil {
+		t.Fatalf("runUninstall() = %v, stderr: %s", err, &stderr)
+	}
+	afterRemoval := false
+	for _, req := range f.recordedCalls() {
+		if req.Args[0] == "uninstall" {
+			afterRemoval = true
+			continue
+		}
+		if afterRemoval && len(req.Args) == 4 && req.Args[0] == "list" && req.Args[3] != hop {
+			t.Errorf("verification probed %s, want only the removed target %s", req.Args[3], hop)
+		}
+	}
+}
+
+func TestUninstall_InventoryReadFailureStopsRemoval(t *testing.T) {
+	tests := []struct {
+		name   string
+		match  func(proc.Request) bool
+		result proc.Result
+	}{
+		{name: "per-formula probe failed", match: func(req proc.Request) bool {
+			return len(req.Args) == 4 && req.Args[2] == "--versions" && req.Args[3] == formulaPrefix+"hop"
+		}, result: proc.Result{ExitCode: 2, Stderr: []byte("Error: Cellar unreadable")}},
+		{name: "shll probe transport error", match: func(req proc.Request) bool {
+			return len(req.Args) == 4 && req.Args[2] == "--versions" && req.Args[3] == shllFormula
+		}, result: proc.Result{Err: errors.New("signal: killed")}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := installedFormulasFake(formulaPrefix+"hop", shllFormula)
+			base := f.respond
+			f.respond = func(req proc.Request) proc.Result {
+				if req.Name == brewBinary && tt.match(req) {
+					return tt.result
+				}
+				return base(req)
+			}
+			installFakeRunner(t, f)
+
+			var stdout, stderr bytes.Buffer
+			err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, nil)
+			if !errors.Is(err, errSilent) || !strings.Contains(stderr.String(), "could not read Homebrew inventory") {
+				t.Errorf("runUninstall() = %v, stderr = %q, want inventory error", err, &stderr)
+			}
+			for _, req := range f.recordedCalls() {
+				if req.Args[0] == "uninstall" {
+					t.Errorf("inventory failure allowed brew uninstall: %+v", req)
+				}
+			}
+			if stdout.Len() != 0 {
+				t.Errorf("stdout should omit the incomplete inventory and plan:\n%s", &stdout)
+			}
+		})
+	}
+}
+
+func TestUninstall_VerificationFailureIsNotRemoval(t *testing.T) {
+	for _, failure := range []proc.Result{{ExitCode: 2, Stderr: []byte("Error: Cellar unreadable")}, {Err: errors.New("signal: killed")}} {
+		t.Run(fmt.Sprintf("%+v", failure), func(t *testing.T) {
+			hop := formulaPrefix + "hop"
+			f := installedFormulasFake(hop, shllFormula)
+			base := f.respond
+			brewUninstalled := false
+			f.respond = func(req proc.Request) proc.Result {
+				if req.Args[0] == "uninstall" {
+					brewUninstalled = true
+				}
+				if brewUninstalled && req.Name == brewBinary && len(req.Args) == 4 && req.Args[2] == "--versions" {
+					return failure
+				}
+				return base(req)
+			}
+			installFakeRunner(t, f)
+
+			var stdout, stderr bytes.Buffer
+			err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, nil)
+			if !errors.Is(err, errSilent) || !strings.Contains(stderr.String(), "could not verify removal") {
+				t.Errorf("runUninstall() = %v, stderr = %q, want verification failure", err, &stderr)
+			}
+			if !invocationsContain(f.recordedCalls(), brewBinary, "uninstall", hop, shllFormula) {
+				t.Error("expected the removal before verification failure")
+			}
+			out := stdout.String()
+			if strings.Contains(out, "succeeded") || strings.Contains(out, "shll has been uninstalled") {
+				t.Errorf("stdout should omit success and farewell when inventory is unreadable:\n%s", out)
+			}
+		})
+	}
+}
+
+func TestUninstall_DevBuildOnlyRemovesInstalledFormulas(t *testing.T) {
+	hop := formulaPrefix + "hop"
+	f := installedFormulasFake(hop)
+	installFakeRunner(t, f)
+
+	var stdout, stderr bytes.Buffer
+	if err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, nil); err != nil {
+		t.Fatalf("runUninstall() = %v, stderr: %s", err, &stderr)
+	}
+	var writes []proc.Request
+	for _, req := range f.recordedCalls() {
+		if req.Transport != proc.TransportCapture && req.Transport != proc.TransportCaptureAll {
+			writes = append(writes, req)
+		}
+	}
+	if len(writes) != 1 || !invocationsContain(writes, brewBinary, "uninstall", hop) {
+		t.Errorf("writes = %+v, want only hop removed", writes)
+	}
+	if strings.Contains(stdout.String(), "shll has been uninstalled") {
+		t.Errorf("unexpected farewell: %s", &stdout)
+	}
+}
+
+func TestUninstall_NothingInstalled(t *testing.T) {
+	f := installedFormulasFake()
+	installFakeRunner(t, f)
+
+	var stdout, stderr bytes.Buffer
+	if err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, false, nil); err != nil {
+		t.Fatalf("runUninstall() = %v, stderr: %s", err, &stderr)
+	}
+	if !strings.Contains(stdout.String(), uninstallNothingMsg) || strings.Contains(stdout.String(), uninstallProceedPrompt) {
+		t.Errorf("stdout = %q, want nothing to uninstall and no prompt", &stdout)
+	}
+	for _, req := range f.recordedCalls() {
+		if req.Transport != proc.TransportCapture && req.Transport != proc.TransportCaptureAll {
+			t.Errorf("unexpected write: %+v", req)
+		}
+	}
+}
+
+func TestUninstall_RejectsPositionalArgsBeforeBrew(t *testing.T) {
+	for _, arg := range []string{"tu", "shll", "rk", "run-kit", "rk-desktop", "unknown"} {
+		t.Run(arg, func(t *testing.T) {
+			f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+				return proc.Result{Err: proc.ErrNotFound}
+			}}
+			installFakeRunner(t, f)
+
+			var stdout, stderr bytes.Buffer
+			cmd := newRootCmd()
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+			cmd.SetArgs([]string{"uninstall", "--yes", arg})
+			if code := translateExit(cmd.Execute()); code != 1 {
+				t.Fatalf("exit code = %d, want 1", code)
+			}
+			const want = "shll uninstall: tool names are no longer accepted — the toolkit is removed as a whole; run 'shll uninstall'\n"
+			if got := stderr.String(); got != want || stdout.Len() != 0 {
+				t.Errorf("stdout = %q, stderr = %q, want empty stdout and %q", &stdout, got, want)
+			}
+			if calls := f.recordedCalls(); len(calls) != 0 {
+				t.Errorf("calls = %+v, want no subprocesses", calls)
+			}
+		})
+	}
+}
 
 func TestUninstall_PromptAbortNoWrite(t *testing.T) {
-	f := installedFormulasFake(map[string]bool{formulaPrefix + "hop": true})
+	f := installedFormulasFake(formulaPrefix + "hop")
 	installFakeRunner(t, f)
 	installStdinTTY(t, true)
 
 	var stdout, stderr bytes.Buffer
 	// Not --yes, not --dry-run: the gate prints the plan + prompt, reads `n\n`.
-	if err := runUninstall(context.Background(), strings.NewReader("n\n"), &stdout, &stderr, false, false, []string{"hop"}); err != nil {
+	if err := runUninstall(context.Background(), strings.NewReader("n\n"), &stdout, &stderr, false, false, nil); err != nil {
 		t.Fatalf("runUninstall err = %v, want nil (a declined prompt aborts at exit 0)", err)
 	}
 	if !strings.Contains(stdout.String(), uninstallPlanHeader) {
@@ -197,15 +336,13 @@ func TestUninstall_PromptAbortNoWrite(t *testing.T) {
 	}
 }
 
-// --- R6 (edge): a malformed/whitespace answer is treated as no ---
-
 func TestUninstall_PromptMalformedAnswerAborts(t *testing.T) {
-	f := installedFormulasFake(map[string]bool{formulaPrefix + "hop": true})
+	f := installedFormulasFake(formulaPrefix + "hop")
 	installFakeRunner(t, f)
 	installStdinTTY(t, true)
 
 	var stdout, stderr bytes.Buffer
-	if err := runUninstall(context.Background(), strings.NewReader("maybe\n"), &stdout, &stderr, false, false, []string{"hop"}); err != nil {
+	if err := runUninstall(context.Background(), strings.NewReader("maybe\n"), &stdout, &stderr, false, false, nil); err != nil {
 		t.Fatalf("runUninstall err = %v, want nil", err)
 	}
 	if invocationsContain(f.recordedCalls(), brewBinary, "uninstall", formulaPrefix+"hop") {
@@ -213,16 +350,14 @@ func TestUninstall_PromptMalformedAnswerAborts(t *testing.T) {
 	}
 }
 
-// --- R6 (edge): an affirmative `y` on a TTY proceeds ---
-
 func TestUninstall_PromptAffirmativeProceeds(t *testing.T) {
-	f := installedFormulasFake(map[string]bool{formulaPrefix + "hop": true})
+	f := installedFormulasFake(formulaPrefix + "hop")
 	installFakeRunner(t, f)
 	installStdinTTY(t, true)
 	fixedClock(t)
 
 	var stdout, stderr bytes.Buffer
-	if err := runUninstall(context.Background(), strings.NewReader("y\n"), &stdout, &stderr, false, false, []string{"hop"}); err != nil {
+	if err := runUninstall(context.Background(), strings.NewReader("y\n"), &stdout, &stderr, false, false, nil); err != nil {
 		t.Fatalf("runUninstall err = %v, want nil", err)
 	}
 	if !invocationsContain(f.recordedCalls(), brewBinary, "uninstall", formulaPrefix+"hop") {
@@ -230,15 +365,44 @@ func TestUninstall_PromptAffirmativeProceeds(t *testing.T) {
 	}
 }
 
-// --- R7: --yes bypasses the prompt ---
+func TestUninstall_CleanupHintsBeforeConfirmation(t *testing.T) {
+	hexokit := formulaPrefix + "hexokit"
+	f := installedFormulasFake(hexokit, shllFormula)
+	installFakeRunner(t, f)
+	installStdinTTY(t, true)
+
+	var stdout, stderr bytes.Buffer
+	if err := runUninstall(context.Background(), strings.NewReader("y\n"), &stdout, &stderr, false, false, nil); err != nil {
+		t.Fatalf("runUninstall() = %v, stderr: %s", err, &stderr)
+	}
+	plan, after, found := strings.Cut(stdout.String(), uninstallProceedPrompt)
+	if !found {
+		t.Fatalf("missing confirmation prompt:\n%s", &stdout)
+	}
+	for _, cmd := range []string{"hexokit daemon stop", "shll setup shell --uninstall", "rk desktop uninstall", "move HexoKit.app to the Trash"} {
+		if !strings.Contains(plan, cmd) || strings.Contains(after, cmd) {
+			t.Errorf("want %q only before confirmation:\n%s", cmd, &stdout)
+		}
+	}
+	for _, want := range []string{"curl -fsSL https://hexokit.com/install | sh", openSentinel, closeSentinel, legacyOpenSentinel, legacyCloseSentinel} {
+		if !strings.Contains(after, want) {
+			t.Errorf("missing post-removal guidance %q:\n%s", want, after)
+		}
+	}
+	for _, req := range f.recordedCalls() {
+		if req.Name != brewBinary {
+			t.Errorf("cleanup must be print-only; got subprocess %+v", req)
+		}
+	}
+}
 
 func TestUninstall_YesBypassesPrompt(t *testing.T) {
-	f := installedFormulasFake(map[string]bool{formulaPrefix + "hop": true})
+	f := installedFormulasFake(formulaPrefix + "hop")
 	installFakeRunner(t, f)
 	fixedClock(t)
 
 	var stdout, stderr bytes.Buffer
-	if err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, []string{"hop"}); err != nil {
+	if err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, nil); err != nil {
 		t.Fatalf("runUninstall err = %v, want nil", err)
 	}
 	if strings.Contains(stdout.String(), uninstallProceedPrompt) {
@@ -249,15 +413,13 @@ func TestUninstall_YesBypassesPrompt(t *testing.T) {
 	}
 }
 
-// --- R8: non-TTY stdin without --yes refuses ---
-
 func TestUninstall_NonTTYRefuses(t *testing.T) {
-	f := installedFormulasFake(map[string]bool{formulaPrefix + "hop": true})
+	f := installedFormulasFake(formulaPrefix + "hop")
 	installFakeRunner(t, f)
 	installStdinTTY(t, false) // non-interactive stdin
 
 	var stdout, stderr bytes.Buffer
-	err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, false, []string{"hop"})
+	err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, false, nil)
 	if !errors.Is(err, errSilent) {
 		t.Fatalf("runUninstall err = %v, want errSilent", err)
 	}
@@ -269,397 +431,77 @@ func TestUninstall_NonTTYRefuses(t *testing.T) {
 	}
 }
 
-// --- R9: --dry-run preview parity, no writes, gate bypass ---
-
 func TestUninstall_DryRunPreviewNoWritesBypassesGate(t *testing.T) {
-	f := installedFormulasFake(map[string]bool{
-		formulaPrefix + "hop": true,
-		formulaPrefix + "wt":  true,
-	})
+	hop, wt := formulaPrefix+"hop", formulaPrefix+"wt"
+	f := installedFormulasFake(hop, wt, shllFormula)
 	installFakeRunner(t, f)
-	installStdinTTY(t, false) // non-TTY — but dry-run bypasses the gate entirely
+	installStdinTTY(t, false)
 
 	var stdout, stderr bytes.Buffer
 	if err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, true, false, nil); err != nil {
-		t.Fatalf("runUninstall err = %v, want nil", err)
+		t.Fatalf("runUninstall() = %v, stderr: %s", err, &stderr)
 	}
 	out := stdout.String()
-	if !strings.Contains(out, "Would uninstall 2 tools:") {
-		t.Errorf("expected dry-run preview header, stdout: %q", out)
+	want := "Would uninstall 3 tools:\n  toolkit  brew uninstall " + hop + " " + wt + " " + shllFormula + "\n"
+	if !strings.HasSuffix(out, want) || strings.Count(out, "brew uninstall") != 1 {
+		t.Errorf("stdout = %q, want one preview row ending in %q", out, want)
 	}
-	if !strings.Contains(out, "brew uninstall "+formulaPrefix+"hop") ||
-		!strings.Contains(out, "brew uninstall "+formulaPrefix+"wt") {
-		t.Errorf("expected preview rows for hop and wt, stdout: %q", out)
+	if strings.Contains(out, uninstallProceedPrompt) || stderr.Len() != 0 {
+		t.Errorf("dry-run should bypass the prompt, stdout = %q, stderr = %q", out, &stderr)
 	}
-	// Reverse-roster order in the preview: hop before wt.
-	if strings.Index(out, "brew uninstall "+formulaPrefix+"hop") > strings.Index(out, "brew uninstall "+formulaPrefix+"wt") {
-		t.Errorf("dry-run preview should list hop (dependent) before wt (leaf), stdout: %q", out)
-	}
-	// No writes: brew list probes ran (reads), but no brew uninstall.
-	for _, c := range f.recordedCalls() {
-		if c.Name == brewBinary && len(c.Args) > 0 && c.Args[0] == "uninstall" {
-			t.Errorf("dry-run must issue no brew uninstall, got %+v", c)
+	for _, req := range f.recordedCalls() {
+		if req.Transport != proc.TransportCapture && req.Transport != proc.TransportCaptureAll {
+			t.Errorf("dry-run made a write: %+v", req)
 		}
 	}
-	// The gate was bypassed — no prompt, no refusal error.
-	if strings.Contains(out, uninstallProceedPrompt) {
-		t.Errorf("dry-run must not prompt")
-	}
 }
 
-// --- run-kit after the migration-guard retirement (change h3f6) ---
-
-func TestUninstall_HexokitPlainRemoval(t *testing.T) {
-	// run-kit is a plain reverse-roster target: one `brew uninstall
-	// sahil87/tap/hexokit`, and NO reference to the retired legacy formula or a
-	// residual `rk` keg (orphan cleanup is manual per run-kit's README).
-	f := installedFormulasFake(map[string]bool{formulaPrefix + "hexokit": true})
-	installFakeRunner(t, f)
-	fixedClock(t)
-
-	var stdout, stderr bytes.Buffer
-	if err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, []string{"hexokit"}); err != nil {
-		t.Fatalf("runUninstall err = %v, want nil", err)
-	}
-	calls := f.recordedCalls()
-	if !invocationsContain(calls, brewBinary, "uninstall", formulaPrefix+"hexokit") {
-		t.Errorf("expected brew uninstall of hexokit")
-	}
-	if invocationsContain(calls, brewBinary, "uninstall", "rk") {
-		t.Errorf("hexokit is a plain target — must not issue a residual `brew uninstall rk`")
-	}
-	assertNoLegacyFormulaReference(t, calls)
-}
-
-func TestUninstall_LegacyOnlyMachineReportsNotInstalled(t *testing.T) {
-	// A legacy-only machine (only the invisible legacy `rk` keg; the current
-	// run-kit formula absent): `shll uninstall run-kit` reports `not installed`
-	// and skips it — repair-path semantics, exit 0 — and never probes or removes
-	// the retired legacy formula.
-	f := installedFormulasFake(map[string]bool{}) // hexokit formula not installed
-	installFakeRunner(t, f)
-	fixedClock(t)
-
-	var stdout, stderr bytes.Buffer
-	if err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, []string{"hexokit"}); err != nil {
-		t.Fatalf("runUninstall err = %v, want nil (named-but-absent is a success)", err)
-	}
-	if !strings.Contains(stdout.String(), "hexokit: "+notInstalledLabel) {
-		t.Errorf("expected `hexokit: not installed` skip line, stdout: %q", stdout.String())
-	}
-	calls := f.recordedCalls()
-	for _, c := range calls {
-		if c.Name == brewBinary && len(c.Args) > 0 && c.Args[0] == "uninstall" {
-			t.Errorf("nothing to remove on a legacy-only machine, got %+v", c)
+func TestUninstall_BatchFailureExitsOne(t *testing.T) {
+	hop, hexokit := formulaPrefix+"hop", formulaPrefix+"hexokit"
+	for _, result := range []proc.Result{{ExitCode: 1}, {Err: proc.ErrNotFound}} {
+		f := installedFormulasFake(hop, hexokit, shllFormula)
+		base := f.respond
+		f.respond = func(req proc.Request) proc.Result {
+			if req.Name == brewBinary && req.Args[0] == "uninstall" {
+				return result
+			}
+			return base(req)
 		}
-	}
-	assertNoLegacyFormulaReference(t, calls)
-}
+		installFakeRunner(t, f)
 
-// --- R12: shll-self uninstall brew-managed + farewell ---
-
-func TestUninstall_ShllSelfBrewManaged(t *testing.T) {
-	f := installedFormulasFake(map[string]bool{shllFormula: true})
-	installFakeRunner(t, f)
-	fixedClock(t)
-
-	var stdout, stderr bytes.Buffer
-	if err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, []string{"shll"}); err != nil {
-		t.Fatalf("runUninstall err = %v, want nil", err)
-	}
-	if !invocationsContain(f.recordedCalls(), brewBinary, "uninstall", shllFormula) {
-		t.Errorf("expected brew uninstall of the shll formula")
-	}
-	if !strings.Contains(stdout.String(), "brew install "+shllFormula) {
-		t.Errorf("expected a farewell note naming the reinstall command, stdout: %q", stdout.String())
-	}
-}
-
-// --- R12: shll-self processed LAST when named with roster tools ---
-
-func TestUninstall_ShllSelfProcessedLast(t *testing.T) {
-	f := installedFormulasFake(map[string]bool{
-		shllFormula:           true,
-		formulaPrefix + "hop": true,
-		formulaPrefix + "wt":  true,
-	})
-	installFakeRunner(t, f)
-	fixedClock(t)
-
-	var stdout, stderr bytes.Buffer
-	if err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, []string{"shll", "hop", "wt"}); err != nil {
-		t.Fatalf("runUninstall err = %v, want nil", err)
-	}
-	calls := f.recordedCalls()
-	shllIdx, hopIdx, wtIdx := -1, -1, -1
-	for i, c := range calls {
-		if c.Name == brewBinary && len(c.Args) == 2 && c.Args[0] == "uninstall" {
-			switch c.Args[1] {
-			case shllFormula:
-				shllIdx = i
-			case formulaPrefix + "hop":
-				hopIdx = i
-			case formulaPrefix + "wt":
-				wtIdx = i
+		var stdout, stderr bytes.Buffer
+		err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, nil)
+		if code := translateExit(err); code != 1 {
+			t.Errorf("exit code = %d, want 1 for brew result %+v", code, result)
+		}
+		var writes []proc.Request
+		for _, req := range f.recordedCalls() {
+			if req.Transport != proc.TransportCapture && req.Transport != proc.TransportCaptureAll {
+				writes = append(writes, req)
+			}
+		}
+		if len(writes) != 1 || !invocationsContain(writes, brewBinary, "uninstall", hop, hexokit, shllFormula) {
+			t.Errorf("writes = %+v, want one uninstall attempt", writes)
+		}
+		for _, unexpected := range []string{"shll has been uninstalled", "an older version", "Done"} {
+			if strings.Contains(stdout.String(), unexpected) {
+				t.Errorf("stdout = %q, should omit success output %q", &stdout, unexpected)
+			}
+		}
+		// A failed batch must never recommend forcing removal: the retained-keg
+		// hint belongs only to a zero-exit uninstall that left an older keg.
+		if strings.Contains(stderr.String(), "--force") || strings.Contains(stderr.String(), "an older version") {
+			t.Errorf("stderr = %q, a failed batch must not suggest 'brew uninstall --force'", &stderr)
+		}
+		if result.Err == nil {
+			for _, name := range []string{"hop", "hexokit", "shll"} {
+				if want := fmt.Sprintf(stillInstalledFmt, name); !strings.Contains(stderr.String(), want) {
+					t.Errorf("stderr = %q, want %q for a tool the failed batch left installed", &stderr, want)
+				}
 			}
 		}
 	}
-	if shllIdx < 0 || hopIdx < 0 || wtIdx < 0 {
-		t.Fatalf("expected all three uninstalled, shll=%d hop=%d wt=%d", shllIdx, hopIdx, wtIdx)
-	}
-	if shllIdx < hopIdx || shllIdx < wtIdx {
-		t.Errorf("shll must be uninstalled LAST (shll=%d hop=%d wt=%d)", shllIdx, hopIdx, wtIdx)
-	}
-	// Reverse-roster among roster tools: hop before wt.
-	if hopIdx > wtIdx {
-		t.Errorf("hop (dependent) must precede wt (leaf), hop=%d wt=%d", hopIdx, wtIdx)
-	}
 }
-
-// --- R12: shll-self NOT brew-managed → hard error, no uninstall ---
-
-func TestUninstall_ShllSelfNotBrewManaged(t *testing.T) {
-	f := installedFormulasFake(map[string]bool{}) // shll formula not installed (dev build)
-	installFakeRunner(t, f)
-
-	var stdout, stderr bytes.Buffer
-	err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, []string{"shll"})
-	if !errors.Is(err, errSilent) {
-		t.Fatalf("runUninstall err = %v, want errSilent", err)
-	}
-	if !strings.Contains(stderr.String(), "not brew-managed") {
-		t.Errorf("expected a `not brew-managed` error, stderr: %q", stderr.String())
-	}
-	if invocationsContain(f.recordedCalls(), brewBinary, "uninstall", shllFormula) {
-		t.Errorf("a non-brew-managed shll must NOT be brew-uninstalled")
-	}
-}
-
-// --- R13: failure aggregation → exit 1; skips are not failures ---
-
-func TestUninstall_FailureAggregationExitOne(t *testing.T) {
-	// hop and wt installed; the `brew uninstall` of hop's formula exits non-zero.
-	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
-		if req.Name != brewBinary {
-			return proc.Result{}
-		}
-		switch {
-		case len(req.Args) > 0 && req.Args[0] == "list":
-			formula := req.Args[len(req.Args)-1]
-			if formula == formulaPrefix+"hop" || formula == formulaPrefix+"wt" {
-				leaf := formula[strings.LastIndex(formula, "/")+1:]
-				return proc.Result{Stdout: []byte(leaf + " 1.0.0\n")}
-			}
-			return proc.Result{Err: errors.New("not installed")}
-		case len(req.Args) == 2 && req.Args[0] == "uninstall" && req.Args[1] == formulaPrefix+"hop":
-			return proc.Result{ExitCode: 1} // hop uninstall fails
-		}
-		return proc.Result{}
-	}}
-	installFakeRunner(t, f)
-	fixedClock(t)
-
-	var stdout, stderr bytes.Buffer
-	err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, nil)
-	if !errors.Is(err, errSilent) {
-		t.Fatalf("runUninstall err = %v, want errSilent (a per-tool failure → exit 1)", err)
-	}
-	// The loop continued: wt was still attempted after hop failed.
-	if !invocationsContain(f.recordedCalls(), brewBinary, "uninstall", formulaPrefix+"wt") {
-		t.Errorf("the loop must continue past a failure and attempt wt")
-	}
-	// A `not installed` skip (the other four tools) is NOT a failure — the exit code
-	// is driven by the hop uninstall failure only, and the summary tail reflects it.
-	if !strings.Contains(stdout.String(), "failed") {
-		t.Errorf("expected a partial-failure summary tail, stdout: %q", stdout.String())
-	}
-}
-
-// --- R14: post-run hints are print-only ---
-
-func TestUninstall_PostRunHintsPrintOnly(t *testing.T) {
-	// A no-args sweep with hop (shell-integrated) and run-kit installed.
-	f := installedFormulasFake(map[string]bool{
-		formulaPrefix + "hop":     true,
-		formulaPrefix + "hexokit": true,
-	})
-	installFakeRunner(t, f)
-	fixedClock(t)
-
-	var stdout, stderr bytes.Buffer
-	if err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, nil); err != nil {
-		t.Fatalf("runUninstall err = %v, want nil", err)
-	}
-	out := stdout.String()
-	// run-kit daemon stop hint (print-only).
-	if !strings.Contains(out, "hexokit serve --stop") {
-		t.Errorf("expected the hexokit daemon-stop hint, stdout: %q", out)
-	}
-	// rc-file unwire hint (roster-wide shell-integrated removal).
-	if !strings.Contains(out, "shll setup shell --uninstall") {
-		t.Errorf("expected the shell-setup --uninstall hint, stdout: %q", out)
-	}
-	// Neither hint is executed — no `run-kit serve` and no `shll setup shell` subprocess.
-	for _, c := range f.recordedCalls() {
-		if c.Name == "hexokit" || c.Name == "shll" {
-			t.Errorf("post-run hints must be print-only, got a subprocess %+v", c)
-		}
-	}
-}
-
-// --- R14: the rc-file hint is NOT printed for a partial subset ---
-
-func TestUninstall_ShellHintScopedToRosterWide(t *testing.T) {
-	// A subset run that removes only hop (a shell-integrated tool) — other integrated
-	// tools (tu, wt) may still be present and wired, so the rc-unwire hint would mislead.
-	f := installedFormulasFake(map[string]bool{formulaPrefix + "hop": true})
-	installFakeRunner(t, f)
-	fixedClock(t)
-
-	var stdout, stderr bytes.Buffer
-	if err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, []string{"hop"}); err != nil {
-		t.Fatalf("runUninstall err = %v, want nil", err)
-	}
-	if strings.Contains(stdout.String(), "shll setup shell --uninstall") {
-		t.Errorf("the rc-unwire hint must be scoped to a roster-wide sweep, not a partial subset")
-	}
-}
-
-// --- R14 (A-013a): a NAMED full-roster sweep counts as roster-wide and prints the hint ---
-
-func TestUninstall_NamedFullRosterSweepPrintsShellHint(t *testing.T) {
-	// All eight roster tools named explicitly (NOT the no-args case). hop is installed and
-	// shell-integrated. "Roster-wide" must key on coverage of the roster set, not !subset,
-	// so this named-all sweep must print the rc-unwire hint just like a no-args sweep.
-	f := installedFormulasFake(map[string]bool{formulaPrefix + "hop": true})
-	installFakeRunner(t, f)
-	fixedClock(t)
-
-	var stdout, stderr bytes.Buffer
-	args := []string{"hexokit", "rk-desktop", "fab-kit", "gig", "wt", "idea", "tu", "hop"}
-	if err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, args); err != nil {
-		t.Fatalf("runUninstall err = %v, want nil", err)
-	}
-	if !strings.Contains(stdout.String(), "shll setup shell --uninstall") {
-		t.Errorf("a named full-roster sweep must print the rc-unwire hint (roster-wide keys on coverage, not !subset), stdout: %q", stdout.String())
-	}
-}
-
-// --- R14 (A-013b): the rc-unwire hint is success-gated — a FAILED shell-integrated removal suppresses it ---
-
-func TestUninstall_ShellHintSuppressedOnFailedRemoval(t *testing.T) {
-	// A no-args (roster-wide) sweep where the ONLY installed shell-integrated tool (hop)
-	// FAILS to uninstall. The rc-unwire hint must NOT fire — it is success-gated on a tool
-	// actually removed (mirroring the run-kit daemon hint), not merely attempted.
-	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
-		if req.Name != brewBinary {
-			return proc.Result{}
-		}
-		switch {
-		case len(req.Args) > 0 && req.Args[0] == "list":
-			formula := req.Args[len(req.Args)-1]
-			if formula == formulaPrefix+"hop" {
-				return proc.Result{Stdout: []byte("hop 1.0.0\n")}
-			}
-			return proc.Result{Err: errors.New("not installed")}
-		case len(req.Args) == 2 && req.Args[0] == "uninstall" && req.Args[1] == formulaPrefix+"hop":
-			return proc.Result{ExitCode: 1} // hop (the shell-integrated tool) fails to uninstall
-		}
-		return proc.Result{}
-	}}
-	installFakeRunner(t, f)
-	fixedClock(t)
-
-	var stdout, stderr bytes.Buffer
-	err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, nil)
-	if !errors.Is(err, errSilent) {
-		t.Fatalf("runUninstall err = %v, want errSilent (the hop uninstall failed)", err)
-	}
-	if strings.Contains(stdout.String(), "shll setup shell --uninstall") {
-		t.Errorf("the rc-unwire hint must be success-gated — a FAILED shell-integrated removal must not print it, stdout: %q", stdout.String())
-	}
-}
-
-// --- R14 (A-019): the run-kit daemon hint fires on the roster entry's removal ---
-
-func TestUninstall_HexokitDaemonHintUsesToolName(t *testing.T) {
-	// The daemon-stop hint is keyed on the run-kit roster entry by name (the
-	// hexokitToolName constant) and fires when run-kit is removed successfully.
-	f := installedFormulasFake(map[string]bool{formulaPrefix + "hexokit": true})
-	installFakeRunner(t, f)
-	fixedClock(t)
-
-	var stdout, stderr bytes.Buffer
-	if err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, []string{"hexokit"}); err != nil {
-		t.Fatalf("runUninstall err = %v, want nil", err)
-	}
-	if !strings.Contains(stdout.String(), "hexokit serve --stop") {
-		t.Errorf("expected the hexokit daemon-stop hint naming the tool, stdout: %q", stdout.String())
-	}
-}
-
-// --- R14 (A-013b): the run-kit daemon hint is suppressed when the removal FAILED ---
-
-func TestUninstall_HexokitDaemonHintSuppressedOnFailure(t *testing.T) {
-	// run-kit installed but its `brew uninstall` fails → the daemon hint (success-gated)
-	// must NOT print.
-	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
-		if req.Name != brewBinary {
-			return proc.Result{}
-		}
-		switch {
-		case len(req.Args) > 0 && req.Args[0] == "list":
-			formula := req.Args[len(req.Args)-1]
-			if formula == formulaPrefix+"hexokit" {
-				return proc.Result{Stdout: []byte("hexokit 1.0.0\n")}
-			}
-			return proc.Result{Err: errors.New("not installed")}
-		case len(req.Args) == 2 && req.Args[0] == "uninstall" && req.Args[1] == formulaPrefix+"hexokit":
-			return proc.Result{ExitCode: 1} // hexokit fails to uninstall
-		}
-		return proc.Result{}
-	}}
-	installFakeRunner(t, f)
-	fixedClock(t)
-
-	var stdout, stderr bytes.Buffer
-	err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, []string{"hexokit"})
-	if !errors.Is(err, errSilent) {
-		t.Fatalf("runUninstall err = %v, want errSilent (hexokit uninstall failed)", err)
-	}
-	if strings.Contains(stdout.String(), "hexokit serve --stop") {
-		t.Errorf("the daemon hint must be success-gated — a FAILED hexokit removal must not print it, stdout: %q", stdout.String())
-	}
-}
-
-// --- run-kit --dry-run preview is a single plain row (change h3f6) ---
-
-func TestUninstall_DryRunHexokitPreviewSingleRow(t *testing.T) {
-	// The run-kit preview is one plain `brew uninstall sahil87/tap/hexokit` row —
-	// no residual `brew uninstall rk` row exists anymore — with no write.
-	f := installedFormulasFake(map[string]bool{formulaPrefix + "hexokit": true})
-	installFakeRunner(t, f)
-
-	var stdout, stderr bytes.Buffer
-	if err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, true, false, []string{"hexokit"}); err != nil {
-		t.Fatalf("runUninstall err = %v, want nil", err)
-	}
-	out := stdout.String()
-	if !strings.Contains(out, "brew uninstall "+formulaPrefix+"hexokit") {
-		t.Errorf("preview must include the hexokit formula uninstall, stdout: %q", out)
-	}
-	if strings.Contains(out, "brew uninstall rk") {
-		t.Errorf("preview must not show a residual `brew uninstall rk` row, stdout: %q", out)
-	}
-	// No writes — dry-run.
-	for _, c := range f.recordedCalls() {
-		if c.Name == brewBinary && len(c.Args) > 0 && c.Args[0] == "uninstall" {
-			t.Errorf("dry-run must issue no brew uninstall, got %+v", c)
-		}
-	}
-}
-
-// --- R1: brew missing → uninstall-specific hint, exit 1 ---
 
 func TestUninstall_BrewMissing(t *testing.T) {
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
@@ -681,58 +523,5 @@ func TestUninstall_BrewMissing(t *testing.T) {
 	// The hint must say "shll uninstall", not "shll update"/"shll install".
 	if strings.Contains(stderr.String(), "shll update requires") || strings.Contains(stderr.String(), "shll install requires") {
 		t.Errorf("stderr = %q, must not use another command's brew-missing hint", stderr.String())
-	}
-}
-
-// --- rk-desktop delegated exclusion (change t26g) ----------------------------
-
-func TestUninstall_RkDesktopTargetedSkipsWithNote(t *testing.T) {
-	// `shll uninstall rk-desktop`: a valid named target, but non-brew — skipped
-	// with a note pointing at its own manager, exit 0 (repair-path semantics:
-	// absence is the goal state), NO `brew uninstall` of anything.
-	f := installedFormulasFake(map[string]bool{formulaPrefix + "hop": true})
-	installFakeRunner(t, f)
-	fixedClock(t)
-
-	var stdout, stderr bytes.Buffer
-	if err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, []string{"rk-desktop"}); err != nil {
-		t.Fatalf("runUninstall err = %v, want nil (a non-brew target is a skip, not an error)", err)
-	}
-	out := stdout.String()
-	if !strings.Contains(out, "rk-desktop") || !strings.Contains(out, delegatedUninstallNote) {
-		t.Fatalf("stdout = %q, want the rk-desktop skip-with-note", out)
-	}
-	if !strings.Contains(out, uninstallNothingMsg) {
-		t.Fatalf("stdout = %q, want the nothing-to-do message (nothing actionable)", out)
-	}
-	for _, c := range f.recordedCalls() {
-		if c.Name == brewBinary && len(c.Args) > 0 && c.Args[0] == "uninstall" {
-			t.Fatalf("no brew uninstall must run for rk-desktop, got %+v", c)
-		}
-	}
-}
-
-func TestUninstall_WholeRosterSweepSkipsRkDesktop(t *testing.T) {
-	// The no-args sweep never brew-touches rk-desktop: it prints the skip note
-	// alongside the not-installed lines and still removes the installed brew
-	// tools.
-	f := installedFormulasFake(map[string]bool{formulaPrefix + "hop": true})
-	installFakeRunner(t, f)
-	fixedClock(t)
-
-	var stdout, stderr bytes.Buffer
-	if err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, nil); err != nil {
-		t.Fatalf("runUninstall err = %v, want nil", err)
-	}
-	out := stdout.String()
-	if !strings.Contains(out, "rk-desktop: "+delegatedUninstallNote) {
-		t.Fatalf("stdout = %q, want the rk-desktop skip note in the sweep", out)
-	}
-	for _, c := range f.recordedCalls() {
-		if c.Name == brewBinary && len(c.Args) >= 2 && c.Args[0] == "uninstall" {
-			if c.Args[1] == "" || !strings.HasPrefix(c.Args[1], formulaPrefix) {
-				t.Fatalf("brew uninstall with a non-formula target: %+v", c)
-			}
-		}
 	}
 }

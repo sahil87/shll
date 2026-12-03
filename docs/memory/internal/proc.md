@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "Centralized subprocess wrapper — `Run` (capture stdout, pass stderr through), `RunForeground` (inherited stdio), `RunCaptured` (capture BOTH streams + exit code, pass neither through), `RunStreamedTail` (null stdin; live tee to caller writers + bounded interleaved tail capture), `LookPath` (pure PATH presence probe, no subprocess), `ErrNotFound` sentinel, `Runner` test seam."
+description: "Subprocess wrapper with capture, foreground, and streamed-tail transports, child-specific environment via `Request.Env` and `RunStreamedTailEnv`, plus the `LookPath` probe, `ErrNotFound` sentinel, and `Runner` test seam."
 ---
 # internal/proc
 
@@ -34,6 +34,9 @@ func RunForeground(ctx context.Context, name string, args ...string) (int, error
 // fails before the subprocess starts (binary missing → ErrNotFound).
 func RunStreamedTail(ctx context.Context, stdout, stderr io.Writer, name string, args ...string) (code int, tail []byte, err error)
 
+// RunStreamedTailEnv adds extra KEY=VALUE pairs to the inherited environment.
+func RunStreamedTailEnv(ctx context.Context, stdout, stderr io.Writer, env []string, name string, args ...string) (code int, tail []byte, err error)
+
 // RunCaptured captures BOTH stdout and stderr into separate buffers and reports
 // the child's exit code, passing NEITHER stream through to the parent. (agst)
 // ErrNotFound (code -1) when the binary is missing; (err == nil, code) when the
@@ -52,7 +55,7 @@ func RunCaptured(ctx context.Context, name string, args ...string) (stdout, stde
 var LookPath = func(name string) bool
 ```
 
-That is the entire surface command code uses. Callers never import `os/exec` directly. The child always inherits the parent environment as-is — there is **no per-request environment override**. `LookPath` is the one member that spawns nothing; it exists so a presence question (e.g. `shll setup agent`'s claude gate — see [cli/setup §the placement set](/cli/setup.md#the-placement-set-two-candidate-paths-cover-four-harnesses-the-claude-write-is-gated)) stays `os/exec`-free in command code without paying Constitution I's subprocess ceremony.
+That is the entire surface command code uses. Callers never import `os/exec` directly. Children inherit the parent environment. `Request.Env` can add or override variables for a single subprocess. `LookPath` is the one member that spawns nothing; it exists so a presence question (e.g. `shll setup agent`'s claude gate — see [cli/setup §the placement set](/cli/setup.md#the-placement-set-two-candidate-paths-cover-four-harnesses-the-claude-write-is-gated)) stays `os/exec`-free in command code without paying Constitution I's subprocess ceremony.
 
 
 ## Internal types
@@ -81,6 +84,7 @@ type Request struct {
     Dir       string     // optional working dir; "" inherits parent cwd
     Stdout    io.Writer // live-tee destination, TransportStreamTail ONLY (both must be non-nil)
     Stderr    io.Writer
+    Env       []string  // extra KEY=VALUE entries appended to the inherited environment
 }
 
 type RunnerFunc func(ctx context.Context, req Request) Result
@@ -106,7 +110,7 @@ func installFakeRunner(t *testing.T, f *fakeRunner) {
 
 The fake records every `Request` it receives and returns canned `Result` values (matched by binary name + args). This is how the `src/cmd/shll/*_test.go` files avoid spawning real `brew` or per-tool subprocesses — including `skill_test.go` (fakes `<tool> skill` via `TransportCaptureAll`) and `agent_setup_test.go` (fakes the `hexokit agent setup` delegation), both agst.
 
-The proc package's own `proc_test.go` uses the same pattern (`withFakeRunner`) — the only test that actually spawns subprocesses is `TestDefaultRunner_RealBinary`, which uses `true`/`false` POSIX builtins (never project tools).
+The proc package's own `proc_test.go` uses the same pattern (`withFakeRunner`) — default-runner tests use small local subprocesses to check the production transport and environment behavior.
 
 ## Constitution I conformance
 
@@ -161,9 +165,11 @@ These properties are tested at the source level (acceptance A-029, A-044, A-049,
 - Exit-code semantics mirror `TransportForeground` exactly: on `exec.ErrNotFound` → `Result{Tail, ExitCode: -1, Err: ErrNotFound}`; on `*exec.ExitError` → `Result{Tail, ExitCode: <code>}` with **`Err == nil`** (the caller branches on the code); on any other pre-spawn error → `Result{Tail, ExitCode: -1, Err: err}`; on success → `Result{Tail, ExitCode: 0}`.
 - The `Request.Stdout`/`Request.Stderr` writer fields exist solely for this transport (ignored by all others; both must be non-nil for it). Its consumers are the `shll install`/`shll update` write phases via the shared `runStreamedChild` helper in `brew.go` (yud0).
 
-## No per-request environment override
+## Per-request environment
 
-`defaultRunner` never sets `cmd.Env` — the child always inherits the full parent environment as-is. There is no env-carrying variant on the public surface (0854 — see [cli/update §trust posture](/cli/update.md#trust-posture-and-the-homebrew-604-floor)). If a future caller needs to inject an env override, it would re-add a `Request.Env` field + an `append(os.Environ(), req.Env...)` branch (last value wins on a duplicate key) — but nothing needs it today.
+When `Request.Env` contains extra `KEY=VALUE` pairs, `defaultRunner` sets `cmd.Env` to `append(os.Environ(), req.Env...)`. The last value wins for duplicate keys. An empty slice leaves `cmd.Env` nil so the child inherits its environment. The override is local to that child.
+
+`RunStreamedTailEnv` passes `Env` through the `Runner` seam and uses the same null-stdin, live-tee transport as `RunStreamedTail`. `RunStreamedTail` delegates with a nil environment slice. The live streamed-child heartbeat uses the env-aware helper and [shll self-upgrade](/cli/update.md#trust-posture-and-the-homebrew-604-floor) supplies `HOMEBREW_NO_AUTO_UPDATE=1` for its brew child.
 
 ## ErrNotFound contract
 
@@ -197,7 +203,8 @@ If a future shll subcommand needs cwd scoping, the path forward is to either (a)
 - `TestRunner_RecordsTransportSelection` — `Run` records `TransportCapture`, `RunForeground` records `TransportForeground`.
 - `TestRunStreamedTail_Seams` / `TestRunStreamedTail_ErrNotFound` (yud0) — the fake records `TransportStreamTail` plus the writer fields; `ErrNotFound` maps to `(-1, tail, ErrNotFound)`.
 - `TestDefaultRunner_StreamTail*` (yud0) — the production path: `…StdinReadsEOF` (a `sh -c 'read x'` child fails fast instead of hanging), `…LiveTee` (the caller's writer receives bytes as the child runs), `…Bounded` (a chatty child's tail never exceeds `tailRingSize` and interleaves both streams), `…ExitCodeMapping` (non-zero exit → `(code, tail, nil)`, mirroring Foreground).
-- `TestDefaultRunner_RealBinary` — exercises the production path with `true`, `false`, and a missing binary; the only test that spawns real processes (and never spawns project tools).
+- `TestDefaultRunner_RealBinary` — exercises the production path with `true`, `false`, and a missing binary; none of these binaries are project tools.
+- `TestDefaultRunnerAppendsEnv` verifies that a child inherits existing environment variables and receives the request override.
 - `TestLookPath_ReflectsPATH` / `TestLookPath_SwappableSeam` — the probe tracks the real PATH (a tempdir binary) and the package-level var swaps cleanly.
 
 
@@ -205,14 +212,14 @@ If a future shll subcommand needs cwd scoping, the path forward is to either (a)
 
 ### Keep `runStreamedChild` as the transport seam; keep the tail API intact
 
-> **Decision**: `runStreamedChild(ctx, stdout, stderr, argv...)` (`src/cmd/shll/brew.go`) stays as the thin shared wrapper over `proc.RunStreamedTail` for every install/update write-phase child, and `RunStreamedTail` keeps capturing and returning the bounded tail even though no caller consumes it.
+> **Decision**: `runStreamedChild(ctx, stdout, stderr, argv...)` (`src/cmd/shll/brew.go`) provides the shared install, uninstall, and update transport through the heartbeat wrapper and `proc.RunStreamedTailEnv`, and `RunStreamedTail` keeps capturing and returning the bounded tail even though no caller consumes it.
 > **Why**: The helper is the single place documenting the null-stdin write-phase transport decision (one source of truth); leaving proc's API intact is lower-risk than an API amputation touching `proc_test.go` for zero behavior gain.
 > **Rejected**: Inlining `proc.RunStreamedTail` at the 6+ call sites (scatters the transport decision); removing the tail return from proc (a larger diff in the Constitution-I-critical wrapper for no gain).
 > *Introduced by*: 260821-0ia2-revert-two-region-linear-output
 
 ## Cross-references
 
-- All consumers in `src/cmd/shll/*.go` — see [cli/commands](/cli/commands.md), [cli/update](/cli/update.md), [cli/shell-init](/cli/shell-init.md), [cli/version](/cli/version.md). The `RunStreamedTail`/`TransportStreamTail` consumers are the `shll install`/`shll update` write-phase children (brew trust/install/update/upgrade/link, delegated `<tool> update`, `rk desktop install|update`), all routed through the shared `runStreamedChild` helper in `brew.go` (yud0): [cli/update §null-stdin streamed children](/cli/update.md#null-stdin-streamed-children), [cli/install §determinate OSC 9;4](/cli/install.md#determinate-osc-94-tty-write-phase).
-- The sole `RunCaptured`/`TransportCaptureAll` consumer, `shll skill` — byte-identical stdout passthrough, with the one-arg form suppressing the child's stderr ([cli/skill §the byte-identical passthrough](/cli/skill.md#the-byte-identical-passthrough-procruncaptured)) and the two-arg topic form propagating it + mirroring the child's exit code ([cli/skill §a topic page](/cli/skill.md#shll-skill-tool-topic--a-topic-page-verbatim-passthrough)). The `hexokit agent setup` delegation uses `RunForeground`: [cli/setup §hexokit delegation](/cli/setup.md#hexokit-delegation).
+- All consumers in `src/cmd/shll/*.go` — see [cli/commands](/cli/commands.md), [cli/update](/cli/update.md), [cli/shell-init](/cli/shell-init.md), [cli/version](/cli/version.md). The install, update, and uninstall write phases stream through the shared heartbeat and `RunStreamedTailEnv`. See [cli/update §null-stdin streamed children](/cli/update.md#null-stdin-streamed-children), [cli/install §determinate OSC 9;4](/cli/install.md#determinate-osc-94-tty-write-phase).
+- `shll skill` uses `RunCaptured`/`TransportCaptureAll` for byte-identical stdout passthrough, with the one-arg form suppressing the child's stderr ([cli/skill §the byte-identical passthrough](/cli/skill.md#the-byte-identical-passthrough-procruncaptured)) and the two-arg topic form propagating it + mirroring the child's exit code ([cli/skill §a topic page](/cli/skill.md#shll-skill-tool-topic--a-topic-page-verbatim-passthrough)). The `hexokit agent setup` delegation uses `RunForeground`: [cli/setup §hexokit delegation](/cli/setup.md#hexokit-delegation).
 - Constitution I (Security First) — the principle this package enforces.
 - spec.md Design Decision #7 — package-level `Runner` is the chosen test seam.

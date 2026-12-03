@@ -213,7 +213,7 @@ func TestDoctor_MissingBinaryFails(t *testing.T) {
 	if !lineHas(out, "hop", markerFail) {
 		t.Errorf("hop line not FAIL:\n%s", out)
 	}
-	if !strings.Contains(out, "brew install "+formulaPrefix+"hop") {
+	if !lineHas(out, "hop", "run 'shll install'") {
 		t.Errorf("missing install suggestion for hop:\n%s", out)
 	}
 	if !strings.Contains(out, "have problems") {
@@ -411,8 +411,8 @@ func TestDoctor_JSONShapeAndExit(t *testing.T) {
 	if !hop.ShellInit {
 		t.Errorf("hop.shell_init = false, want true (hop ships shell-init)")
 	}
-	if hop.Suggestion == "" {
-		t.Errorf("hop.suggestion empty, want install hint")
+	if hop.Suggestion != "run 'shll install'" {
+		t.Errorf("hop.suggestion = %q, want the suite repair command", hop.Suggestion)
 	}
 
 	tu := by["tu"]

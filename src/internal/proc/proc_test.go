@@ -395,3 +395,20 @@ func TestDefaultRunner_RealBinary(t *testing.T) {
 		t.Fatalf("defaultRunner missing binary: err = %v, want ErrNotFound", res.Err)
 	}
 }
+
+func TestDefaultRunnerAppendsEnv(t *testing.T) {
+	// Request.Env reaches the real child on top of the inherited environment.
+	t.Setenv("SHLL_PROC_INHERITED", "kept")
+	res := defaultRunner(context.Background(), Request{
+		Name:      "sh",
+		Args:      []string{"-c", `printf '%s %s' "$SHLL_PROC_INHERITED" "$SHLL_PROC_EXTRA"`},
+		Transport: TransportCaptureAll,
+		Env:       []string{"SHLL_PROC_EXTRA=added"},
+	})
+	if res.Err != nil || res.ExitCode != 0 {
+		t.Fatalf("result = %+v", res)
+	}
+	if got := string(res.Stdout); got != "kept added" {
+		t.Errorf("child saw %q, want %q", got, "kept added")
+	}
+}

@@ -1,22 +1,20 @@
 ---
 type: memory
-description: "`scripts/install.sh` — the `curl … | sh` toolkit bootstrap served at hexokit.com/install: POSIX-sh, truncation-guarded, owns the pre-brew phase (git/curl preflight; on Linux before brew, apt prerequisites and a never-prompting sudo check; headless Homebrew bootstrap, `$BREW` + shellenv), capability-probed tap-trust, installs or upgrades shll, tty-gated phase lines, then `shll install \"$@\"` + `exec shll update` (tool names only). Load-bearing — hexokit-site raw-fetches it from `main`."
+description: "`scripts/install.sh` — POSIX toolkit bootstrap served at hexokit.com/install. Covers preflight, headless Homebrew and shellenv, per-formula trust using shll’s direct tap dependencies, metadata pinning, and the flags-only hand-off to `shll install` followed by bare `shll update`."
 ---
 # ci/install-bootstrap
 
 The copy-paste install one-liner. Source: `scripts/install.sh`.
 
 ```sh
-curl -fsSL https://hexokit.com/install | sh                # the whole toolkit
-curl -fsSL https://hexokit.com/install | sh -s -- hexokit   # minimal: shll + HexoKit
-curl -fsSL https://hexokit.com/install | sh -s -- hop wt   # converge a subset
+curl -fsSL https://hexokit.com/install | sh
 ```
 
 ## Overview
 
-`scripts/install.sh` is a POSIX-sh bootstrap that owns the whole **pre-brew phase**: it preflights what the install needs (git/CLT and curl; tmux on macOS; on Linux before Homebrew, Homebrew's apt prerequisites and passwordless sudo), bootstraps Homebrew headlessly when absent, then solves the circularity that `shll` cannot trust/install its own Homebrew formula before that binary exists on `PATH` — and, when shll is already brew-installed, upgrades it first, so a stale shll never parses the bootstrap's args. Once `shll` is present and current it **converges the machine to complete and current**: `shll install "$@"` fills the gaps, then `exec shll update` (tool names only) upgrades the already-installed tools — running each tool's own update contract, side effects included (e.g. hexokit's daemon restart); freshly installed tools are cheap no-op updates. Both verbs own all the post-brew intelligence — roster knowledge, subset filtering, per-formula trust for the other six tools, graceful skips (Constitution III — wrap, don't reinvent). The script carries none of that logic. The script's three phases (preflight → brew bootstrap → shll handoff) announce themselves with tty-gated `→`/`✓` phase lines.
+The script preflights the machine, bootstraps Homebrew when needed, and prepares shll itself. It then runs `shll install` to complete and wire the suite and `shll update` to upgrade installed tools through their own update commands. The three phases are preflight, Homebrew bootstrap, and shll hand-off.
 
-**The intended outcome is a fully wired machine.** `shll install` auto-runs `shll setup shell` and `shll setup agent --yes` in-process at the end of every non-dry-run install (see [cli/install §the post-install auto-run steps](/cli/install.md#the-post-install-auto-run-steps-and-the-next-steps-block)), so the curl-bootstrap user normally lands with shell integration and agent harnesses wired — not with nudges to ignore. Both steps are best-effort: a failure warns and falls back to that step's manual nudge, never failing the install. The opt-out flags ride the script's verbatim arg passthrough **into `shll install`**: `curl -fsSL https://hexokit.com/install | sh -s -- --no-agent-setup` → `shll install --no-agent-setup` — and that flag passthrough is public surface alongside the tool-name subset args. Only the tool names ride the update pass: install-only flags are not `shll update` flags, so the script filters every dash-prefixed arg out of the update argv (generic `-*` match — no flag-name knowledge in the script).
+`shll install` runs [shell and agent setup](/cli/install.md#the-post-install-auto-run-steps-and-the-next-steps-block) on its non-preview outcome paths. The bootstrap forwards install flags such as `--no-agent-setup` in invocation order.
 
 ## Behavior contract
 
@@ -35,14 +33,14 @@ The body is wrapped `main() { … }; main "$@"` and runs `set -eu`. Each of the 
    - **build-essential / procps / file missing (apt, no brew, no passwordless sudo) → warn-only** — the apt line is the fix; Homebrew's bottles install without them.
    - **sudo check failed → fatal.**
    - **tmux missing on macOS → warn-only, never fatal** — tmux is hexokit's *runtime* dependency, not an install prerequisite (Constitution V).
-2. **Homebrew bootstrap when absent.** If `command -v brew` fails, print a progress line and run the official installer headlessly: `NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"`. Unconditional — no opt-in flag (stdin is the pipe, so nothing can prompt; positional args are the `shll install` subset, so a flag would collide with tool names). brew.sh is bash-only, so the POSIX-sh script invokes it via `/bin/bash -c` — bash is present on fresh macOS and Ubuntu images. The installer runs in a `(umask 022 && …)` subshell: brew.sh creates its prefix via sudo, which ORs the caller's umask into its own, so a restrictive login umask (Ubuntu 26.04 desktops ship `0007`) would leave `/home/linuxbrew` root-owned `0750` and brew.sh would fail at its own `cd` into the prefix. Under `set -eu` a failing installer aborts the script with the installer's own error output — the same surface-the-error tolerance as the trust/install steps. The installer call is bracketed by the `osc_progress` helper — OSC `9;4;3` (indeterminate) before and OSC `9;4;0` (clear) after, tty-gated (`test -t 1`), single `printf` each, harmless on non-supporting terminals; when brew is already present the block (and its OSC) never runs.
+2. **Homebrew bootstrap when absent.** If `command -v brew` fails, print a progress line and run the official installer headlessly: `NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"`. The bootstrap runs automatically when Homebrew is absent. brew.sh is bash-only, so the POSIX-sh script invokes it via `/bin/bash -c` — bash is present on fresh macOS and Ubuntu images. The installer runs in a `(umask 022 && …)` subshell: brew.sh creates its prefix via sudo, which ORs the caller's umask into its own, so a restrictive login umask (Ubuntu 26.04 desktops ship `0007`) would leave `/home/linuxbrew` root-owned `0750` and brew.sh would fail at its own `cd` into the prefix. Under `set -eu` a failing installer aborts the script with the installer's own error output — the same surface-the-error tolerance as the trust/install steps. The installer call is bracketed by the `osc_progress` helper — OSC `9;4;3` (indeterminate) before and OSC `9;4;0` (clear) after, tty-gated (`test -t 1`), single `printf` each, harmless on non-supporting terminals; when brew is already present the block (and its OSC) never runs.
 3. **Absolute `$BREW` for the rest of the run.** A fresh brew install is not on `PATH` in the running process, so the script resolves `BREW` once — `command -v brew` when brew was already present; post-bootstrap, the first executable among `/opt/homebrew/bin/brew` (Apple Silicon), `/usr/local/bin/brew` (Intel macOS), `$LINUXBREW_PREFIX/bin/brew` (Linux); if no candidate is executable, a clear error and exit 1 (never a silent bare-`brew` failure). Every subsequent brew call (trust probe, `brew trust`, `brew install`, `brew list`, `brew upgrade`) goes through `"$BREW"`.
 4. **shellenv — post-bootstrap only.** After a bootstrap, `eval "$("$BREW" shellenv)"` runs in-process before the shll hand-off (the freshly installed `shll` lives in the brew prefix and is otherwise command-not-found), and `persist_brew_shellenv` writes the line (e.g. `eval "$(/opt/homebrew/bin/brew shellenv)"`, under a `# Homebrew (added by the shll installer)` comment) into the startup file `brew_rc_file` picks: zsh → `${ZDOTDIR:-$HOME}/.zshenv` on Linux, `${ZDOTDIR:-$HOME}/.zprofile` on macOS (Homebrew's own recommendation — Terminal opens login shells, and the daemon autostart's `zsh -lc` reads it; macOS's `/etc/zprofile` path_helper runs after `.zshenv` and would demote brew's bin behind `/usr/bin`); bash → `~/.bash_profile` on macOS / `~/.bashrc` elsewhere (shll's `resolveRcFile`). The line MUST run before two toolkit blocks: shll's block (its unguarded `eval "$(shll shell-init <shell>)"` needs brew on `PATH` — otherwise `shll: command not found`, sahil87/hexokit#1028) and run-kit's `# >>> rk tmux guard >>>` block, which rk writes to `.zshenv` (`brew shellenv` re-prepends brew's bin unless `PATH` already *starts* with it, so running after the guard puts brew's `tmux` ahead of the shim and `rk doctor` FAILs "tmux-guard shim" — the reason Linux zsh targets `.zshenv`, not `.zshrc`). So it is inserted above the first `# >>> shll >>>` / legacy `# >>> shll shell-init >>>` / `# >>> rk tmux guard >>>` block in that file, otherwise appended (the hand-off's `shll setup shell` and `rk agent setup` then append their blocks after it). A missing target is created — except a macOS `~/.bash_profile`, never created (a new one would make login bash skip `~/.profile`; rk follows the same rule), where the line is printed instead. For zsh a missing `.zshrc` is also created empty, which unblocks `shll setup shell` (it refuses to create rc files). On macOS zsh the rk guard (`.zshenv`) still runs before `.zprofile` — run-kit's documented login-profile limitation. Idempotent (a target that already mentions `brew shellenv` is untouched), symlink- and mode-preserving (rewrite via `cat >`, never `mv`), and never fatal: an unsupported shell, a missing macOS `~/.bash_profile`, or an unwritable target falls back to printing the line. When brew was already on `PATH`, no bootstrap runs and no startup file is touched. Covered by `scripts/test-install-rc.sh` and `.github/workflows/installer.yml` (Ubuntu + macOS, including a brew-hidden bootstrap end-to-end).
-5. **Trust-then-install shll when missing.** If `command -v shll` fails, print one progress line (`shll not found — installing sahil87/tap/shll via Homebrew...`) to stdout, run `trust_shll`, then `"$BREW" install sahil87/tap/shll` (a fresh install is already current — no upgrade).
-6. **Trust-then-upgrade shll when present and brew-managed.** If `command -v shll` succeeds and `"$BREW" list --versions sahil87/tap/shll` exits 0, print one progress line (`shll found — upgrading sahil87/tap/shll via Homebrew...`) to stdout, run `trust_shll`, then `"$BREW" upgrade sahil87/tap/shll`. An already-current formula is a no-op (brew warns `already installed` and exits 0); brew's own auto-update inside `brew upgrade` refreshes the tap, so the script runs no explicit `brew update`. A shll on `PATH` that brew does not manage (e.g. a `just install` dev build at `~/.local/bin/shll`) fails the `list` probe and is left alone — no line, no further brew call. The gate checks that brew manages shll, not that the `PATH`-resolved `shll` is brew's: a non-brew shll that shadows a brew-installed one still drives the hand-off (its brew copy is upgraded underneath it). That is a deliberate dev setup, and the script runs whatever `shll` `PATH` resolves.
-   - **`trust_shll` — capability-probed trust, shared by both branches.** `"$BREW" trust --help >/dev/null 2>&1` gates the trust step. On success run `"$BREW" trust --formula sahil87/tap/shll` (re-trusting an already-trusted formula is a no-op — `Already trusted formula`, exit 0); on non-zero (pre-6.0 Homebrew has no `brew trust` and no trust requirement) skip it silently. Running it before the upgrade covers a formula installed under a pre-6.0 brew and upgraded under a 6.0+ one. This mirrors the Go probe `brewTrustAvailable` (`src/cmd/shll/brew.go:67`) — **the probe is the contract, never a version-floor check**. See [cli/install §Per-formula trust before install](/cli/install.md#per-formula-trust-before-install).
-   - Under `set -e`, a failing `brew trust`, `brew install`, or `brew upgrade` aborts the script with brew's own error output — no swallowing, and `shll install` never runs. That surface-the-error tolerance is intentional.
-7. **Convergence hand-off — install, then update.** `shll install "$@"` runs first with every arg forwarded verbatim: tool names (e.g. `hop wt`) as the install subset, and flags (e.g. `sh -s -- --no-shell-setup --no-agent-setup`) straight through to `shll install`'s own flag parsing. Under `set -e` a failing install exits the script with install's status — the update pass never runs over a broken install. Then the script rebuilds the positional params keeping only non-dash args (a generic `case $arg in -*) ;;` rotate-filter — no flag-name knowledge) and ends with `exec shll update "$@"`, so already-installed tools are upgraded through their own `update` contracts (e.g. hexokit's daemon restart); freshly installed tools are cheap no-op updates. Each verb validates the names itself (`resolveTargets`; the legacy aliases `rk` and `run-kit` resolve to `hexokit`). The script contains zero roster/subset/per-tool-trust logic — and zero wiring logic: the auto `setup shell`/`setup agent` steps live in `shll install`, inherited here by the hand-off.
+5. **Prepare shll.** If `shll` is absent from `PATH`, run `trust_shll` and `brew_shll install sahil87/tap/shll`. If `shll` is on `PATH` and `brew list --versions sahil87/tap/shll` succeeds, run `trust_shll` and `brew_shll upgrade sahil87/tap/shll`. This is a name-based presence check. The hand-off invokes whichever `shll` resolves on `PATH`, including a dev build that shadows a brew keg.
+   - `trust_shll` gates on `brew trust --help` with both streams suppressed. When available, it reads `brew tap`. If `sahil87/tap` already exists, it refreshes with `brew update --quiet`; otherwise it clones with `HOMEBREW_NO_AUTO_UPDATE=1 brew tap sahil87/tap`.
+   - Trust `sahil87/tap/shll` with `brew trust --formula`, then read `brew deps --direct sahil87/tap/shll`. Trust each `sahil87/tap/` dependency in the reported order. Empty successful output is valid. A failed read prints `could not read sahil87/tap/shll dependencies — brew deps exited <status>` and stops before installing or upgrading shll. The script also stops on a failed trust, install, or upgrade command.
+   - `brew_shll` sets `HOMEBREW_NO_AUTO_UPDATE=1` on the shll install or upgrade only after `trust_shll` completes dependency discovery and trust. When the trust capability is absent, `brew_shll` uses Homebrew's normal auto-update behavior.
+6. **Hand off to shll.** Keep dash-prefixed arguments in order for `shll install`. If the invocation includes any other argument, print `note: tool names are ignored — the toolkit installs as a whole` once to stderr. After a successful install run `exec shll update` with no arguments. Under `set -e`, an install failure stops the bootstrap with the install status.
 
 ## Requirements
 
@@ -106,41 +104,31 @@ When `command -v brew` fails, the script SHALL print a progress line and run `NO
 - **WHEN** `main` reaches the brew step
 - **THEN** the official installer runs headlessly, `$BREW` resolves to the installed prefix's `brew`, shellenv is eval'd in-process, and the shellenv line is written into the startup file above the shll and rk tmux-guard blocks, so a new shell resolves `shll`, `brew` and the tools, with rk's tmux shim still ahead of brew's bin
 
-### Requirement: Upgrade an already-installed brew-managed shll before the hand-off
-When `shll` is on `PATH` and `"$BREW" list --versions sahil87/tap/shll` exits 0, the script SHALL run the capability-probed trust step and then `"$BREW" upgrade sahil87/tap/shll` before `shll install "$@"`. A shll brew does not manage SHALL be left alone; a missing shll SHALL take the trust + `brew install` path with no upgrade. A failing upgrade SHALL abort the script before `shll install`.
+### Requirement: Trust the formula metadata used for install and upgrade
 
-#### Scenario: stale brew-managed shll
-- **GIVEN** brew manages an installed shll that predates the current roster (e.g. v0.1.33, which rejects `hexokit`)
-- **WHEN** the script is run as `sh -s -- hexokit`
-- **THEN** it runs `brew trust --formula sahil87/tap/shll` (when `brew trust --help` succeeds), `brew upgrade sahil87/tap/shll`, then `shll install hexokit` on the upgraded binary, then `exec shll update hexokit`
+Both shll preparation paths SHALL complete the capability-gated trust step before the brew write. The step SHALL refresh an existing tap before discovery, trust shll before its direct same-tap dependencies, and stop on a failed dependency read. The install or upgrade SHALL reuse the metadata read for trust when the step runs.
 
-#### Scenario: non-brew shll on PATH
-- **GIVEN** the shll on `PATH` is a dev build and `brew list --versions sahil87/tap/shll` fails
+#### Scenario: Reinstall with an existing tap
+
+- **GIVEN** the tap exists and shll is absent from `PATH`
+- **WHEN** the bootstrap installs shll on a brew that supports trust
+- **THEN** it refreshes the tap before reading dependencies and pins the shll install to that metadata
+
+#### Scenario: Dependency lookup fails
+
+- **GIVEN** `brew deps --direct sahil87/tap/shll` exits nonzero
+- **WHEN** the bootstrap prepares shll
+- **THEN** it prints the dependency-read diagnostic and exits before the shll install or upgrade
+
+### Requirement: Hand off to whole-suite install and update
+
+The bootstrap SHALL preserve dash-prefixed arguments for `shll install`, issue one stderr note if any names were ignored, and run `exec shll update` without arguments after a successful install.
+
+#### Scenario: Tool names interleaved with flags
+
+- **GIVEN** the script receives `hop --no-agent-setup wt --no-shell-setup`
 - **WHEN** the hand-off runs
-- **THEN** no trust, upgrade, or install brew call is made and `shll install "$@"` runs on that binary
-
-#### Scenario: upgrade fails
-- **GIVEN** `brew upgrade sahil87/tap/shll` exits non-zero
-- **WHEN** the upgrade branch runs
-- **THEN** the script exits non-zero with brew's error output and neither `shll install` nor `shll update` runs
-
-### Requirement: Converge install-then-update, delegating all intelligence to `shll install` / `shll update`
-The hand-off SHALL be `shll install "$@"` (all args verbatim) followed by `exec shll update` with the tool names only — every dash-prefixed arg filtered out of the update argv by a generic `-*` match, never by flag-name knowledge. A failed `shll install` SHALL stop the bootstrap (under `set -e` the script exits with install's status; the update pass is skipped). The script SHALL NOT duplicate roster knowledge, subset filtering, per-formula trust for the other tools, graceful skips, or the post-install wiring (the `setup shell`/`setup agent` auto-runs — `shll install` runs them; the script inherits the behavior and forwards the `--no-*` opt-out flags verbatim to install).
-
-#### Scenario: subset rides both verbs
-- **GIVEN** the script is invoked as `sh -s -- hop wt`
-- **WHEN** it reaches the hand-off
-- **THEN** it runs `shll install hop wt`, then `exec shll update hop wt` — the subset is installed and updated, and the script itself carries no roster/subset logic
-
-#### Scenario: flags reach install only
-- **GIVEN** the script is invoked as `sh -s -- --no-agent-setup`
-- **WHEN** it reaches the hand-off
-- **THEN** `shll install --no-agent-setup` runs (the opt-out step is skipped; its nudge prints instead), the flag is filtered from the update argv, and `exec shll update` runs bare — no unknown-flag failure
-
-#### Scenario: failed install skips the update pass
-- **GIVEN** `shll install` exits non-zero (any per-tool failure)
-- **WHEN** the hand-off sequence evaluates
-- **THEN** the script exits with install's status and `shll update` never runs — fail-visible, no silent partial convergence
+- **THEN** it prints one ignored-names note, runs `shll install --no-agent-setup --no-shell-setup`, and runs `exec shll update` after the install succeeds
 
 ### Requirement: Phase lines and OSC 9;4 progress, tty-gated, kept dumb
 The script SHALL announce its three phases (preflight → brew bootstrap → shll handoff) with `→` start / `✓` completion lines on stdout — colored only when stdout is a tty and `NO_COLOR` is unset; plain glyphs otherwise — and SHALL bracket the Homebrew installer with OSC `9;4;3` / `9;4;0` (tty-gated, single `printf` each). No scroll regions, no percentages, no tmux passthrough. Piped output SHALL carry zero escape sequences.
@@ -152,9 +140,7 @@ The script SHALL announce its three phases (preflight → brew bootstrap → shl
 
 ## The hexokit.com raw-fetch URL contract
 
-`scripts/install.sh` on `main` is what hexokit.com serves at `hexokit.com/install`. The site repo's (`sahil87/hexokit-site`) deploy fetches `https://raw.githubusercontent.com/sahil87/shll/main/scripts/install.sh` into its `public/install` with a fail-hard `curl -f`. The served script's no-args behavior matches the raw script — it converges the whole roster in one command, with no second step; tool arguments pass through unchanged, and `sh -s -- hexokit` is the documented minimal install. How the site composes the served file is hexokit-site's concern (its `docs/memory/build-deploy/install-endpoint.md`). `shll.ai/install` is a byte copy of hexokit.com's composed file, refreshed by the redirect stub's deploy (D4 of the rebrand plan — the endpoint is baked into shipped binaries and never lapses). The script's header comment names hexokit.com as the served host and shows the whole-toolkit, minimal (`hexokit`), and subset invocations.
-
-**The path is load-bearing.** Renaming or moving `scripts/install.sh` breaks the site deploy (the raw-fetch 404s). This is why the local dev script lives at a different path — see [The local dev script](#the-local-dev-script).
+`sahil87/hexokit-site` fetches `https://raw.githubusercontent.com/sahil87/shll/main/scripts/install.sh` into its `public/install` with `curl -f`. The endpoint serves the whole-toolkit bootstrap. `shll.ai/install` is a byte copy of the composed endpoint. The raw source path is part of the deployment contract.
 
 ## The local dev script
 
@@ -162,17 +148,12 @@ The script SHALL announce its three phases (preflight → brew bootstrap → shl
 
 ## Design Decisions
 
-### The bare one-liner installs the whole toolkit
-**Decision**: With no tool arguments the one-liner — raw or as served at hexokit.com — converges the full roster plus shell and agent setup; `sh -s -- hexokit` is the documented way to install less. shll's install prose teaches one command, never "bootstrap, then `shll install`".
-**Why**: On four real machine setups people skipped the second `shll install` step, leaving `wt` missing and `rk riff` failing.
-**Rejected**: Keeping hexokit.com's product-first default (shll + HexoKit) with a printed "now run `shll install`" hint — the hint was already printed and still missed.
-*Introduced by*: 261202-6xhb-install-prose-one-command
+### Whole-suite bootstrap in one command
 
-### Script owns the pre-brew phase; `shll install` / `shll update` own everything post-brew
-**Decision**: All logic that must run before brew and shll exist — preflight probes, the headless Homebrew bootstrap, `$BREW`/shellenv handling, and the shll self-trust/install — lives in `scripts/install.sh`; the script then hands off to `shll install "$@"` + `exec shll update <tools>`. Roster knowledge, subset filtering, per-formula trust for the other tools, and graceful skips stay in Go.
-**Why**: Keeps all post-brew intelligence versioned and tested in Go (Constitution III). The pre-brew steps are exactly the circularity carve-out the thin-bootstrap design grants the script — `shll install` cannot probe-or-bootstrap Homebrew because the user cannot have `shll` without Homebrew having worked.
-**Rejected**: (a) Teaching `shll install` to bootstrap brew — unreachable code (you cannot have shll without brew having worked). (b) A fat script re-implementing roster logic — violates Constitution III and would drift from `shll install`.
-*Introduced by*: `m1zt`; extended from the shll-self bootstrap to the full pre-brew phase by 260817-nava-install-bootstrap-gaps
+**Decision**: The one-liner prepares Homebrew and shll, then runs `shll install` and `shll update` for the suite. Shell and agent wiring belong to `shll install`.
+**Why**: The one-liner reaches a complete installation without relying on a user to run a separate install step.
+**Rejected**: A bootstrap that stops once shll is on `PATH` can leave required roster tools missing.
+*Introduced by*: 261202-6xhb-install-prose-one-command
 
 ### Capability probe for trust, not a version check
 **Decision**: `brew trust --help` exit 0 gates the trust step.
@@ -186,23 +167,26 @@ The script SHALL announce its three phases (preflight → brew bootstrap → shl
 **Rejected**: Keeping the https://brew.sh pointer + exit 1 — proven to be the single biggest fresh-VM friction point.
 *Introduced by*: 260817-nava-install-bootstrap-gaps
 
-### Upgrade an already-installed shll in the bootstrap, gated on brew management
-**Decision**: When shll is on `PATH` and brew manages `sahil87/tap/shll`, the script trust-probes and runs `brew upgrade sahil87/tap/shll` before `shll install "$@"`; the trust probe lives in one `trust_shll` helper shared with the fresh-install branch.
-**Why**: The installed shll parses the bootstrap's args before anything else can upgrade it, so a stale shll rejects roster names it predates (shll ≤ v0.1.33 rejects `hexokit`) and forces site-side workarounds. The script already owns installing shll itself, so upgrading it belongs here too. `shll update` upgrades shll as well, but it runs after `shll install` has already parsed the args.
-**Rejected**: (a) Upgrading inside `shll install` — the running binary is the stale one and cannot fix its own arg parsing. (b) An unconditional `brew upgrade` — it errors under `set -e` on a non-brew dev shll. (c) Per-rename guards in the hexokit.com epilogue — a workaround for every future roster change.
+### Prepare brew-managed shll before the hand-off
+
+**Decision**: Upgrade brew-managed shll on the `PATH`-present branch before either hand-off command. Use the same `trust_shll` helper for install and upgrade.
+**Why**: The installed shll must support the current whole-suite hand-off. Establishing dependency trust here also gives users a recovery path when they skip the trust-support release.
+**Rejected**: An unconditional `brew upgrade` fails when the only shll is a dev build. Delegating self-preparation to `shll install` assumes the binary can perform it.
 *Introduced by*: 260929-6ywy-install-sh-upgrade-stale-shll
 
-### Convergence lives in the script as two steps, not in `shll install` semantics
-**Decision**: The bootstrap converges the machine (install missing, then update installed) by running `shll install "$@"` then `exec shll update <tools>` in the script — `install` and `update` stay distinct verbs with unchanged semantics.
-**Why**: Preserves the layering contract (script owns pre-brew, shll owns post-brew, no roster knowledge in the script) and each verb's spec-locked behavior; the double pass over freshly installed tools is a cheap no-op update by design. A failed install stops the bootstrap fail-visibly rather than updating over a broken install.
-**Rejected**: Teaching `shll install` to also upgrade — inverts install's skip-already-installed spec lock and blurs the two lifecycle verbs.
-*Introduced by*: 260820-bau2-install-sh-convergence
+### Keep formula metadata consistent through the Homebrew write
 
-### Flags are install-only at the hand-off; the update argv is filtered generically
-**Decision**: All args pass verbatim to `shll install`; before `exec shll update` the script drops every dash-prefixed arg by a generic `case … -*)` rotate-filter, forwarding tool names only.
-**Why**: Install-only flags (`--no-trust`/`--no-shell-setup`/`--no-agent-setup`) are not `shll update` flags — verbatim two-verb passthrough made the documented `sh -s -- --no-agent-setup` invocation fail with cobra's unknown-flag error *after* a successful install. The `-*` match needs no flag-name knowledge, so the script cannot drift from either verb's flag surface.
-**Rejected**: (a) Verbatim passthrough to both verbs — the silent-breakage path above. (b) Enumerating install's flag names in the script — flag knowledge would drift (Constitution III layering). (c) Making `shll update` accept-and-ignore the `--no-*` flags — a Go surface change for a script-local concern.
-*Introduced by*: 260820-bau2-install-sh-convergence
+**Decision**: Refresh an existing tap before reading direct dependencies. Set `HOMEBREW_NO_AUTO_UPDATE=1` on the shll install or upgrade after successful trust setup.
+**Why**: A stale tap can hide dependencies, and an auto-update between trust and the brew write can introduce formulas outside the trust set.
+**Rejected**: Relying on the install or upgrade's auto-update to refresh metadata after trust discovery.
+*Introduced by*: 261202-sk03-shll-formula-suite-dependencies
+
+### Forward flags to install and run update without arguments
+
+**Decision**: Keep dash-prefixed arguments for `shll install` and discard tool names with a single stderr note. Run bare `shll update` after a successful install.
+**Why**: Older one-liners that pass names can converge the whole suite. The shell script needs no roster or flag-name knowledge, and install opt-outs reach the command that handles them.
+**Rejected**: Verbatim argument passthrough makes legacy names fail `shll install` validation. Passing install flags to `shll update` can make an otherwise successful bootstrap fail.
+*Introduced by*: 261202-sk03-shll-formula-suite-dependencies
 
 ### The installer never prompts for a sudo password
 **Decision**: The sudo check only runs `sudo -n true`. Without passwordless sudo or a pre-created, user-owned `/home/linuxbrew/.linuxbrew`, the installer stops before Homebrew and prints both ways out.
@@ -230,16 +214,16 @@ The script SHALL announce its three phases (preflight → brew bootstrap → shl
 
 ## Test gate
 
-The script has no Go code. It is gated by `.github/workflows/installer.yml`, which runs only when `scripts/install.sh`, `scripts/test-install-rc.sh` or the workflow itself changes (it needs the network, so it stays out of `ci.yml`'s ci-gate):
+The script has no Go code. It is gated by `.github/workflows/installer.yml`, which runs only when `scripts/install.sh`, `scripts/test-install-rc.sh`, `scripts/test-install-trust.sh`, or the workflow itself changes (it needs the network, so it stays out of `ci.yml`'s ci-gate):
 
-- **`rc-file`** (Ubuntu + macOS): `shellcheck -s sh -S warning` on both scripts (Ubuntu), then `scripts/test-install-rc.sh` under `sh`, and under `dash` on Ubuntu. That file tests `persist_brew_shellenv`'s rc-file edits and new-shell resolution against a real brew. It also tests the Linux preflight under stub `uname`/`id`/`sudo`/`apt-get`/`dpkg-query` on a PATH holding only the stub dir, with `LINUXBREW_PREFIX` pointed at a scratch folder. The preflight cases cover: one apt line plus both ways out with only `sudo -n true` ever called; auto-install under passwordless sudo; warn-only build tools; fatal curl; silent pass with no Linux tmux line; the per-tool line on non-apt distros; and root skipping the sudo check.
+- **`rc-file`** (Ubuntu + macOS): `shellcheck -s sh -S warning` on the installer and its two test scripts (Ubuntu), then `scripts/test-install-rc.sh` under `sh`, and under `dash` on Ubuntu. That file tests `persist_brew_shellenv`'s rc-file edits and new-shell resolution against a real brew. It also tests the Linux preflight under stub `uname`/`id`/`sudo`/`apt-get`/`dpkg-query` on a PATH holding only the stub dir, with `LINUXBREW_PREFIX` pointed at a scratch folder. The preflight cases cover: one apt line plus both ways out with only `sudo -n true` ever called; auto-install under passwordless sudo; warn-only build tools; fatal curl; silent pass with no Linux tmux line; the per-tool line on non-apt distros; and root skipping the sudo check.
 - **`bootstrap-e2e`** (Ubuntu + macOS): runs the installer with brew hidden from a bare PATH, so it takes the bootstrap branch (runners have passwordless sudo), and asserts that a new terminal resolves `shll` and `rk`.
 - **`debian12`** (a `debian:12` container with a non-root user): without sudo rights the installer must exit non-zero quickly with the apt line and both ways out, and Homebrew must never run. With passwordless sudo it must install all five prerequisites itself and finish `hexokit --no-agent-setup`. A new zsh must then resolve `rk` and brew's `tmux` (not apt's 3.3a).
-- Beyond CI, the remaining runtime paths (the shll handoff branches — missing → install, brew-managed → upgrade, non-brew → left alone, upgrade failure → abort — arg pass-through and the update-argv `-*` filter, phase-line/OSC gating) are verified by reading the script — plus the filter loop, the shll handoff branches (stub `brew`/`shll` on a scratch `PATH`, asserting the recorded call order), and piped-output escape-freedom exercised in isolation with scratch scripts — not by executing brew. The heavy runtime claim — `NONINTERACTIVE=1` brew.sh fully headless, including the CLT install via `softwareupdate` — is validated by fresh-VM testing (2026-08-17), which the script encodes rather than re-derives.
+- **Dependency trust tests** run `sh scripts/test-install-trust.sh` on both platforms in the `rc-file` job. The stubbed Homebrew cases cover dependency lookup failure before install or upgrade, an empty successful result, mixed-tap dependency filtering and trust order, refresh and pinning for an existing tap, legacy Homebrew without the trust command, and flags-only forwarding with a single ignored-names note.
 
 ## Cross-references
 
 - The delegation target and the trust contract it mirrors: [cli/install](/cli/install.md) (esp. [§the curl \| sh upstream entry point](/cli/install.md#the-curl--sh-upstream-entry-point) and [§Per-formula trust before install](/cli/install.md#per-formula-trust-before-install)).
 - The Go trust capability probe this script mirrors: `brewTrustAvailable` in `src/cmd/shll/brew.go`.
 - User-facing docs leading with the one-liner: `README.md` (`## Install`), `docs/site/install.md` (Bootstrap via Homebrew), `docs/site/workflows.md` (fresh-machine walkthrough).
-- Constitution III (Wrap, Don't Reinvent — all post-brew intelligence stays in `shll install`), V (Graceful Degradation — trust degrades to skip on pre-6.0; macOS tmux-missing warns rather than blocks), VI (Thin Justfile — the renamed dev script keeps logic in `scripts/`).
+- Constitution III (Wrap, Don't Reinvent — all post-brew intelligence stays in `shll install`), V (Graceful Degradation — trust degrades to skip on pre-6.0; macOS tmux-missing warns rather than blocks), VI (Thin Justfile — the dev script keeps logic in `scripts/`).
