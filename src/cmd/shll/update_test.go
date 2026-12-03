@@ -161,7 +161,7 @@ func TestUpdate_ShllFormulaDependencyTrust(t *testing.T) {
 			}}
 			installFakeRunner(t, f)
 			var stdout, stderr bytes.Buffer
-			if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, tt.dryRun, false, tt.args); err != nil {
+			if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, tt.dryRun, tt.args); err != nil {
 				t.Fatalf("runUpdate() = %v, stderr: %s", err, &stderr)
 			}
 			var got []string
@@ -209,7 +209,7 @@ func TestUpdate_BrewMissing(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil)
+	err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil)
 	if !errors.Is(err, errSilent) {
 		t.Fatalf("runUpdate err = %v, want errSilent", err)
 	}
@@ -240,7 +240,7 @@ func TestUpdate_NoToolsInstalled(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil); err != nil {
 		t.Fatalf("runUpdate err = %v, want nil", err)
 	}
 	// The status line prints first (unconditionally, before the short-circuit),
@@ -282,7 +282,7 @@ func TestUpdate_AllInstalled(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil); err != nil {
 		t.Fatalf("runUpdate err = %v, want nil", err)
 	}
 	calls := f.recordedCalls()
@@ -317,7 +317,7 @@ func TestUpdate_SelfUpgradeOrdering(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil); err != nil {
 		t.Fatalf("runUpdate err = %v", err)
 	}
 
@@ -370,7 +370,7 @@ func TestUpdate_SelfNotBrewInstalled(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil); err != nil {
 		t.Fatalf("runUpdate err = %v, want nil", err)
 	}
 	calls := f.recordedCalls()
@@ -404,7 +404,7 @@ func TestUpdate_SelfUpgradePinsTapMetadata(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil); err != nil {
 		t.Fatalf("runUpdate err = %v (stderr=%q)", err, stderr.String())
 	}
 	sawUpgrade := false
@@ -443,7 +443,7 @@ func TestUpdate_OnlyShllInstalled(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil); err != nil {
 		t.Fatalf("runUpdate err = %v, want nil", err)
 	}
 	calls := f.recordedCalls()
@@ -486,7 +486,7 @@ func TestUpdate_PartialInstalled(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil); err != nil {
 		t.Fatalf("runUpdate err = %v", err)
 	}
 	calls := f.recordedCalls()
@@ -539,7 +539,7 @@ func TestUpdate_BrewUpdateFails(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil)
+	err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil)
 	if !errors.Is(err, errSilent) {
 		t.Fatalf("runUpdate err = %v, want errSilent (brew update non-zero exit)", err)
 	}
@@ -576,7 +576,7 @@ func TestUpdate_OneUpgradeFails(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil)
+	err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil)
 	if !errors.Is(err, errSilent) {
 		t.Fatalf("runUpdate err = %v, want errSilent (overall failure)", err)
 	}
@@ -692,7 +692,7 @@ func TestUpdate_FlagSupported(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil); err != nil {
 		t.Fatalf("runUpdate err = %v, want nil", err)
 	}
 	calls := f.recordedCalls()
@@ -722,7 +722,7 @@ func TestUpdate_GigDelegatesWithSkipFlag(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil); err != nil {
 		t.Fatalf("runUpdate err = %v, want nil", err)
 	}
 	calls := f.recordedCalls()
@@ -741,7 +741,7 @@ func TestUpdate_GigNotInstalledSkippedSilently(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil); err != nil {
 		t.Fatalf("runUpdate err = %v, want nil", err)
 	}
 	for _, c := range f.recordedCalls() {
@@ -762,7 +762,7 @@ func TestUpdate_FlagUnsupportedVersionSkew(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil); err != nil {
 		t.Fatalf("runUpdate err = %v, want nil", err)
 	}
 	calls := f.recordedCalls()
@@ -790,7 +790,7 @@ func TestUpdate_NoUpdateArgvFallsBackToBrew(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil); err != nil {
 		t.Fatalf("runUpdate err = %v, want nil", err)
 	}
 	calls := f.recordedCalls()
@@ -815,7 +815,7 @@ func TestUpdate_StatusLinePrecedesProbes(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil); err != nil {
 		t.Fatalf("runUpdate err = %v, want nil", err)
 	}
 	if !strings.HasPrefix(stdout.String(), updateStatusLine+"\n") {
@@ -834,7 +834,7 @@ func TestUpdate_BrewUpdateRunsExactlyOnce(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil); err != nil {
 		t.Fatalf("runUpdate err = %v, want nil", err)
 	}
 	count := 0
@@ -862,7 +862,7 @@ func TestUpdate_HeadersAndTail(t *testing.T) {
 	installFakeClock(t, t0, t0.Add(72*time.Second))
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil); err != nil {
 		t.Fatalf("runUpdate err = %v, want nil", err)
 	}
 
@@ -911,7 +911,7 @@ func TestUpdate_HeaderPrecedesOutput(t *testing.T) {
 	}}
 	installFakeRunner(t, f)
 
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil); err != nil {
 		t.Fatalf("runUpdate err = %v, want nil", err)
 	}
 	// Only hop is installed (shll not brew-installed via installedOnly), so M=1 and
@@ -944,7 +944,7 @@ func TestUpdate_PartialFailureTail(t *testing.T) {
 	installFakeClock(t, t0, t0.Add(72*time.Second))
 
 	var stdout, stderr bytes.Buffer
-	err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil)
+	err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil)
 	if !errors.Is(err, errSilent) {
 		t.Fatalf("runUpdate err = %v, want errSilent (one tool failed)", err)
 	}
@@ -974,7 +974,7 @@ func TestUpdate_EmptyCaseNoHeaderNoTail(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil); err != nil {
 		t.Fatalf("runUpdate err = %v, want nil", err)
 	}
 	if got := stdout.String(); got != updateStatusLine+"\nNo shll tools installed.\n" {
@@ -1006,7 +1006,7 @@ func TestUpdate_DryRunPreview(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, true, false, nil); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, true, nil); err != nil {
 		t.Fatalf("runUpdate --dry-run err = %v, want nil", err)
 	}
 	// Longest label is "fab-kit"/"hexokit" (7) since shll (self) is absent here;
@@ -1037,7 +1037,7 @@ func TestUpdate_DryRunPreviewWithSelf(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, true, false, nil); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, true, nil); err != nil {
 		t.Fatalf("runUpdate --dry-run err = %v, want nil", err)
 	}
 	want := updateStatusLine + "\n" +
@@ -1064,7 +1064,7 @@ func TestUpdate_DryRunNoWrites(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, true, false, nil); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, true, nil); err != nil {
 		t.Fatalf("runUpdate --dry-run err = %v, want nil", err)
 	}
 	calls := f.recordedCalls()
@@ -1120,7 +1120,7 @@ func TestUpdate_DryRunGracefulDegradation(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, true, false, nil); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, true, nil); err != nil {
 		t.Fatalf("runUpdate --dry-run err = %v, want nil", err)
 	}
 	want := updateStatusLine + "\n" +
@@ -1144,7 +1144,7 @@ func TestUpdate_SubsetUnknownTargetHardErrors(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, []string{"hpo"})
+	err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, []string{"hpo"})
 	if !errors.Is(err, errSilent) {
 		t.Fatalf("runUpdate err = %v, want errSilent for unknown target", err)
 	}
@@ -1173,7 +1173,7 @@ func TestUpdate_SubsetMultipleUnknownAllReported(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, []string{"foo", "bar"})
+	err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, []string{"foo", "bar"})
 	if !errors.Is(err, errSilent) {
 		t.Fatalf("runUpdate err = %v, want errSilent", err)
 	}
@@ -1190,7 +1190,7 @@ func TestUpdate_SubsetNamedNotInstalledErrors(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, []string{"hexokit"})
+	err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, []string{"hexokit"})
 	if !errors.Is(err, errSilent) {
 		t.Fatalf("runUpdate err = %v, want errSilent for named-not-installed", err)
 	}
@@ -1216,7 +1216,7 @@ func TestUpdate_SubsetShllSelfTargetOnly(t *testing.T) {
 	installFakeClock(t, t0, t0) // sub-second → "0s"
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, []string{shllTargetToken}); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, []string{shllTargetToken}); err != nil {
 		t.Fatalf("runUpdate err = %v, want nil", err)
 	}
 	calls := f.recordedCalls()
@@ -1256,7 +1256,7 @@ func TestUpdate_SubsetShllSelfNotBrewInstalledErrors(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, []string{shllTargetToken})
+	err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, []string{shllTargetToken})
 	if !errors.Is(err, errSilent) {
 		t.Fatalf("runUpdate err = %v, want errSilent for `shll update shll` on a dev build", err)
 	}
@@ -1275,7 +1275,7 @@ func TestUpdate_SubsetSelfFirstThenRosterOrder(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, []string{"hop", shllTargetToken}); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, []string{"hop", shllTargetToken}); err != nil {
 		t.Fatalf("runUpdate err = %v, want nil", err)
 	}
 	calls := f.recordedCalls()
@@ -1309,7 +1309,7 @@ func TestUpdate_SubsetArgOrderIndependentRosterOrder(t *testing.T) {
 	installFakeClock(t, t0, t0) // sub-second → "0s"
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, []string{"fab-kit", "wt"}); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, []string{"fab-kit", "wt"}); err != nil {
 		t.Fatalf("runUpdate err = %v, want nil", err)
 	}
 	calls := f.recordedCalls()
@@ -1352,7 +1352,7 @@ func TestUpdate_SubsetBrewUpdateRunsOnce(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, []string{"hop"}); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, []string{"hop"}); err != nil {
 		t.Fatalf("runUpdate err = %v, want nil", err)
 	}
 	count := 0
@@ -1384,7 +1384,7 @@ func TestUpdate_RkDesktopDelegatesToRkDesktopUpdate(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil); err != nil {
 		t.Fatalf("runUpdate err = %v, want nil", err)
 	}
 	calls := f.recordedCalls()
@@ -1415,7 +1415,7 @@ func TestUpdate_RkDesktopAbsentIsSkipped(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil); err != nil {
 		t.Fatalf("runUpdate err = %v, want nil", err)
 	}
 	if invocationsContain(f.recordedCalls(), rkBinary, "desktop", "update") {
@@ -1439,7 +1439,7 @@ func TestUpdate_RkDesktopRefusalSkipsSilently(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil); err != nil {
 		t.Fatalf("runUpdate err = %v, want nil (a platform refusal degrades to a skip)", err)
 	}
 	if invocationsContain(f.recordedCalls(), rkBinary, "desktop", "update") {
@@ -1465,7 +1465,7 @@ func TestUpdate_RkDesktopFailureNoBrewFallback(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil)
+	err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil)
 	if !errors.Is(err, errSilent) {
 		t.Fatalf("runUpdate err = %v, want errSilent (rk desktop update failed)", err)
 	}
@@ -1492,7 +1492,7 @@ func TestUpdate_RkDesktopDryRunPreview(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, true, false, nil); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, true, nil); err != nil {
 		t.Fatalf("runUpdate --dry-run err = %v, want nil", err)
 	}
 	if !strings.Contains(stdout.String(), "rk desktop update") {
@@ -1510,7 +1510,7 @@ func TestUpdate_SubsetDryRunPreviewFiltered(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, true, false, []string{"hop", "wt"}); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, true, []string{"hop", "wt"}); err != nil {
 		t.Fatalf("runUpdate --dry-run subset err = %v, want nil", err)
 	}
 	want := updateStatusLine + "\n" +
@@ -1543,7 +1543,7 @@ func TestUpdate_DryRunEmptyCase(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, true, false, nil); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, true, nil); err != nil {
 		t.Fatalf("runUpdate --dry-run err = %v, want nil", err)
 	}
 	if got := stdout.String(); got != updateStatusLine+"\n"+noToolsInstalledMsg+"\n" {
@@ -1628,7 +1628,7 @@ func TestUpdate_DigestPrintsForBumpedTools(t *testing.T) {
 	})
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil); err != nil {
 		t.Fatalf("runUpdate err = %v, want nil", err)
 	}
 	out := stdout.String()
@@ -1674,7 +1674,7 @@ func TestUpdate_NoDigestWhenNothingBumped(t *testing.T) {
 	installFakeClock(t, t0, t0.Add(72*time.Second))
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil); err != nil {
 		t.Fatalf("runUpdate err = %v, want nil", err)
 	}
 	want := updateStatusLine + "\n" +
@@ -1706,7 +1706,7 @@ func TestUpdate_NoDigestUnderDryRun(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, true, false, nil); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, true, nil); err != nil {
 		t.Fatalf("runUpdate --dry-run err = %v, want nil", err)
 	}
 	if strings.Contains(stdout.String(), "What changed:") {
@@ -1731,7 +1731,7 @@ func TestUpdate_DigestSubsetNamesOnlyBumped(t *testing.T) {
 	})
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, []string{"hop"}); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, []string{"hop"}); err != nil {
 		t.Fatalf("runUpdate err = %v, want nil", err)
 	}
 	out := stdout.String()
@@ -1759,7 +1759,7 @@ func TestUpdate_DigestUnavailableDegradesToCompareURL(t *testing.T) {
 	changelogServer(t, map[string]string{}) // no repos → 404 → unavailable
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil); err != nil {
 		t.Fatalf("runUpdate err = %v, want nil (fetch failure must not change exit code)", err)
 	}
 	out := stdout.String()
@@ -1790,7 +1790,7 @@ func TestUpdate_DigestMixedAvailableAndUnavailable(t *testing.T) {
 	})
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil); err != nil {
 		t.Fatalf("runUpdate err = %v, want nil", err)
 	}
 	out := stdout.String()
@@ -1837,7 +1837,7 @@ func TestUpdate_DigestNoColumnAlignmentWithInlineBodies(t *testing.T) {
 	})
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil); err != nil {
 		t.Fatalf("runUpdate err = %v, want nil", err)
 	}
 	out := stdout.String()
@@ -1946,7 +1946,7 @@ func TestUpdate_LegacyOnlyMachineSkipsHexokit(t *testing.T) {
 	installFakeClock(t, time.Unix(1000, 0), time.Unix(1000, 0))
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil); err != nil {
 		t.Fatalf("runUpdate err = %v, want nil", err)
 	}
 	calls := f.recordedCalls()
@@ -1972,7 +1972,7 @@ func TestUpdate_LegacyOnlyMachineNamedHexokitErrorsNotInstalled(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, []string{"hexokit"})
+	err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, []string{"hexokit"})
 	if !errors.Is(err, errSilent) {
 		t.Fatalf("runUpdate err = %v, want errSilent (named-but-not-installed)", err)
 	}
@@ -2006,6 +2006,13 @@ func shllOnlyInstalledFake() *fakeRunner {
 // the refresh guard keys on existence only.
 func placeAgentSkill(t *testing.T, content string) func(string) string {
 	t.Helper()
+	return envFunc(map[string]string{"HOME": placeAgentSkillHome(t, content)})
+}
+
+// placeAgentSkillHome is placeAgentSkill for cobra-driven tests, whose RunE reads
+// the real environment: it returns the temp HOME so the caller can t.Setenv it.
+func placeAgentSkillHome(t *testing.T, content string) string {
+	t.Helper()
 	home := t.TempDir()
 	path := filepath.Join(home, ".claude", "skills", skillDirName, skillFileName)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -2014,8 +2021,21 @@ func placeAgentSkill(t *testing.T, content string) func(string) string {
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatalf("write skill: %v", err)
 	}
-	return envFunc(map[string]string{"HOME": home})
+	return home
 }
+
+// refreshArgs is the argv tail of the end-of-run agent-skill refresh subprocess
+// (`shll setup agent --yes`), spelled out here rather than derived from refreshArgv
+// so these tests pin the contract instead of echoing the implementation.
+var refreshArgs = []string{setupSub, setupAgentLeaf, "--" + yesFlag}
+
+// isRefreshCall reports whether req is the end-of-run agent-skill refresh.
+func isRefreshCall(req proc.Request) bool {
+	return req.Name == shllTargetToken && slices.Equal(req.Args, refreshArgs)
+}
+
+// refreshPreviewLine is the dry-run preview line for that refresh.
+var refreshPreviewLine = fmt.Sprintf(updatePreviewSkillRefreshFmt, "shll setup agent --yes")
 
 func TestUpdate_RefreshesPlacedAgentSkills(t *testing.T) {
 	f := shllOnlyInstalledFake()
@@ -2023,13 +2043,19 @@ func TestUpdate_RefreshesPlacedAgentSkills(t *testing.T) {
 	env := placeAgentSkill(t, "# stale placement\n")
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), env, &stdout, &stderr, false, false, nil); err != nil {
+	if err := runUpdate(context.Background(), env, &stdout, &stderr, false, nil); err != nil {
 		t.Fatalf("runUpdate err = %v, want nil", err)
 	}
-	// The refresh runs as a SUBPROCESS (`shll setup agent`) — the new binary on
-	// PATH places the new bytes, never the running (old) process in-memory.
-	if !invocationsContain(f.recordedCalls(), shllTargetToken, setupSub, setupAgentLeaf) {
-		t.Fatalf("expected an `shll setup agent` refresh subprocess, calls: %+v", f.recordedCalls())
+	// The refresh runs as a SUBPROCESS — the new binary on PATH places the new
+	// bytes, never the running (old) process in-memory — and always carries --yes,
+	// with no flag passed to `shll update`: the hexokit delegation inside it must
+	// never stop an update on a confirmation.
+	if !invocationsContain(f.recordedCalls(), shllTargetToken, refreshArgs...) {
+		t.Fatalf("expected an `shll setup agent --yes` refresh subprocess, calls: %+v", f.recordedCalls())
+	}
+	// … and never the prompt-capable flag-less form.
+	if invocationsContain(f.recordedCalls(), shllTargetToken, setupSub, setupAgentLeaf) {
+		t.Fatalf("the refresh must not run without --yes, calls: %+v", f.recordedCalls())
 	}
 	if !strings.Contains(stdout.String(), agentSkillRefreshHeader) {
 		t.Errorf("stdout must carry the refresh header %q, got:\n%s", agentSkillRefreshHeader, stdout.String())
@@ -2048,11 +2074,13 @@ func TestUpdate_NoPlacementSkipsRefresh(t *testing.T) {
 	env := envFunc(map[string]string{"HOME": t.TempDir()})
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), env, &stdout, &stderr, false, false, nil); err != nil {
+	if err := runUpdate(context.Background(), env, &stdout, &stderr, false, nil); err != nil {
 		t.Fatalf("runUpdate err = %v, want nil", err)
 	}
-	if invocationsContain(f.recordedCalls(), shllTargetToken, setupSub, setupAgentLeaf) {
-		t.Fatal("no prior placement → no unsolicited `shll setup agent` run")
+	for _, c := range f.recordedCalls() {
+		if c.Name == shllTargetToken {
+			t.Fatalf("no prior placement → no unsolicited `shll setup agent` run, got: %s %v", c.Name, c.Args)
+		}
 	}
 	if strings.Contains(stdout.String(), agentSkillRefreshHeader) {
 		t.Errorf("no placement → no refresh header, got:\n%s", stdout.String())
@@ -2065,16 +2093,20 @@ func TestUpdate_DryRunPreviewsSkillRefresh(t *testing.T) {
 	env := placeAgentSkill(t, "# stale placement\n")
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), env, &stdout, &stderr, true, false, nil); err != nil {
+	if err := runUpdate(context.Background(), env, &stdout, &stderr, true, nil); err != nil {
 		t.Fatalf("runUpdate --dry-run err = %v, want nil", err)
 	}
-	// The preview mirrors the live path's placement guard (principle №5)…
-	if !strings.Contains(stdout.String(), fmt.Sprintf(updatePreviewSkillRefreshFmt, "shll setup agent")) {
-		t.Errorf("dry-run with a placement must preview the refresh, got:\n%s", stdout.String())
+	// The preview mirrors the live path's placement guard (principle №5) and
+	// renders the SAME argv the live refresh runs (refreshArgv is the single
+	// source of truth) — `shll setup agent --yes`, with no flag passed…
+	if !strings.Contains(stdout.String(), refreshPreviewLine+"\n") {
+		t.Errorf("dry-run with a placement must preview %q, got:\n%s", refreshPreviewLine, stdout.String())
 	}
 	// … without running it.
-	if invocationsContain(f.recordedCalls(), shllTargetToken, setupSub, setupAgentLeaf) {
-		t.Fatal("dry-run must not spawn the `shll setup agent` refresh")
+	for _, c := range f.recordedCalls() {
+		if c.Name == shllTargetToken {
+			t.Fatalf("dry-run must not spawn the refresh, got: %s %v", c.Name, c.Args)
+		}
 	}
 }
 
@@ -2084,10 +2116,10 @@ func TestUpdate_DryRunNoPlacementOmitsRefreshLine(t *testing.T) {
 	env := envFunc(map[string]string{"HOME": t.TempDir()})
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), env, &stdout, &stderr, true, false, nil); err != nil {
+	if err := runUpdate(context.Background(), env, &stdout, &stderr, true, nil); err != nil {
 		t.Fatalf("runUpdate --dry-run err = %v, want nil", err)
 	}
-	if strings.Contains(stdout.String(), fmt.Sprintf(updatePreviewSkillRefreshFmt, "shll setup agent")) {
+	if strings.Contains(stdout.String(), refreshPreviewLine) {
 		t.Errorf("dry-run without a placement must not preview the refresh, got:\n%s", stdout.String())
 	}
 }
@@ -2096,7 +2128,7 @@ func TestUpdate_RefreshFailureWarnsAndContinues(t *testing.T) {
 	f := shllOnlyInstalledFake()
 	base := f.respond
 	f.respond = func(req proc.Request) proc.Result {
-		if req.Name == shllTargetToken && len(req.Args) == 2 && req.Args[0] == setupSub && req.Args[1] == setupAgentLeaf {
+		if isRefreshCall(req) {
 			return proc.Result{ExitCode: 2} // child ran and failed; RunForeground → (2, nil)
 		}
 		return base(req)
@@ -2106,7 +2138,7 @@ func TestUpdate_RefreshFailureWarnsAndContinues(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 	// Best-effort adjunct: a failed refresh never fails the update run.
-	if err := runUpdate(context.Background(), env, &stdout, &stderr, false, false, nil); err != nil {
+	if err := runUpdate(context.Background(), env, &stdout, &stderr, false, nil); err != nil {
 		t.Fatalf("a failed refresh must not fail the update, err = %v", err)
 	}
 	if want := "agent skill refresh exited 2 (continuing)"; !strings.Contains(stderr.String(), want) {
@@ -2127,7 +2159,7 @@ func TestUpdate_RefreshShllNotOnPathSkipsSilently(t *testing.T) {
 	env := placeAgentSkill(t, "# stale placement\n")
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), env, &stdout, &stderr, false, false, nil); err != nil {
+	if err := runUpdate(context.Background(), env, &stdout, &stderr, false, nil); err != nil {
 		t.Fatalf("runUpdate err = %v, want nil", err)
 	}
 	if strings.Contains(stderr.String(), "agent skill refresh") {
@@ -2218,7 +2250,7 @@ func TestUpdate_DelegationUnlinkedKegSelfHeal(t *testing.T) {
 	installFakeClock(t, time.Unix(1000, 0), time.Unix(1000, 0))
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, []string{"hexokit"}); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, []string{"hexokit"}); err != nil {
 		t.Fatalf("runUpdate err = %v, want nil (self-heal should rescue the run)", err)
 	}
 	calls := f.recordedCalls()
@@ -2264,7 +2296,7 @@ func TestUpdate_DelegationUnlinkedKegLinkFails(t *testing.T) {
 	installFakeClock(t, time.Unix(1000, 0), time.Unix(1000, 0))
 
 	var stdout, stderr bytes.Buffer
-	err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, []string{"hexokit"})
+	err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, []string{"hexokit"})
 	if err != nil {
 		t.Fatalf("runUpdate err = %v, want nil (the brew fallback should rescue the run)", err)
 	}
@@ -2302,7 +2334,7 @@ func TestUpdate_DelegatedFailureBrewFallbackRescues(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil); err != nil {
 		t.Fatalf("runUpdate err = %v, want nil (the fallback should rescue the run)", err)
 	}
 	calls := f.recordedCalls()
@@ -2348,7 +2380,7 @@ func TestUpdate_DelegatedFailureFallbackAlsoFails(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil)
+	err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil)
 	if !errors.Is(err, errSilent) {
 		t.Fatalf("runUpdate err = %v, want errSilent (a failed fallback must not mask the failure)", err)
 	}
@@ -2401,7 +2433,7 @@ func TestUpdate_NoArgvFailureNoDoubleBrewUpgrade(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil)
+	err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil)
 	if !errors.Is(err, errSilent) {
 		t.Fatalf("runUpdate err = %v, want errSilent", err)
 	}
@@ -2413,28 +2445,89 @@ func TestUpdate_NoArgvFailureNoDoubleBrewUpgrade(t *testing.T) {
 	}
 }
 
-// --- --yes threading into the agent-skill refresh (R3/R4/R5) ------------------
+// --- --yes on `shll update` is an accepted no-op (change dk79) -----------------
 
-func TestUpdate_YesThreadsIntoRefresh(t *testing.T) {
-	f := shllOnlyInstalledFake()
-	installFakeRunner(t, f)
-	env := placeAgentSkill(t, "# stale placement\n")
+// runUpdateCmd drives `shll update` through its cobra command (the only place the
+// --yes flag exists now that runUpdate takes no yes parameter). RunE reads the real
+// environment, so HOME is pointed at home for the placement probe.
+func runUpdateCmd(t *testing.T, home string, argv ...string) (stdout, stderr string, err error) {
+	t.Helper()
+	t.Setenv("HOME", home)
+	cmd := newUpdateCmd()
+	var outBuf, errBuf bytes.Buffer
+	cmd.SetOut(&outBuf)
+	cmd.SetErr(&errBuf)
+	cmd.SetArgs(argv)
+	err = cmd.Execute()
+	return outBuf.String(), errBuf.String(), err
+}
 
-	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), env, &stdout, &stderr, false, true /*yes*/, nil); err != nil {
-		t.Fatalf("runUpdate err = %v, want nil", err)
+func TestUpdate_YesFlagAcceptedAndInert(t *testing.T) {
+	// HexoKit's dashboard runs `shll update --yes`: both spellings must still
+	// parse, and must change nothing — the flag-less run already refreshes with
+	// --yes, so every form spawns the identical set of calls.
+	run := func(t *testing.T, argv ...string) (calls []proc.Request, stdout string) {
+		t.Helper()
+		f := shllOnlyInstalledFake()
+		installFakeRunner(t, f)
+		stdout, stderr, err := runUpdateCmd(t, placeAgentSkillHome(t, "# stale placement\n"), argv...)
+		if err != nil {
+			t.Fatalf("shll update %v err = %v; stderr=%q", argv, err, stderr)
+		}
+		return f.recordedCalls(), stdout
 	}
-	// The refresh subprocess carries the forwarded flag — and ONLY then does
-	// the refresh forward it onward to the run-kit delegation.
-	if !invocationsContain(f.recordedCalls(), shllTargetToken, setupSub, setupAgentLeaf, "--"+yesFlag) {
-		t.Fatalf("expected an `shll setup agent --yes` refresh subprocess, calls: %+v", f.recordedCalls())
+	argvOf := func(calls []proc.Request) []string {
+		out := make([]string, 0, len(calls))
+		for _, c := range calls {
+			out = append(out, argvString(append([]string{c.Name}, c.Args...)...))
+		}
+		slices.Sort(out) // the roster probes run concurrently — order is not contractual
+		return out
+	}
+
+	baseline, _ := run(t)
+	if !invocationsContain(baseline, shllTargetToken, refreshArgs...) {
+		t.Fatalf("flag-less run must refresh with `shll setup agent --yes`, calls: %+v", baseline)
+	}
+	for _, flag := range []string{"--" + yesFlag, "-" + yesFlagShorthand} {
+		t.Run(flag, func(t *testing.T) {
+			calls, _ := run(t, flag)
+			if got, want := argvOf(calls), argvOf(baseline); !slices.Equal(got, want) {
+				t.Errorf("`shll update %s` calls = %v, want the flag-less set %v", flag, got, want)
+			}
+		})
 	}
 }
 
-func TestUpdate_YesLeavesToolArgvsUntouched(t *testing.T) {
-	// run-kit is installed and advertises --skip-brew-update; --yes must not leak
-	// into the delegated per-tool update argv (its only consumption point is the
-	// end-of-run agent-skill refresh, which the missing placement suppresses here).
+func TestUpdate_DryRunYesMatchesDryRun(t *testing.T) {
+	run := func(t *testing.T, argv ...string) string {
+		t.Helper()
+		f := shllOnlyInstalledFake()
+		installFakeRunner(t, f)
+		stdout, stderr, err := runUpdateCmd(t, placeAgentSkillHome(t, "# stale placement\n"), argv...)
+		if err != nil {
+			t.Fatalf("shll update %v err = %v; stderr=%q", argv, err, stderr)
+		}
+		for _, c := range f.recordedCalls() {
+			if c.Name == shllTargetToken {
+				t.Fatalf("dry-run must not spawn the refresh, got: %s %v", c.Name, c.Args)
+			}
+		}
+		return stdout
+	}
+	plain := run(t, "--"+dryRunFlag)
+	if !strings.Contains(plain, refreshPreviewLine+"\n") {
+		t.Fatalf("dry-run must preview %q, got:\n%s", refreshPreviewLine, plain)
+	}
+	if withYes := run(t, "--"+dryRunFlag, "--"+yesFlag); withYes != plain {
+		t.Errorf("--dry-run --yes output differs from --dry-run:\n--- with --yes\n%s\n--- without\n%s", withYes, plain)
+	}
+}
+
+func TestUpdate_YesNeverLeaksIntoToolArgvs(t *testing.T) {
+	// hexokit is installed and advertises --skip-brew-update, and a placement
+	// exists so the refresh DOES run with --yes — which must stay confined to the
+	// refresh: the per-tool delegated update argv is fixed by the update standard.
 	base := installedOnly(formulaPrefix + "hexokit")
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
 		if req.Name == "hexokit" && isUpdateHelpProbe(req) {
@@ -2443,44 +2536,26 @@ func TestUpdate_YesLeavesToolArgvsUntouched(t *testing.T) {
 		return base(req)
 	}}
 	installFakeRunner(t, f)
-	env := envFunc(map[string]string{"HOME": t.TempDir()}) // no placement → no refresh
+	env := placeAgentSkill(t, "# stale placement\n")
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), env, &stdout, &stderr, false, true /*yes*/, nil); err != nil {
+	if err := runUpdate(context.Background(), env, &stdout, &stderr, false, nil); err != nil {
 		t.Fatalf("runUpdate err = %v, want nil", err)
 	}
 	calls := f.recordedCalls()
 	if !invocationsContain(calls, "hexokit", "update", skipBrewUpdateFlag) {
 		t.Fatalf("expected the unchanged `hexokit update %s` argv, calls: %+v", skipBrewUpdateFlag, calls)
 	}
+	if !invocationsContain(calls, shllTargetToken, refreshArgs...) {
+		t.Fatalf("expected the `shll setup agent --yes` refresh, calls: %+v", calls)
+	}
 	for _, c := range calls {
-		if c.Name != shllTargetToken {
-			for _, a := range c.Args {
-				if a == "--"+yesFlag {
-					t.Fatalf("--yes leaked into a non-refresh argv: %s %v", c.Name, c.Args)
-				}
-			}
+		if isRefreshCall(c) {
+			continue
 		}
-	}
-}
-
-func TestUpdate_DryRunPreviewsYesRefresh(t *testing.T) {
-	f := shllOnlyInstalledFake()
-	installFakeRunner(t, f)
-	env := placeAgentSkill(t, "# stale placement\n")
-
-	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), env, &stdout, &stderr, true /*dry-run*/, true /*yes*/, nil); err != nil {
-		t.Fatalf("runUpdate --dry-run --yes err = %v, want nil", err)
-	}
-	// The preview renders the SAME argv the live refresh would run (refreshArgv is
-	// the single source of truth) — with the flag, that is `shll setup agent --yes`.
-	want := fmt.Sprintf(updatePreviewSkillRefreshFmt, "shll setup agent --"+yesFlag)
-	if !strings.Contains(stdout.String(), want) {
-		t.Errorf("dry-run --yes must preview %q, got:\n%s", want, stdout.String())
-	}
-	if invocationsContain(f.recordedCalls(), shllTargetToken, setupSub, setupAgentLeaf, "--"+yesFlag) {
-		t.Fatal("dry-run must not spawn the `shll setup agent --yes` refresh")
+		if slices.Contains(c.Args, "--"+yesFlag) {
+			t.Fatalf("--yes leaked into a non-refresh argv: %s %v", c.Name, c.Args)
+		}
 	}
 }
 
@@ -2496,8 +2571,14 @@ func TestUpdate_YesFlagWiredThroughCobra(t *testing.T) {
 	if fl.Usage != updateYesUsage {
 		t.Errorf("--yes usage = %q, want the update-specific string %q", fl.Usage, updateYesUsage)
 	}
+	// The flag is inert but stays a documented part of the surface: visible in
+	// help, and not deprecated (cobra would print a deprecation line on every
+	// dashboard-triggered run).
+	if fl.Hidden || fl.Deprecated != "" {
+		t.Errorf("--yes must stay visible and undeprecated, got Hidden=%v Deprecated=%q", fl.Hidden, fl.Deprecated)
+	}
 	// The --skip-brew-update literal in update's help is a frozen textual contract
-	// (probed by substring) — the new flag must not have displaced it.
+	// (probed by substring) — the --yes wording must not have displaced it.
 	if !strings.Contains(cmd.Long, skipBrewUpdateFlag) {
 		t.Errorf("update Long help lost the literal %q", skipBrewUpdateFlag)
 	}
@@ -2534,7 +2615,7 @@ func TestUpdate_ProgressEmissionOrder_Success(t *testing.T) {
 	installFakeRunner(t, onlyShllInstalledRunner(0))
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil); err != nil {
 		t.Fatalf("runUpdate err = %v, want nil", err)
 	}
 	want := "\x1b]9;4;3;0\x07" + "\x1b]9;4;1;0\x07" + "\x1b]9;4;1;100\x07" + "\x1b]9;4;0;0\x07"
@@ -2551,7 +2632,7 @@ func TestUpdate_ProgressErrorPulseAndErrorTail(t *testing.T) {
 	installFakeRunner(t, onlyShllInstalledRunner(1))
 
 	var stdout, stderr bytes.Buffer
-	err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil)
+	err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil)
 	if !errors.Is(err, errSilent) {
 		t.Fatalf("runUpdate err = %v, want errSilent", err)
 	}
@@ -2575,7 +2656,7 @@ func TestUpdate_ProgressRemoveOnBrewUpdateFailure(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil)
+	err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil)
 	if !errors.Is(err, errSilent) {
 		t.Fatalf("runUpdate err = %v, want errSilent", err)
 	}
@@ -2598,7 +2679,7 @@ func TestUpdate_ProgressSilentOnNonWritePaths(t *testing.T) {
 	t.Run("dry-run", func(t *testing.T) {
 		installFakeRunner(t, onlyShllInstalledRunner(0))
 		var stdout, stderr bytes.Buffer
-		if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, true, false, nil); err != nil {
+		if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, true, nil); err != nil {
 			t.Fatalf("runUpdate err = %v, want nil", err)
 		}
 		if strings.Contains(stderr.String(), oscProgressMarker) {
@@ -2614,7 +2695,7 @@ func TestUpdate_ProgressSilentOnNonWritePaths(t *testing.T) {
 			return proc.Result{}
 		}})
 		var stdout, stderr bytes.Buffer
-		if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, false, nil); err != nil {
+		if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil); err != nil {
 			t.Fatalf("runUpdate err = %v, want nil", err)
 		}
 		if strings.Contains(stderr.String(), oscProgressMarker) {
@@ -2626,20 +2707,20 @@ func TestUpdate_ProgressSilentOnNonWritePaths(t *testing.T) {
 // --- agent-refresh transport (change yud0) ------------------------------------
 
 func TestUpdate_RefreshSubprocessKeepsForegroundTransport(t *testing.T) {
-	// Design Decision 2: the end-of-run agent-skill refresh keeps RunForeground
-	// (inherited stdin) — its run-kit delegation may
-	// legitimately confirm interactively when --yes is absent.
+	// The end-of-run agent-skill refresh keeps RunForeground (inherited stdio):
+	// it always carries --yes, so nothing in it prompts, but it stays outside the
+	// null-stdin streamed transport the write-phase children use.
 	f := shllOnlyInstalledFake()
 	installFakeRunner(t, f)
 	env := placeAgentSkill(t, "# stale placement\n")
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), env, &stdout, &stderr, false, false, nil); err != nil {
+	if err := runUpdate(context.Background(), env, &stdout, &stderr, false, nil); err != nil {
 		t.Fatalf("runUpdate err = %v, want nil", err)
 	}
 	refreshForeground := false
 	for _, c := range f.recordedCalls() {
-		if c.Name == shllTargetToken && len(c.Args) == 2 && c.Args[0] == setupSub && c.Args[1] == setupAgentLeaf {
+		if isRefreshCall(c) {
 			if c.Transport != proc.TransportForeground {
 				t.Fatalf("refresh transport = %v, want TransportForeground (inherited stdin)", c.Transport)
 			}
@@ -2647,6 +2728,6 @@ func TestUpdate_RefreshSubprocessKeepsForegroundTransport(t *testing.T) {
 		}
 	}
 	if !refreshForeground {
-		t.Fatalf("expected the `shll setup agent` refresh subprocess, calls: %+v", f.recordedCalls())
+		t.Fatalf("expected the `shll setup agent --yes` refresh subprocess, calls: %+v", f.recordedCalls())
 	}
 }

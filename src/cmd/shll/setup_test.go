@@ -286,11 +286,10 @@ func TestSetup_FlagSurfaceParity(t *testing.T) {
 // --- refreshArgv (the update self-refresh) --------------------------------------
 
 func TestRefreshArgv_NewSpelling(t *testing.T) {
-	if got, want := refreshArgv(false), []string{shllTargetToken, setupSub, setupAgentLeaf}; !slices.Equal(got, want) {
-		t.Errorf("refreshArgv(false) = %v, want %v", got, want)
-	}
-	if got, want := refreshArgv(true), []string{shllTargetToken, setupSub, setupAgentLeaf, "--" + yesFlag}; !slices.Equal(got, want) {
-		t.Errorf("refreshArgv(true) = %v, want %v", got, want)
+	// --yes is unconditional: `shll update` must never stop on the hexokit
+	// delegation's confirmation, so there is no flag-less refresh argv to ask for.
+	if got, want := refreshArgv(), []string{shllTargetToken, setupSub, setupAgentLeaf, "--" + yesFlag}; !slices.Equal(got, want) {
+		t.Errorf("refreshArgv() = %v, want %v", got, want)
 	}
 }
 

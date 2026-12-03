@@ -515,15 +515,16 @@ const agentSkillRefreshHeader = "Refreshing placed agent skills (shll setup agen
 // still surfaces staleness), and any other failure warns and continues without
 // affecting the update's exit code — the tool upgrades are the run's core work.
 //
-// yes threads `shll update --yes` through to the subprocess (`shll setup agent --yes`),
-// which in turn forwards it to the hexokit delegation — the explicit consent chain
-// that keeps an unattended `shll update` from hanging on hexokit's hook prompt.
-func refreshPlacedAgentSkills(ctx context.Context, env func(string) string, yes bool, stdout, stderr io.Writer) {
+// The subprocess always carries --yes (see refreshArgv), which `shll setup agent`
+// forwards to the hexokit delegation — so hexokit's hook-wiring prompt never fires
+// and an update runs to completion without asking anything. The placement gate
+// above is the consent: the user already opted in to agent wiring on this machine.
+func refreshPlacedAgentSkills(ctx context.Context, env func(string) string, stdout, stderr io.Writer) {
 	if placed, _ := agentSkillPlacementState(env); !placed {
 		return
 	}
 	fmt.Fprintf(stdout, "\n%s\n", agentSkillRefreshHeader)
-	argv := refreshArgv(yes)
+	argv := refreshArgv()
 	code, err := proc.RunForeground(ctx, argv[0], argv[1:]...)
 	if errors.Is(err, proc.ErrNotFound) {
 		return // shll not on PATH (dev build) — skip silently.
@@ -538,18 +539,18 @@ func refreshPlacedAgentSkills(ctx context.Context, env func(string) string, yes 
 }
 
 // refreshArgv is the exact argv the end-of-run agent-skill refresh runs
-// (`shll setup agent [--yes]`) — the single source of truth shared by the live
+// (`shll setup agent --yes`) — the single source of truth shared by the live
 // subprocess above and `shll update`'s dry-run preview line, so the preview can
 // never drift from what the run would do (mirrors update.go's upgradeArgv pattern).
+//
+// --yes is unconditional: an update must run to completion without a prompt
+// (docs/site/standards/update.md § Prompt-free, unconditionally), so the refresh
+// never leaves hexokit's hook-wiring confirmation to an attended terminal.
 //
 // Compat note: this spelling flip is exactly why the hidden `shll agent-setup`
 // top-level command must survive one release cycle — an OLD running binary's
 // refreshArgv composes `shll agent-setup [--yes]` and executes it against the
 // NEW binary on PATH after the brew self-upgrade.
-func refreshArgv(yes bool) []string {
-	argv := []string{shllTargetToken, setupSub, setupAgentLeaf}
-	if yes {
-		argv = append(argv, "--"+yesFlag)
-	}
-	return argv
+func refreshArgv() []string {
+	return []string{shllTargetToken, setupSub, setupAgentLeaf, "--" + yesFlag}
 }

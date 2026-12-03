@@ -18,7 +18,7 @@ For a single tool's own operations (`wt` worktrees, `hop` jumping, `fab` workflo
 One line each, keyed to the subcommand:
 
 - `shll install` — install or repair the whole roster. Trust and install missing brew formulas, delegate the desktop app to `rk desktop install`, and run shell and agent setup. `--dry-run` previews and `--no-trust` skips trust.
-- `shll update [tool...]` — refresh Homebrew metadata, trust shll's formula and its tap dependencies as needed before self-upgrading, then delegate updates to installed tools. Reruns `shll setup agent` when a placement exists. `--dry-run` previews.
+- `shll update [tool...]` — refresh Homebrew metadata, trust shll's formula and its tap dependencies as needed before self-upgrading, then delegate updates to installed tools. Reruns `shll setup agent --yes` when a placement exists, so an update never prompts. `--dry-run` previews.
 - `shll check-updates` — read-only "is anything outdated?" check: installed vs latest for shll + every tool. `--source released` (default, hexokit.com versions manifest with notify policy) or `--source github` (release tags); `--json` for the machine contract. Never updates.
 - `shll uninstall` — remove the Homebrew-managed suite, including brew-managed shll, in one command. Requires confirmation or `--yes`. `--dry-run` previews. Quit the desktop app before removing it. On Linux, run `rk desktop uninstall` before removing the suite. On macOS, move `HexoKit.app` to the Trash.
 - `shll changelog [tool[@old..new]...]` — GitHub release notes; no range = installed→latest ("what would an update bring?").
