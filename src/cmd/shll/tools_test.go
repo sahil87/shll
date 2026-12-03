@@ -396,8 +396,7 @@ func TestResolveTargets_GigIsValidTarget(t *testing.T) {
 	}
 }
 
-// TestLongHelp_RosterListsIncludeGig pins every hand-written roster and
-// valid-target list in the install/update/uninstall Long help (change bs53):
+// TestLongHelp_RosterListsIncludeGig pins every roster and valid-target list in the install/update/uninstall Long help (change bs53):
 // each names gig between fab-kit and wt. Whitespace is collapsed first because
 // the lists wrap across lines.
 func TestLongHelp_RosterListsIncludeGig(t *testing.T) {
@@ -411,7 +410,7 @@ func TestLongHelp_RosterListsIncludeGig(t *testing.T) {
 			"(`hexokit`, `rk-desktop`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`)",
 		}},
 		{"update", newUpdateCmd().Long, []string{
-			"(valid targets: shll, hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop;",
+			"Valid targets are shll, hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop.",
 		}},
 		{"uninstall", newUninstallCmd().Long, []string{
 			"(`hexokit`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`)",

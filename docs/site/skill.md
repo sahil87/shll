@@ -18,7 +18,7 @@ For a single tool's own operations (`wt` worktrees, `hop` jumping, `fab` workflo
 One line each, keyed to the subcommand:
 
 - `shll install` — install or repair the whole roster. Trust and install missing brew formulas, delegate the desktop app to `rk desktop install`, and run shell and agent setup. `--dry-run` previews and `--no-trust` skips trust.
-- `shll update [tool...]` — refresh Homebrew metadata, trust shll's formula and its tap dependencies as needed before self-upgrading, then delegate updates to installed tools. Reruns `shll setup agent --yes` when a placement exists, so an update never prompts. `--dry-run` previews.
+- `shll update [tool...]` — refresh Homebrew metadata, self-upgrade brew-managed shll, install missing tools, and delegate updates for tools already present. Reruns `shll setup agent --yes` when a placement exists, so an update never prompts. `--dry-run` previews.
 - `shll check-updates` — read-only "is anything outdated?" check: installed vs latest for shll + every tool. `--source released` (default, hexokit.com versions manifest with notify policy) or `--source github` (release tags); `--json` for the machine contract. Never updates.
 - `shll uninstall` — remove the Homebrew-managed suite, including brew-managed shll, in one command. Requires confirmation or `--yes`. `--dry-run` previews. Quit the desktop app before removing it. On Linux, run `rk desktop uninstall` before removing the suite. On macOS, move `HexoKit.app` to the Trash.
 - `shll changelog [tool[@old..new]...]` — GitHub release notes; no range = installed→latest ("what would an update bring?").
@@ -37,7 +37,7 @@ One line each, keyed to the subcommand:
 - shll shells out to each tool's own CLI — it has no per-tool logic of its own. `shll update` calls `<tool> update`; `shll shell-init` concatenates `<tool> shell-init`; `shll skill <tool>` passes through `<tool> skill` byte-for-byte.
 - shll shells out to `brew` for install/upgrade/trust, and to the public GitHub API (unauthenticated) for changelog notes.
 - `shll setup agent` delegates HexoKit's hook wiring to `hexokit agent setup`; the per-tool CLIs keep working standalone.
-- A whole-roster update skips missing tools. Run `shll install` to repair the suite.
+- Update rechecks for missing tools after the self-upgrade and installs any still absent. rk-desktop uses the same platform and prerequisite checks as `shll install`.
 
 ## Output & exit-code contracts
 
@@ -50,6 +50,6 @@ One line each, keyed to the subcommand:
 ## Gotchas
 
 - **Two-step skill discovery.** `shll skill` alone is a *glossary* (one line per tool), not a dump of every bundle — call `shll skill <tool>` for the tool you actually need. Loading all bundles at once wastes context. A large-scope tool's core bundle lists topic pages; enumerate them with `shll skill <tool> topics` (one name per line, empty when the tool ships none) and reach one with `shll skill <tool> <topic>` (e.g. `shll skill rk display`), which fails with the tool's own unknown-topic error (its exit code and stderr propagated) when the topic is wrong.
-- **`shll skill <tool>` needs the tool installed and recent.** A tool not on PATH prints a one-line notice to stderr and exits 1 — run `shll install` (a whole-roster `shll update` skips missing tools). A tool whose installed version predates its `skill` subcommand does the same — run `shll update <tool>`.
+- **`shll skill <tool>` needs the tool installed and recent.** A missing tool or a version that predates its `skill` subcommand prints a one-line notice to stderr and exits 1. Run `shll update <tool>` to install or upgrade it.
 - **Homebrew ≥ 6.0.4 with tap trust.** The bootstrap records trust for shll and its tap dependencies. `shll install` trusts each missing formula before installing it.
 - **shll is stateless.** Every invocation re-derives facts (installed versions, latest releases) live — there is no cache to clear or config to seed.

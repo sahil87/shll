@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -86,6 +89,16 @@ func invocationsContain(calls []proc.Request, name string, args ...string) bool 
 	return false
 }
 
+func updateWrites(calls []proc.Request) []string {
+	var writes []string
+	for _, req := range calls {
+		if req.Transport == proc.TransportStreamTail || req.Transport == proc.TransportForeground {
+			writes = append(writes, argvString(req.Name, argvString(req.Args...)))
+		}
+	}
+	return writes
+}
+
 func TestUpdate_ShllFormulaDependencyTrust(t *testing.T) {
 	const info = `{"formulae":[{"dependencies":["gcc","sahil87/tap/future"]}]}`
 	const partialTrust = `{"formulae":["sahil87/tap/shll"]}`
@@ -137,6 +150,7 @@ func TestUpdate_ShllFormulaDependencyTrust(t *testing.T) {
 					if !tt.devBuild {
 						return proc.Result{Stdout: []byte("shll 1.0.0\n")}
 					}
+					return proc.Result{Err: proc.ErrNotFound}
 				case "brew list --formula --versions sahil87/tap/hop", "hop update":
 					return proc.Result{}
 				case capability:
@@ -156,7 +170,7 @@ func TestUpdate_ShllFormulaDependencyTrust(t *testing.T) {
 				case trustFuture:
 					return proc.Result{ExitCode: tt.trustExit}
 				}
-				return proc.Result{Err: proc.ErrNotFound}
+				return allInstalledResponder()(req)
 			}}
 			installFakeRunner(t, f)
 			var stdout, stderr bytes.Buffer
@@ -184,7 +198,7 @@ func TestUpdate_ShllFormulaDependencyTrust(t *testing.T) {
 			}
 			if tt.dryRun {
 				out := stdout.String()
-				if !strings.Contains(out, "Would update 2 tools") || !strings.Contains(out, "  shll (self)  "+tt.wantPreviewTrust+"\n  shll (self)  "+upgrade+"\n") {
+				if !strings.Contains(out, "Would update 9 tools") || !strings.Contains(out, "  shll (self)  "+tt.wantPreviewTrust+"\n  shll (self)  "+upgrade+"\n") {
 					t.Errorf("preview should show the trust row first and count tools, got:\n%s", out)
 				}
 				if tt.wantPreviewNote != strings.Contains(out, "Dependency trust will be resolved at run time.") {
@@ -226,30 +240,32 @@ func TestUpdate_BrewMissing(t *testing.T) {
 }
 
 func TestUpdate_NoToolsInstalled(t *testing.T) {
+	base := installedOnly()
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
-		switch {
-		case req.Name == brewBinary && len(req.Args) > 0 && req.Args[0] == "--version":
-			return proc.Result{Stdout: []byte("Homebrew 4.0\n")}
-		case req.Name == brewBinary && len(req.Args) > 0 && req.Args[0] == "list":
-			// Always exit non-zero — nothing installed.
-			return proc.Result{Err: errors.New("not installed")}
+		if isRkDesktopProbe(req) {
+			return proc.Result{Err: proc.ErrNotFound}
 		}
-		return proc.Result{}
+		return base(req)
 	}}
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
 	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil); err != nil {
-		t.Fatalf("runUpdate err = %v, want nil", err)
+		t.Fatalf("runUpdate: %v, stderr = %q", err, &stderr)
 	}
-	// The status line prints first (unconditionally, before the short-circuit),
-	// then the nothing-to-do message.
-	wantOut := updateStatusLine + "\nNo shll tools installed.\n"
-	if got := stdout.String(); got != wantOut {
-		t.Fatalf("stdout = %q, want %q", got, wantOut)
+	want := []string{"brew update --quiet"}
+	for _, formula := range brewFormulas() {
+		want = append(want, "brew install "+formula)
 	}
-	if invocationsContain(f.recordedCalls(), brewBinary, "update", "--quiet") {
-		t.Fatal("brew update --quiet should NOT be invoked when nothing is installed")
+	if got := updateWrites(f.recordedCalls()); !slices.Equal(got, want) {
+		t.Fatalf("writes = %v, want %v", got, want)
+	}
+	out := stdout.String()
+	if !strings.Contains(out, "note: rk-desktop skipped — prerequisite unavailable") ||
+		!strings.Contains(out, "==> [1/7] hexokit") ||
+		!strings.Contains(out, "Done — 7 of 7 tools succeeded") ||
+		strings.Contains(out, noToolsInstalledMsg) {
+		t.Fatalf("stdout did not report the repair and prerequisite skip:\n%s", out)
 	}
 }
 
@@ -424,9 +440,7 @@ func TestUpdate_SelfUpgradePinsTapMetadata(t *testing.T) {
 }
 
 func TestUpdate_OnlyShllInstalled(t *testing.T) {
-	// shll itself installed via brew, but no roster tools installed. shll
-	// update must still self-upgrade and exit 0 — the previous "No shll
-	// tools installed." short-circuit no longer fires when shll is brewed.
+	// A brew-managed shll self-upgrades before a missing roster is installed.
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
 		if req.Name == brewBinary && len(req.Args) >= 4 && req.Args[0] == "list" {
 			if req.Args[3] == shllFormula {
@@ -452,7 +466,15 @@ func TestUpdate_OnlyShllInstalled(t *testing.T) {
 	if !invocationsContain(calls, brewBinary, "upgrade", shllFormula) {
 		t.Fatal("expected brew upgrade for shll itself")
 	}
-	// No roster upgrades — neither brew upgrade nor delegated `<tool> update`.
+	// Every roster tool is installed, with no delegated update for a fresh install.
+	wantWrites := []string{"brew update --quiet", "brew upgrade " + shllFormula}
+	for _, formula := range brewFormulas() {
+		wantWrites = append(wantWrites, "brew install "+formula)
+	}
+	wantWrites = append(wantWrites, "rk desktop install")
+	if got := updateWrites(calls); !slices.Equal(got, wantWrites) {
+		t.Fatalf("writes = %v, want %v", got, wantWrites)
+	}
 	for _, tool := range Roster {
 		if tool.brewManaged() && invocationsContain(calls, brewBinary, "upgrade", tool.Formula) {
 			t.Errorf("brew upgrade for uninstalled %s should NOT run", tool.Formula)
@@ -463,6 +485,74 @@ func TestUpdate_OnlyShllInstalled(t *testing.T) {
 	}
 	if strings.Contains(stdout.String(), "No shll tools installed") {
 		t.Errorf("short-circuit message should NOT print when shll itself is brewed, got %q", stdout.String())
+	}
+}
+
+func TestUpdate_ReprobesAfterSelfUpgrade(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		selfExit   int
+		dependency bool
+	}{
+		{name: "self-upgrade pulls in gig", dependency: true},
+		{name: "current shll still repairs gig"},
+		{name: "failed self-upgrade still repairs gig", selfExit: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				t.Errorf("an install must not request release notes: %s", r.URL)
+				w.WriteHeader(http.StatusNotFound)
+			}))
+			t.Cleanup(server.Close)
+			t.Cleanup(changelog.SetTransportForTest(server.URL, server.Client()))
+
+			base := installedOnly(shllFormula, formulaPrefix+"hop")
+			gigInstalled := false
+			f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+				if req.Name != brewBinary {
+					return base(req)
+				}
+				switch argvString(req.Args...) {
+				case "upgrade " + shllFormula:
+					gigInstalled = tc.dependency
+					return proc.Result{ExitCode: tc.selfExit}
+				case "install " + formulaPrefix + "gig":
+					gigInstalled = true
+				case "list --formula --versions " + formulaPrefix + "gig":
+					if gigInstalled {
+						return proc.Result{Stdout: []byte("gig 0.2.0\n")}
+					}
+				}
+				return base(req)
+			}}
+			installFakeRunner(t, f)
+			var stdout, stderr bytes.Buffer
+			err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, []string{"gig", "shll", "hop"})
+			if tc.selfExit == 0 && err != nil || tc.selfExit != 0 && !errors.Is(err, errSilent) {
+				t.Fatalf("runUpdate = %v, self exit = %d, stderr = %q", err, tc.selfExit, &stderr)
+			}
+
+			calls := f.recordedCalls()
+			want := []string{"brew update --quiet", "brew upgrade " + shllFormula}
+			if !tc.dependency {
+				want = append(want, "brew install "+formulaPrefix+"gig")
+			}
+			want = append(want, "hop update")
+			if got := updateWrites(calls); !slices.Equal(got, want) {
+				t.Fatalf("writes = %v, want %v", got, want)
+			}
+			if invocationsContain(calls, "gig", "update", "--help") {
+				t.Fatal("fresh installs must not get an update capability probe")
+			}
+			out := stdout.String()
+			if !strings.Contains(out, "==> [2/3] gig\n") || !strings.Contains(out, "==> [3/3] hop\n") ||
+				!strings.Contains(out, "What changed:\n  gig installed 0.2.0\n") {
+				t.Fatalf("stdout did not keep gig's progress slot and install digest:\n%s", out)
+			}
+			if got := strings.Contains(out, "gig was installed with shll as a formula dependency"); got != tc.dependency {
+				t.Fatalf("dependency note presence = %t, want %t:\n%s", got, tc.dependency, out)
+			}
+		})
 	}
 }
 
@@ -496,7 +586,13 @@ func TestUpdate_PartialInstalled(t *testing.T) {
 	if !invocationsContain(calls, "wt", "update") {
 		t.Error("expected delegated wt update")
 	}
-	// Uninstalled tools: neither delegated update nor brew-upgrade fallback.
+	for _, tool := range Roster {
+		if tool.brewManaged() && !installedFormulas[tool.Formula] &&
+			!invocationsContain(calls, brewBinary, "install", tool.Formula) {
+			t.Errorf("missing tool %s was not installed", tool.Name)
+		}
+	}
+	// Uninstalled tools get neither delegated update nor brew-upgrade fallback.
 	if invocationsContain(calls, "idea", "update") || invocationsContain(calls, brewBinary, "upgrade", formulaPrefix+"idea") {
 		t.Error("idea (uninstalled) should NOT be upgraded")
 	}
@@ -522,9 +618,7 @@ func TestUpdate_PartialInstalled(t *testing.T) {
 }
 
 func TestUpdate_BrewUpdateFails(t *testing.T) {
-	// brew update --quiet exits non-zero (with nil err — see proc.RunForeground
-	// contract). shll must surface this as failure rather than silently
-	// continuing into the upgrade loop.
+	// A failed metadata refresh must stop the run before any tool writes.
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
 		// Match `brew update --quiet` specifically (not a `<tool> update --help`
 		// capability probe, whose Name is the tool binary, not brew).
@@ -545,11 +639,9 @@ func TestUpdate_BrewUpdateFails(t *testing.T) {
 	if !strings.Contains(stderr.String(), "brew update failed") {
 		t.Fatalf("stderr = %q, want to contain \"brew update failed\"", stderr.String())
 	}
-	calls := f.recordedCalls()
-	// No upgrade — neither delegated `<tool> update` nor brew-upgrade fallback —
-	// is attempted after the metadata refresh fails.
-	if invocationsContain(calls, "hop", "update") || invocationsContain(calls, brewBinary, "upgrade", formulaPrefix+"hop") {
-		t.Fatal("no upgrade should be invoked after brew update fails")
+	want := []string{"brew update --quiet"}
+	if got := updateWrites(f.recordedCalls()); !slices.Equal(got, want) {
+		t.Fatalf("writes = %v, want only the failed metadata refresh", got)
 	}
 }
 
@@ -613,6 +705,9 @@ func TestUpdate_OneUpgradeFails(t *testing.T) {
 // --help probes).
 func allInstalledResponder() func(proc.Request) proc.Result {
 	return func(req proc.Request) proc.Result {
+		if isRkDesktopProbe(req) {
+			return rkDesktopStatusResult(true)
+		}
 		if req.Name == brewBinary && len(req.Args) >= 4 && req.Args[0] == "list" {
 			leaf := strings.TrimPrefix(req.Args[3], formulaPrefix)
 			return proc.Result{Stdout: []byte(leaf + " 1.0.0\n")}
@@ -735,21 +830,37 @@ func TestUpdate_GigDelegatesWithSkipFlag(t *testing.T) {
 
 // TestUpdate_GigNotInstalledSkippedSilently: a whole-roster run on a machine
 // without gig never invokes gig (Constitution V — graceful degradation).
-func TestUpdate_GigNotInstalledSkippedSilently(t *testing.T) {
-	f := &fakeRunner{respond: installedOnly(formulaPrefix + "hop")}
+func TestUpdate_GigNotInstalledUsesInstall(t *testing.T) {
+	base := installedOnly(formulaPrefix + "hop")
+	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+		if req.Name == brewBinary && slices.Equal(req.Args, []string{"trust", "--help"}) {
+			return proc.Result{Stdout: []byte("Usage: brew trust")}
+		}
+		if req.Name == brewBinary && slices.Equal(req.Args, []string{"trust", "--formula", formulaPrefix + "gig"}) {
+			return proc.Result{ExitCode: 1}
+		}
+		return base(req)
+	}}
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil); err != nil {
-		t.Fatalf("runUpdate err = %v, want nil", err)
+	targets := []string{"gig", "hop"}
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, targets); err != nil {
+		t.Fatalf("runUpdate: %v, stderr = %q", err, &stderr)
 	}
-	for _, c := range f.recordedCalls() {
-		if c.Name == "gig" {
-			t.Fatalf("gig is not installed; it must not be invoked, got %+v", c)
-		}
+	want := []string{"brew update --quiet", "brew trust --formula sahil87/tap/gig", "brew install sahil87/tap/gig", "hop update"}
+	calls := f.recordedCalls()
+	if got := updateWrites(calls); !slices.Equal(got, want) {
+		t.Fatalf("writes = %v, want %v", got, want)
 	}
-	if strings.Contains(stdout.String(), "] gig") {
-		t.Fatalf("no gig header expected when gig is not installed, got:\n%s", stdout.String())
+	if invocationsContain(calls, "gig", "update", "--help") {
+		t.Fatal("gig's update capability was probed before installation")
+	}
+	if !strings.Contains(stderr.String(), "shll update: gig: trust step exited 1 (continuing to install)") {
+		t.Fatalf("stderr = %q, want caller-specific trust warning", &stderr)
+	}
+	if strings.Contains(stdout.String(), digestHeader) {
+		t.Fatalf("an unreadable installed version should omit the digest, got:\n%s", &stdout)
 	}
 }
 
@@ -865,20 +976,19 @@ func TestUpdate_HeadersAndTail(t *testing.T) {
 		t.Fatalf("runUpdate err = %v, want nil", err)
 	}
 
-	// Headers now carry the [N/M] counter (shll (self) is [1/8] and first), each
-	// header after the first is preceded by a blank line, and a blank line precedes
-	// the duration-bearing tail. rk-desktop's probe reports absent (the responder's
-	// default), so the eight are shll + the seven brew tools in roster order.
+	// Each header after the first and the duration-bearing tail get a blank
+	// line. With every tool present, all nine steps are upgrades.
 	want := updateStatusLine + "\n" +
-		"==> [1/8] shll (self)\n" +
-		"\n==> [2/8] hexokit\n" +
-		"\n==> [3/8] fab-kit\n" +
-		"\n==> [4/8] gig\n" +
-		"\n==> [5/8] wt\n" +
-		"\n==> [6/8] idea\n" +
-		"\n==> [7/8] tu\n" +
-		"\n==> [8/8] hop\n" +
-		"\nDone — 8 of 8 tools succeeded in 1m12s.\n"
+		"==> [1/9] shll (self)\n" +
+		"\n==> [2/9] hexokit\n" +
+		"\n==> [3/9] rk-desktop\n" +
+		"\n==> [4/9] fab-kit\n" +
+		"\n==> [5/9] gig\n" +
+		"\n==> [6/9] wt\n" +
+		"\n==> [7/9] idea\n" +
+		"\n==> [8/9] tu\n" +
+		"\n==> [9/9] hop\n" +
+		"\nDone — 9 of 9 tools succeeded in 1m12s.\n"
 	if got := stdout.String(); got != want {
 		t.Fatalf("stdout = %q, want %q", got, want)
 	}
@@ -897,11 +1007,6 @@ func TestUpdate_HeaderPrecedesOutput(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	var seenAtHopUpgrade string
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
-		// rk-desktop's probe reports absent so it stays out of the actionable set
-		// (installedOnly defaults it installed — M would be 2).
-		if isRkDesktopProbe(req) {
-			return rkDesktopStatusResult(false)
-		}
 		// Delegated `hop update` (streamed-tail write), not the `hop update --help` probe.
 		if req.Name == "hop" && req.Transport == proc.TransportStreamTail {
 			seenAtHopUpgrade = stdout.String()
@@ -910,27 +1015,23 @@ func TestUpdate_HeaderPrecedesOutput(t *testing.T) {
 	}}
 	installFakeRunner(t, f)
 
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, []string{"hop"}); err != nil {
 		t.Fatalf("runUpdate err = %v, want nil", err)
 	}
-	// Only hop is installed (shll not brew-installed via installedOnly), so M=1 and
-	// hop is [1/1].
+	// Only hop is selected, so its header uses [1/1].
 	if !strings.Contains(seenAtHopUpgrade, "==> [1/1] hop\n") {
 		t.Fatalf("at hop upgrade, stdout was %q, want it to already contain \"==> [1/1] hop\\n\"", seenAtHopUpgrade)
 	}
 }
 
 func TestUpdate_PartialFailureTail(t *testing.T) {
-	// hop and wt installed (shll itself not brew-installed via installedOnly, so
-	// it is excluded from the count → total = 2). hop's delegated update fails
+	// hop and wt are present and selected. hop's delegated update fails
 	// and so does its fallback brew upgrade, wt succeeds → the partial-failure
 	// tail form with counts 1 succeeded, 1 failed. Exit stays errSilent
 	// (unchanged).
 	base := installedOnly(formulaPrefix+"hop", formulaPrefix+"wt")
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
 		switch {
-		case isRkDesktopProbe(req):
-			return rkDesktopStatusResult(false) // keep rk-desktop out of the count
 		case req.Name == "hop" && req.Transport == proc.TransportStreamTail:
 			return proc.Result{ExitCode: 1}
 		case req.Name == brewBinary && len(req.Args) == 2 && req.Args[0] == "upgrade" && req.Args[1] == formulaPrefix+"hop":
@@ -943,7 +1044,7 @@ func TestUpdate_PartialFailureTail(t *testing.T) {
 	installFakeClock(t, t0, t0.Add(72*time.Second))
 
 	var stdout, stderr bytes.Buffer
-	err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil)
+	err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, []string{"hop", "wt"})
 	if !errors.Is(err, errSilent) {
 		t.Fatalf("runUpdate err = %v, want errSilent (one tool failed)", err)
 	}
@@ -957,45 +1058,52 @@ func TestUpdate_PartialFailureTail(t *testing.T) {
 	}
 }
 
-func TestUpdate_EmptyCaseNoHeaderNoTail(t *testing.T) {
-	// Nothing installed (neither shll nor any roster tool) → the short-circuit
-	// fires with no per-tool loop, so no header and no tail. The golden string is
-	// exactly the status line + the one-line note.
-	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
-		switch {
-		case req.Name == brewBinary && len(req.Args) > 0 && req.Args[0] == "--version":
-			return proc.Result{Stdout: []byte("Homebrew 4.0\n")}
-		case req.Name == brewBinary && len(req.Args) > 0 && req.Args[0] == "list":
-			return proc.Result{Err: errors.New("not installed")}
+func TestUpdate_SkippedSubsetNoHeaderNoTail(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		result proc.Result
+		note   string
+	}{
+		{"platform refusal", rkDesktopRefusalResult, "rk desktop is macOS-only"},
+		{"missing prerequisite", proc.Result{Err: proc.ErrNotFound}, "prerequisite unavailable"},
+		{"status failure", proc.Result{ExitCode: 1, Stderr: []byte("status failed")}, "prerequisite unavailable (status failed)"},
+	} {
+		for _, dryRun := range []bool{false, true} {
+			t.Run(tc.name+fmt.Sprintf("/dry-run=%t", dryRun), func(t *testing.T) {
+				f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+					if isRkDesktopProbe(req) {
+						return tc.result
+					}
+					return proc.Result{}
+				}}
+				installFakeRunner(t, f)
+				var stdout, stderr bytes.Buffer
+				if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, dryRun, []string{"rk-desktop"}); err != nil {
+					t.Fatalf("runUpdate = %v, stderr = %q", err, &stderr)
+				}
+				out := stdout.String()
+				if !strings.HasPrefix(out, updateStatusLine+"\nnote: rk-desktop skipped — ") ||
+					!strings.Contains(out, tc.note) || strings.Count(out, "\n") != 2 {
+					t.Fatalf("stdout = %q, want only status and the %q skip note", out, tc.note)
+				}
+				if got := updateWrites(f.recordedCalls()); len(got) != 0 {
+					t.Fatalf("skipped-only run made writes: %v", got)
+				}
+			})
 		}
-		return proc.Result{}
-	}}
-	installFakeRunner(t, f)
-
-	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil); err != nil {
-		t.Fatalf("runUpdate err = %v, want nil", err)
-	}
-	if got := stdout.String(); got != updateStatusLine+"\nNo shll tools installed.\n" {
-		t.Fatalf("stdout = %q, want status line + note only (no header, no tail)", got)
-	}
-	if strings.Contains(stdout.String(), "==>") || strings.Contains(stdout.String(), "Done —") {
-		t.Fatalf("empty case must emit no header and no tail, got %q", stdout.String())
 	}
 }
 
 func TestUpdate_DryRunPreview(t *testing.T) {
-	// shll itself NOT brew-installed (installedOnly); the full roster installed
-	// (run-kit migrated — leaf run-kit); run-kit and hop advertise
-	// --skip-brew-update, the rest do not. Dry-run prints the aligned-column preview
-	// with the exact per-tool argv, in roster order.
+	// gig and rk-desktop are missing. The remaining tools are installed,
+	// with hexokit and hop advertising --skip-brew-update.
 	base := installedOnly(
 		formulaPrefix+"wt", formulaPrefix+"idea", formulaPrefix+"tu",
 		formulaPrefix+"hexokit", formulaPrefix+"hop", formulaPrefix+"fab-kit",
 	)
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
 		if isRkDesktopProbe(req) {
-			return rkDesktopStatusResult(false) // keep rk-desktop out of the preview golden
+			return rkDesktopStatusResult(false)
 		}
 		if (req.Name == "hexokit" || req.Name == "hop") && isUpdateHelpProbe(req) {
 			return helpAdvertisesSkipFlag()
@@ -1008,16 +1116,16 @@ func TestUpdate_DryRunPreview(t *testing.T) {
 	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, true, nil); err != nil {
 		t.Fatalf("runUpdate --dry-run err = %v, want nil", err)
 	}
-	// Longest label is "fab-kit"/"hexokit" (7) since shll (self) is absent here;
-	// labels are padded to 7. run-kit and hop carry the flag; the rest do not.
 	want := updateStatusLine + "\n" +
-		"Would update 6 tools (brew metadata refresh first):\n" +
-		"  hexokit  hexokit update --skip-brew-update\n" +
-		"  fab-kit  fab-kit update\n" +
-		"  wt       wt update\n" +
-		"  idea     idea update\n" +
-		"  tu       tu update\n" +
-		"  hop      hop update --skip-brew-update\n"
+		"Would install 2 and update 6 tools (brew metadata refresh first):\n" +
+		"  gig         brew install sahil87/tap/gig\n" +
+		"  rk-desktop  rk desktop install\n" +
+		"  hexokit     hexokit update --skip-brew-update\n" +
+		"  fab-kit     fab-kit update\n" +
+		"  wt          wt update\n" +
+		"  idea        idea update\n" +
+		"  tu          tu update\n" +
+		"  hop         hop update --skip-brew-update\n"
 	if got := stdout.String(); got != want {
 		t.Fatalf("dry-run preview =\n%q\nwant\n%q", got, want)
 	}
@@ -1027,11 +1135,8 @@ func TestUpdate_DryRunPreview(t *testing.T) {
 }
 
 func TestUpdate_DryRunPreviewWithSelf(t *testing.T) {
-	// shll itself brew-installed + full roster (run-kit migrated); no tool advertises
-	// the flag. The preview lists shll (self) FIRST with `brew upgrade
-	// sahil87/tap/shll`, and "shll (self)" (11 chars) is the widest label, so
-	// commands align under it. allInstalledResponder must report shll's formula
-	// installed too (it is not the legacy rk formula), so the self-step is present.
+	// With every tool present, the preview keeps the update-only header
+	// and shll (self) goes first.
 	f := &fakeRunner{respond: allInstalledResponder()}
 	installFakeRunner(t, f)
 
@@ -1040,9 +1145,10 @@ func TestUpdate_DryRunPreviewWithSelf(t *testing.T) {
 		t.Fatalf("runUpdate --dry-run err = %v, want nil", err)
 	}
 	want := updateStatusLine + "\n" +
-		"Would update 8 tools (brew metadata refresh first):\n" +
+		"Would update 9 tools (brew metadata refresh first):\n" +
 		"  shll (self)  brew upgrade sahil87/tap/shll\n" +
 		"  hexokit      hexokit update\n" +
+		"  rk-desktop   rk desktop update\n" +
 		"  fab-kit      fab-kit update\n" +
 		"  gig          gig update\n" +
 		"  wt           wt update\n" +
@@ -1055,15 +1161,23 @@ func TestUpdate_DryRunPreviewWithSelf(t *testing.T) {
 }
 
 func TestUpdate_DryRunNoWrites(t *testing.T) {
-	// Dry-run must run the read-only probes but perform NO write: no brew update,
-	// no brew upgrade, no `<tool> update`. shll itself + full roster installed.
+	// The self trust and upgrade, brew install, delegated install, and
+	// delegated update all appear in the plan, with no write transport.
+	base := installedOnly(shllFormula, formulaPrefix+"hop")
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
-		return proc.Result{}
+		switch {
+		case isRkDesktopProbe(req):
+			return rkDesktopStatusResult(false)
+		case req.Name == brewBinary && slices.Equal(req.Args, []string{"trust", "--help"}):
+			return proc.Result{Stdout: []byte("Usage: brew trust")}
+		default:
+			return base(req)
+		}
 	}}
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, true, nil); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, true, []string{"shll", "hop", "rk-desktop", "gig"}); err != nil {
 		t.Fatalf("runUpdate --dry-run err = %v, want nil", err)
 	}
 	calls := f.recordedCalls()
@@ -1084,37 +1198,30 @@ func TestUpdate_DryRunNoWrites(t *testing.T) {
 		t.Errorf("expected at least one `<tool> update --help` probe, calls: %+v", calls)
 	}
 
-	// Writes are FORBIDDEN in dry-run.
-	if invocationsContain(calls, brewBinary, "update", "--quiet") {
-		t.Error("brew update --quiet must NOT run in dry-run")
+	wantRows := []string{
+		"Would install 2 and update 2 tools (brew metadata refresh first):",
+		"  shll (self)  brew trust --formula sahil87/tap/shll",
+		"  shll (self)  brew upgrade sahil87/tap/shll",
+		"  gig          brew install sahil87/tap/gig",
+		"  rk-desktop   rk desktop install",
+		"  hop          hop update",
 	}
-	if invocationsContain(calls, brewBinary, "upgrade", shllFormula) {
-		t.Error("brew upgrade (self) must NOT run in dry-run")
+	if !strings.Contains(stdout.String(), strings.Join(wantRows, "\n")) {
+		t.Fatalf("stdout = %q, want the trust, upgrade, install, and update preview in order", &stdout)
 	}
-	for _, tool := range Roster {
-		if invocationsContain(calls, tool.Update[0], tool.Update[1]) {
-			t.Errorf("`%s update` write must NOT run in dry-run", tool.Name)
-		}
-		if invocationsContain(calls, brewBinary, "upgrade", tool.Formula) {
-			t.Errorf("brew upgrade %s must NOT run in dry-run", tool.Formula)
-		}
-	}
-	// No write transport at all in dry-run (all writes are foreground/streamed).
-	for _, c := range calls {
-		if c.Transport == proc.TransportForeground || c.Transport == proc.TransportStreamTail {
-			t.Errorf("dry-run must spawn no foreground/streamed (write) subprocess, got %+v", c)
-		}
+	if got := updateWrites(calls); len(got) != 0 {
+		t.Fatalf("dry-run made writes: %v", got)
 	}
 }
 
 func TestUpdate_DryRunGracefulDegradation(t *testing.T) {
-	// Only hop and wt installed, shll not brew-installed → the preview lists exactly
-	// those two (roster order: wt then hop), counter M=2 in the header.
+	// A platform refusal prints its note and stays out of the action counts.
+	base := installedOnly(formulaPrefix+"hop", formulaPrefix+"wt")
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
 		if isRkDesktopProbe(req) {
-			return rkDesktopStatusResult(false)
+			return rkDesktopRefusalResult
 		}
-		return installedOnly(formulaPrefix+"hop", formulaPrefix+"wt")(req)
+		return base(req)
 	}}
 	installFakeRunner(t, f)
 
@@ -1123,9 +1230,15 @@ func TestUpdate_DryRunGracefulDegradation(t *testing.T) {
 		t.Fatalf("runUpdate --dry-run err = %v, want nil", err)
 	}
 	want := updateStatusLine + "\n" +
-		"Would update 2 tools (brew metadata refresh first):\n" +
-		"  wt   wt update\n" +
-		"  hop  hop update\n"
+		"note: rk-desktop skipped — " + string(firstLine(rkDesktopRefusalResult.Stderr)) + "\n" +
+		"Would install 5 and update 2 tools (brew metadata refresh first):\n" +
+		"  hexokit  brew install sahil87/tap/hexokit\n" +
+		"  fab-kit  brew install sahil87/tap/fab-kit\n" +
+		"  gig      brew install sahil87/tap/gig\n" +
+		"  idea     brew install sahil87/tap/idea\n" +
+		"  tu       brew install sahil87/tap/tu\n" +
+		"  wt       wt update\n" +
+		"  hop      hop update\n"
 	if got := stdout.String(); got != want {
 		t.Fatalf("dry-run graceful preview =\n%q\nwant\n%q", got, want)
 	}
@@ -1181,28 +1294,16 @@ func TestUpdate_SubsetMultipleUnknownAllReported(t *testing.T) {
 	}
 }
 
-func TestUpdate_SubsetNamedNotInstalledErrors(t *testing.T) {
-	// Only hop is installed; the user names `run-kit`, which is NOT installed →
-	// error (distinct from the whole-roster graceful skip). Exit non-zero, nothing
-	// upgraded.
+func TestUpdate_SubsetNamedNotInstalledUsesInstall(t *testing.T) {
 	f := &fakeRunner{respond: installedOnly(formulaPrefix + "hop")}
 	installFakeRunner(t, f)
-
 	var stdout, stderr bytes.Buffer
-	err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, []string{"hexokit"})
-	if !errors.Is(err, errSilent) {
-		t.Fatalf("runUpdate err = %v, want errSilent for named-not-installed", err)
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, []string{"gig"}); err != nil {
+		t.Fatalf("runUpdate = %v, stderr = %q", err, &stderr)
 	}
-	if !strings.Contains(stderr.String(), "hexokit: not installed") {
-		t.Fatalf("stderr = %q, want to report `hexokit: not installed`", stderr.String())
-	}
-	calls := f.recordedCalls()
-	// No write: no brew update, no upgrade of any kind.
-	if invocationsContain(calls, brewBinary, "update", "--quiet") {
-		t.Error("brew update --quiet must NOT run when a named target is not installed")
-	}
-	if invocationsContain(calls, "hexokit", "update") || invocationsContain(calls, brewBinary, "upgrade", formulaPrefix+"hexokit") {
-		t.Error("nothing should be upgraded when a named target is not installed")
+	want := []string{"brew update --quiet", "brew install sahil87/tap/gig"}
+	if got := updateWrites(f.recordedCalls()); !slices.Equal(got, want) {
+		t.Fatalf("writes = %v, want %v", got, want)
 	}
 }
 
@@ -1398,10 +1499,8 @@ func TestUpdate_RkDesktopDelegatesToRkDesktopUpdate(t *testing.T) {
 	}
 }
 
-func TestUpdate_RkDesktopAbsentIsSkipped(t *testing.T) {
-	// rk-desktop not installed (probe reports the absent value) → skipped
-	// gracefully: no `rk desktop update`, exit 0 (the nothing-to-do case when
-	// nothing else is installed either).
+func TestUpdate_RkDesktopAbsentDelegatesInstall(t *testing.T) {
+	// The successful absent probe makes rk-desktop a delegated install.
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
 		if isRkDesktopProbe(req) {
 			return rkDesktopStatusResult(false)
@@ -1417,15 +1516,15 @@ func TestUpdate_RkDesktopAbsentIsSkipped(t *testing.T) {
 	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil); err != nil {
 		t.Fatalf("runUpdate err = %v, want nil", err)
 	}
-	if invocationsContain(f.recordedCalls(), rkBinary, "desktop", "update") {
-		t.Fatal("`rk desktop update` must NOT run when rk-desktop is not installed")
+	calls := f.recordedCalls()
+	if !invocationsContain(calls, rkBinary, "desktop", "install") ||
+		invocationsContain(calls, rkBinary, "desktop", "update") {
+		t.Fatalf("expected a delegated install without update, calls: %+v", calls)
 	}
 }
 
-func TestUpdate_RkDesktopRefusalSkipsSilently(t *testing.T) {
-	// Unsupported platform: the probe itself refuses (errDesktopMacOnly) →
-	// rk-desktop is skipped gracefully (probe error = not installed), no update
-	// attempt, exit 0 — graceful degradation (Constitution V).
+func TestUpdate_RkDesktopRefusalSkipsWithNote(t *testing.T) {
+	// A platform refusal prints a skip note before the other tools start.
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
 		if isRkDesktopProbe(req) {
 			return rkDesktopRefusalResult
@@ -1441,8 +1540,46 @@ func TestUpdate_RkDesktopRefusalSkipsSilently(t *testing.T) {
 	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil); err != nil {
 		t.Fatalf("runUpdate err = %v, want nil (a platform refusal degrades to a skip)", err)
 	}
-	if invocationsContain(f.recordedCalls(), rkBinary, "desktop", "update") {
-		t.Fatal("`rk desktop update` must NOT run when the platform refuses")
+	calls := f.recordedCalls()
+	if invocationsContain(calls, rkBinary, "desktop", "install") ||
+		invocationsContain(calls, rkBinary, "desktop", "update") {
+		t.Fatal("rk-desktop must be skipped when its platform refuses")
+	}
+	if !strings.HasPrefix(stdout.String(), updateStatusLine+"\nnote: rk-desktop skipped — "+string(firstLine(rkDesktopRefusalResult.Stderr))) {
+		t.Fatalf("stdout = %q, want platform skip note before tool headers", &stdout)
+	}
+}
+
+func TestUpdate_RkDesktopRechecksPrerequisiteAfterBrewInstall(t *testing.T) {
+	base := installedOnly(formulaPrefix + "hop")
+	hexokitInstallAttempted := false
+	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+		switch {
+		case req.Name == brewBinary && slices.Equal(req.Args, []string{"install", hexokitFormula}):
+			hexokitInstallAttempted = true
+			return proc.Result{ExitCode: 1}
+		case isRkDesktopProbe(req):
+			if hexokitInstallAttempted {
+				return proc.Result{Err: proc.ErrNotFound}
+			}
+			return rkDesktopStatusResult(false)
+		}
+		return base(req)
+	}}
+	installFakeRunner(t, f)
+	var stdout, stderr bytes.Buffer
+	err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, []string{"rk-desktop", "hexokit", "hop"})
+	if !errors.Is(err, errSilent) {
+		t.Fatalf("runUpdate = %v, want errSilent for the failed hexokit install", err)
+	}
+	want := []string{"brew update --quiet", "brew install " + hexokitFormula, "hop update"}
+	if got := updateWrites(f.recordedCalls()); !slices.Equal(got, want) {
+		t.Fatalf("writes = %v, want %v", got, want)
+	}
+	out := stdout.String()
+	if !strings.Contains(out, "==> [2/3] rk-desktop\nnote: rk-desktop skipped — prerequisite unavailable") ||
+		!strings.Contains(out, "2 succeeded, 1 failed") {
+		t.Fatalf("stdout should report the late skip and only the hexokit failure:\n%s", out)
 	}
 }
 
@@ -1527,32 +1664,28 @@ func TestUpdate_SubsetDryRunPreviewFiltered(t *testing.T) {
 	}
 }
 
-func TestUpdate_DryRunEmptyCase(t *testing.T) {
-	// Nothing installed → dry-run mirrors the non-dry-run nothing-to-do message,
-	// exit 0, no preview table, no writes.
+func TestUpdate_DryRunEmptyRosterPreviewsInstalls(t *testing.T) {
+	base := installedOnly()
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
-		switch {
-		case req.Name == brewBinary && len(req.Args) > 0 && req.Args[0] == "--version":
-			return proc.Result{Stdout: []byte("Homebrew 4.0\n")}
-		case req.Name == brewBinary && len(req.Args) > 0 && req.Args[0] == "list":
-			return proc.Result{Err: errors.New("not installed")}
+		if isRkDesktopProbe(req) {
+			return rkDesktopStatusResult(false)
 		}
-		return proc.Result{}
+		return base(req)
 	}}
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
 	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, true, nil); err != nil {
-		t.Fatalf("runUpdate --dry-run err = %v, want nil", err)
+		t.Fatalf("runUpdate = %v, stderr = %q", err, &stderr)
 	}
-	if got := stdout.String(); got != updateStatusLine+"\n"+noToolsInstalledMsg+"\n" {
-		t.Fatalf("dry-run empty case stdout = %q, want status line + nothing-to-do", got)
+	out := stdout.String()
+	if !strings.HasPrefix(out, updateStatusLine+"\nWould install 8 and update 0 tools") ||
+		!strings.Contains(out, "brew install sahil87/tap/hexokit") ||
+		!strings.HasSuffix(out, "  rk-desktop  rk desktop install\n") {
+		t.Fatalf("stdout = %q, want an install-only preview with brew tools first", out)
 	}
-	if strings.Contains(stdout.String(), "Would update") {
-		t.Fatalf("dry-run empty case must not print a preview table, got %q", stdout.String())
-	}
-	if invocationsContain(f.recordedCalls(), brewBinary, "update", "--quiet") {
-		t.Fatal("brew update --quiet must NOT run in dry-run empty case")
+	if got := updateWrites(f.recordedCalls()); len(got) != 0 {
+		t.Fatalf("dry-run made writes: %v", got)
 	}
 }
 
@@ -1677,15 +1810,16 @@ func TestUpdate_NoDigestWhenNothingBumped(t *testing.T) {
 		t.Fatalf("runUpdate err = %v, want nil", err)
 	}
 	want := updateStatusLine + "\n" +
-		"==> [1/8] shll (self)\n" +
-		"\n==> [2/8] hexokit\n" +
-		"\n==> [3/8] fab-kit\n" +
-		"\n==> [4/8] gig\n" +
-		"\n==> [5/8] wt\n" +
-		"\n==> [6/8] idea\n" +
-		"\n==> [7/8] tu\n" +
-		"\n==> [8/8] hop\n" +
-		"\nDone — 8 of 8 tools succeeded in 1m12s.\n"
+		"==> [1/9] shll (self)\n" +
+		"\n==> [2/9] hexokit\n" +
+		"\n==> [3/9] rk-desktop\n" +
+		"\n==> [4/9] fab-kit\n" +
+		"\n==> [5/9] gig\n" +
+		"\n==> [6/9] wt\n" +
+		"\n==> [7/9] idea\n" +
+		"\n==> [8/9] tu\n" +
+		"\n==> [9/9] hop\n" +
+		"\nDone — 9 of 9 tools succeeded in 1m12s.\n"
 	if got := stdout.String(); got != want {
 		t.Fatalf("stdout with no bumps must equal the pre-change golden.\n got=%q\nwant=%q", got, want)
 	}
@@ -1927,11 +2061,8 @@ func assertNoLegacyFormulaReference(t *testing.T, calls []proc.Request) {
 	}
 }
 
-func TestUpdate_LegacyOnlyMachineSkipsHexokit(t *testing.T) {
-	// A never-migrated machine (legacy `rk` keg only — invisible to shll, which
-	// probes only sahil87/tap/hexokit): whole-roster `shll update` treats run-kit
-	// as not installed and skips it gracefully (Constitution V), and NO call ever
-	// references sahil87/tap/rk.
+func TestUpdate_LegacyOnlyMachineInstallsHexokit(t *testing.T) {
+	// Whole-roster repair uses the current formula even on a legacy-only host.
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
 		if req.Name == brewBinary && len(req.Args) >= 4 && req.Args[0] == "list" {
 			if req.Args[3] == formulaPrefix+"hop" {
@@ -1950,6 +2081,9 @@ func TestUpdate_LegacyOnlyMachineSkipsHexokit(t *testing.T) {
 	}
 	calls := f.recordedCalls()
 	assertNoLegacyFormulaReference(t, calls)
+	if !invocationsContain(calls, brewBinary, "install", hexokitFormula) {
+		t.Fatal("expected install of the current hexokit formula")
+	}
 	if invocationsContain(calls, "hexokit", "update") || invocationsContain(calls, "rk", "update") {
 		t.Fatal("a legacy-only machine's hexokit is not installed — it must not be upgraded")
 	}
@@ -1958,27 +2092,26 @@ func TestUpdate_LegacyOnlyMachineSkipsHexokit(t *testing.T) {
 	}
 }
 
-func TestUpdate_LegacyOnlyMachineNamedHexokitErrorsNotInstalled(t *testing.T) {
-	// Naming run-kit explicitly on a legacy-only machine errors named-but-not-
-	// installed — the same contract as any absent named tool (the guard that once
-	// counted the legacy keg as installed is retired).
-	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
-		if req.Name == brewBinary && len(req.Args) >= 4 && req.Args[0] == "list" {
-			return proc.Result{Err: errors.New("not installed")}
-		}
-		return proc.Result{}
-	}}
-	installFakeRunner(t, f)
-
-	var stdout, stderr bytes.Buffer
-	err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, []string{"hexokit"})
-	if !errors.Is(err, errSilent) {
-		t.Fatalf("runUpdate err = %v, want errSilent (named-but-not-installed)", err)
+func TestUpdate_LegacyOnlyMachineNamedAliasInstallsHexokit(t *testing.T) {
+	for _, alias := range []string{"rk", "run-kit"} {
+		t.Run(alias, func(t *testing.T) {
+			f := &fakeRunner{respond: installedOnly()}
+			installFakeRunner(t, f)
+			var stdout, stderr bytes.Buffer
+			if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, []string{alias}); err != nil {
+				t.Fatalf("runUpdate = %v, stderr = %q", err, &stderr)
+			}
+			calls := f.recordedCalls()
+			assertNoLegacyFormulaReference(t, calls)
+			want := []string{"brew update --quiet", "brew install sahil87/tap/hexokit"}
+			if got := updateWrites(calls); !slices.Equal(got, want) {
+				t.Fatalf("writes = %v, want %v", got, want)
+			}
+			if !strings.HasPrefix(stdout.String(), "note: "+alias+" is now hexokit\n"+updateStatusLine) {
+				t.Fatalf("stdout = %q, want the alias notice before the status line", &stdout)
+			}
+		})
 	}
-	if !strings.Contains(stderr.String(), "hexokit: not installed") {
-		t.Fatalf("stderr missing `hexokit: not installed`: %q", stderr.String())
-	}
-	assertNoLegacyFormulaReference(t, f.recordedCalls())
 }
 
 // --- end-of-run agent-skill refresh -------------------------------------------
@@ -2043,7 +2176,7 @@ func TestUpdate_RefreshesPlacedAgentSkills(t *testing.T) {
 	env := placeAgentSkill(t, "# stale placement\n")
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), env, &stdout, &stderr, false, nil); err != nil {
+	if err := runUpdate(context.Background(), env, &stdout, &stderr, false, []string{"shll"}); err != nil {
 		t.Fatalf("runUpdate err = %v, want nil", err)
 	}
 	// The refresh runs as a SUBPROCESS — the new binary on PATH places the new
@@ -2402,7 +2535,7 @@ func TestUpgradeTool_NoFallbackOnCanceledContext(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 	tool := Tool{Name: "idea", Formula: formulaPrefix + "idea", Update: []string{"idea", "update"}}
-	code, err := upgradeTool(ctx, &stdout, &stderr, tool, probeResult{installed: true})
+	code, err := upgradeTool(ctx, &stdout, &stderr, tool, probeResult{})
 	if err == nil && code == 0 {
 		t.Fatal("expected the canceled delegation to remain a failure")
 	}
@@ -2587,55 +2720,40 @@ func TestUpdate_YesFlagWiredThroughCobra(t *testing.T) {
 // substring the zero-emission assertions scan stderr for.
 const oscProgressMarker = "\x1b]9;4"
 
-// onlyShllInstalledRunner returns a fakeRunner where shll itself is
-// brew-installed and no roster tool is — the minimal deterministic write-phase
-// (total = 1) the progress-order tests drive.
-func onlyShllInstalledRunner(selfUpgradeExit int) *fakeRunner {
-	return &fakeRunner{respond: func(req proc.Request) proc.Result {
-		switch {
-		case req.Name == brewBinary && len(req.Args) >= 4 && req.Args[0] == "list":
-			if req.Args[3] == shllFormula {
-				return proc.Result{Stdout: []byte(shllFormula + " 1.0.0\n")}
-			}
-			return proc.Result{Err: errors.New("not installed")}
-		case req.Name == brewBinary && len(req.Args) == 2 && req.Args[0] == "upgrade" && req.Args[1] == shllFormula:
-			return proc.Result{ExitCode: selfUpgradeExit}
-		}
-		return proc.Result{}
-	}}
-}
-
 func TestUpdate_ProgressEmissionOrder_Success(t *testing.T) {
-	// With the TTY seam forced, a full-success run over total = 1 (shll-self
-	// only) emits exactly: indeterminate (brew refresh) → set(0) (header) →
-	// set(100) (tail) → remove (deferred). stderr carries nothing else on the
-	// success path, so the assertion is byte-exact.
+	// The self-upgrade and missing gig each have a progress boundary.
 	forceProgressTTY(t)
-	installFakeRunner(t, onlyShllInstalledRunner(0))
+	installFakeRunner(t, shllOnlyInstalledFake())
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil); err != nil {
+	if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, []string{"shll", "gig"}); err != nil {
 		t.Fatalf("runUpdate err = %v, want nil", err)
 	}
-	want := "\x1b]9;4;3;0\x07" + "\x1b]9;4;1;0\x07" + "\x1b]9;4;1;100\x07" + "\x1b]9;4;0;0\x07"
+	want := "\x1b]9;4;3;0\x07" + "\x1b]9;4;1;0\x07" + "\x1b]9;4;1;50\x07" + "\x1b]9;4;1;100\x07" + "\x1b]9;4;0;0\x07"
 	if got := stderr.String(); got != want {
 		t.Fatalf("stderr = %q, want exact progress order %q", got, want)
 	}
 }
 
 func TestUpdate_ProgressErrorPulseAndErrorTail(t *testing.T) {
-	// The self-upgrade exits non-zero (no stderr text on the code!=0 branch), so
-	// stderr is exactly: indeterminate → set(0) → errorState(100) (the failure
-	// pulse at pos 1 of 1) → errorState(100) (the anyFailed tail) → remove.
+	// The first of two install steps fails, so progress pulses at 50% and
+	// resumes there for the next install before closing in the error state.
 	forceProgressTTY(t)
-	installFakeRunner(t, onlyShllInstalledRunner(1))
+	base := installedOnly()
+	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+		if req.Name == brewBinary && slices.Equal(req.Args, []string{"install", formulaPrefix + "gig"}) {
+			return proc.Result{ExitCode: 1}
+		}
+		return base(req)
+	}}
+	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil)
+	err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, []string{"gig", "idea"})
 	if !errors.Is(err, errSilent) {
 		t.Fatalf("runUpdate err = %v, want errSilent", err)
 	}
-	want := "\x1b]9;4;3;0\x07" + "\x1b]9;4;1;0\x07" + "\x1b]9;4;2;100\x07" + "\x1b]9;4;2;100\x07" + "\x1b]9;4;0;0\x07"
+	want := "\x1b]9;4;3;0\x07" + "\x1b]9;4;1;0\x07" + "\x1b]9;4;2;50\x07" + "\x1b]9;4;1;50\x07" + "\x1b]9;4;2;100\x07" + "\x1b]9;4;0;0\x07"
 	if got := stderr.String(); got != want {
 		t.Fatalf("stderr = %q, want exact progress order %q", got, want)
 	}
@@ -2671,12 +2789,12 @@ func TestUpdate_ProgressRemoveOnBrewUpdateFailure(t *testing.T) {
 }
 
 func TestUpdate_ProgressSilentOnNonWritePaths(t *testing.T) {
-	// Dry-run and the no-tools short-circuit never construct the reporter, so
+	// Dry-run and the skipped-only short-circuit never construct the reporter, so
 	// even with the TTY seam forced no OSC byte reaches stderr.
 	forceProgressTTY(t)
 
 	t.Run("dry-run", func(t *testing.T) {
-		installFakeRunner(t, onlyShllInstalledRunner(0))
+		installFakeRunner(t, shllOnlyInstalledFake())
 		var stdout, stderr bytes.Buffer
 		if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, true, nil); err != nil {
 			t.Fatalf("runUpdate err = %v, want nil", err)
@@ -2686,19 +2804,19 @@ func TestUpdate_ProgressSilentOnNonWritePaths(t *testing.T) {
 		}
 	})
 
-	t.Run("no-tools", func(t *testing.T) {
+	t.Run("skipped-only", func(t *testing.T) {
 		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
-			if req.Name == brewBinary && len(req.Args) > 0 && req.Args[0] == "list" {
-				return proc.Result{Err: errors.New("not installed")}
+			if isRkDesktopProbe(req) {
+				return rkDesktopRefusalResult
 			}
 			return proc.Result{}
 		}})
 		var stdout, stderr bytes.Buffer
-		if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, nil); err != nil {
+		if err := runUpdate(context.Background(), envFunc(nil), &stdout, &stderr, false, []string{"rk-desktop"}); err != nil {
 			t.Fatalf("runUpdate err = %v, want nil", err)
 		}
 		if strings.Contains(stderr.String(), oscProgressMarker) {
-			t.Fatalf("stderr = %q, want no OSC progress on the no-tools short-circuit", stderr.String())
+			t.Fatalf("stderr = %q, want no OSC progress on the skipped-only short-circuit", stderr.String())
 		}
 	})
 }

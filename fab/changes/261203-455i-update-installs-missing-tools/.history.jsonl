@@ -1,0 +1,7 @@
+{"action":"enter","driver":"fab-new","event":"stage-transition","stage":"intake","ts":"2026-12-03T06:51:42Z"}
+{"args":"shll update should install every missing roster tool (whole-roster and named targets) instead of skipping it — reuse shll install's partition/trust/install logic, mirror install for rk-desktop, no opt-out flag; amend Constitution V","cmd":"fab-new","event":"command","ts":"2026-12-03T06:51:42Z"}
+{"delta":"+0.0","event":"confidence","score":3.1,"trigger":"calc-score","ts":"2026-12-03T06:56:04Z"}
+{"cmd":"fab-switch","event":"command","ts":"2026-12-03T06:57:00Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-03T06:58:06Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-03T06:58:17Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-03T07:12:02Z"}

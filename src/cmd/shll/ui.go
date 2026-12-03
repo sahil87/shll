@@ -172,8 +172,7 @@ func formatDuration(d time.Duration) string {
 }
 
 // printSummaryTail writes the one-line run summary emitted by `shll update` and
-// `shll install` after all tools have run, derived from EXIT CODES only (succeeded
-// reflects success, total reflects total tools attempted). It appends the wall-clock
+// `shll install` from the callers' success and total step counts. It appends the wall-clock
 // run duration to BOTH forms: full success reads `Done — N of M tools succeeded in
 // <dur>.`; partial failure reads `X succeeded, Y failed in <dur> — see above.` (the
 // duration sits BEFORE the em-dash). The duration is a FACT about the run, not an
@@ -213,9 +212,10 @@ type previewRow struct {
 // NOT run `brew update` (it is a write). Install has no metadata-refresh step, so its
 // header omits the annotation.
 const (
-	updatePreviewHeaderFmt    = "Would update %d tools (brew metadata refresh first):"
-	installPreviewHeaderFmt   = "Would install %d tools:"
-	uninstallPreviewHeaderFmt = "Would uninstall %d tools:"
+	updatePreviewHeaderFmt      = "Would update %d tools (brew metadata refresh first):"
+	mixedUpdatePreviewHeaderFmt = "Would install %d and update %d tools (brew metadata refresh first):"
+	installPreviewHeaderFmt     = "Would install %d tools:"
+	uninstallPreviewHeaderFmt   = "Would uninstall %d tools:"
 	// previewIndent prefixes every preview row; previewGap separates the padded
 	// label column from the command. Both are named so the alignment is not an
 	// open-coded literal.
@@ -225,8 +225,12 @@ const (
 
 // printUpdatePreview prints a tool count and aligned command rows, including any
 // trust commands planned for the self-upgrade.
-func printUpdatePreview(w io.Writer, rows []previewRow, toolCount int) {
-	fmt.Fprintf(w, updatePreviewHeaderFmt+"\n", toolCount)
+func printUpdatePreview(w io.Writer, rows []previewRow, installCount, updateCount int) {
+	if installCount == 0 {
+		fmt.Fprintf(w, updatePreviewHeaderFmt+"\n", updateCount)
+	} else {
+		fmt.Fprintf(w, mixedUpdatePreviewHeaderFmt+"\n", installCount, updateCount)
+	}
 	printPreviewRows(w, rows)
 }
 

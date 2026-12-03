@@ -19,7 +19,7 @@ shll exists alongside per-tool CLIs, not as a replacement. Per-tool commands (`h
 ### V. Graceful Degradation
 The toolkit is installed and removed as a whole. `shll install` installs every missing roster tool, subject to platform and prerequisite checks, and repairs an incomplete suite. `shll uninstall` removes the Homebrew-managed suite, including shll itself when Homebrew manages it.
 
-In a whole-roster run, `shll update` MUST skip a missing sub-tool without erroring. `shll shell-init` omits init for missing tools and MUST always produce eval-safe output regardless of which sub-tools are present. `shll version` reports `not installed` for missing tools.
+`shll update` MUST install a missing roster tool, subject to the same platform and prerequisite checks as `shll install`, instead of skipping it. `shll shell-init` omits init for missing tools and MUST always produce eval-safe output regardless of which sub-tools are present. `shll version` reports `not installed` for missing tools.
 
 ### VI. Thin Justfile, Fab-Kit Build Pattern
 The build system MUST mirror fab-kit's structure: `justfile` recipes are one-liners that delegate to `scripts/`. Logic, loops, and conditionals belong in shell scripts — the justfile is an index, not an implementation. Releases SHALL be cut by tagging `v*`, with a GitHub Actions workflow that builds cross-platform binaries, publishes a GitHub Release, and updates `homebrew-tap`. Local development uses `just build` and `just install` to populate a local cache.
@@ -44,4 +44,4 @@ This repo publishes and MUST itself conform to the HexoKit toolkit's binding, pr
 
 ## Governance
 
-**Version**: 1.2.0 | **Ratified**: 2026-05-09 | **Last Amended**: 2026-12-02
+**Version**: 1.3.0 | **Ratified**: 2026-05-09 | **Last Amended**: 2026-12-03

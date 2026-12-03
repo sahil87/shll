@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -148,41 +149,16 @@ func runInstall(ctx context.Context, env func(string) string, stdout, stderr io.
 	// The running shll binary is already present. Report it before the roster.
 	fmt.Fprintln(stdout, shllSelfInstallNote)
 
-	// Collect the tools that are ACTIONABLE (not yet present), keyed by the
-	// install dispatch each will take. Brew-managed tools probe via
-	// `brew list --versions`; delegated (non-brew) tools via their Probe spec
-	// (rk-desktop's `rk desktop status`). A delegated tool whose probe invocation
-	// itself is refused by the platform is skipped with a note. The probes
-	// run in dry-run too so the preview lists only missing tools.
-	var missingBrew, missingDelegated []Tool
-	var skippedNotes []string
+	var plan installPlan
 	for _, t := range Roster {
-		if !t.brewManaged() {
-			state, note := delegatedInstallState(ctx, t)
-			switch state {
-			case delegatedAbsent:
-				missingDelegated = append(missingDelegated, t)
-			case delegatedRefused, delegatedUnprobed:
-				// Platform refusal (or an unprobeable prerequisite — rk missing
-				// or the status call failing) → skip-with-note, never an install
-				// attempt and never a failure.
-				skippedNotes = append(skippedNotes, note)
-			}
-			continue
-		}
-		if !isInstalled(ctx, t.Formula) {
-			missingBrew = append(missingBrew, t)
-		}
+		plan.add(t, probeInstallState(ctx, t))
 	}
-
-	// Report the delegated skips before any framing (the same posture as
-	// uninstall's graceful-skip lines): the user sees the full picture, and the
-	// notes name the cause (unsupported platform / prerequisite missing).
-	for _, note := range skippedNotes {
+	for _, note := range plan.skipNotes {
 		fmt.Fprintln(stdout, note)
 	}
 
-	if len(missingBrew) == 0 && len(missingDelegated) == 0 {
+	missing := plan.tools()
+	if len(missing) == 0 {
 		fmt.Fprintln(stdout, allInstalledMsg)
 		// Short-circuit path: a re-runner who never wired their shell still gets
 		// wired (the auto-run steps are idempotent, so this path is their exact
@@ -197,18 +173,8 @@ func runInstall(ctx context.Context, env func(string) string, stdout, stderr io.
 		return nil
 	}
 
-	// Dry-run: the probes have run (reads); now preview the exact commands the real
-	// run WOULD execute and exit 0 with NO write. The preview lists only the missing
-	// tools, in roster order.
 	if dryRun {
-		rows := make([]previewRow, 0, len(missingBrew)+len(missingDelegated))
-		for _, t := range missingBrew {
-			rows = append(rows, previewRow{label: t.Name, cmd: argvString(brewBinary, "install", t.Formula)})
-		}
-		for _, t := range missingDelegated {
-			rows = append(rows, previewRow{label: t.Name, cmd: argvString(t.Install...)})
-		}
-		printInstallPreview(stdout, rows)
+		printInstallPreview(stdout, installPreviewRows(missing))
 		return nil
 	}
 
@@ -218,7 +184,7 @@ func runInstall(ctx context.Context, env func(string) string, stdout, stderr io.
 	// stderr. succeeded feeds the summary tail by exit code only, mirroring the
 	// anyFailed facts. M (the counter denominator) is len(missing) — known up front.
 	color := colorEnabled(stdout)
-	total := len(missingBrew) + len(missingDelegated)
+	total := len(missing)
 	succeeded := 0
 
 	// Probe `brew trust` availability ONCE up front (a brew-wide capability, not a
@@ -256,74 +222,21 @@ func runInstall(ctx context.Context, env func(string) string, stdout, stderr io.
 		progress.set((pos - 1) * 100 / total)
 	}
 
-	// runChild runs one install-phase child (brew install / delegated argv)
-	// via the shared streamed-tail helper (null stdin, live tee — see
-	// runStreamedChild).
-	runChild := func(argv ...string) (int, error) {
-		return runStreamedChild(ctx, stdout, stderr, argv...)
-	}
-
 	anyFailed := false
-	for _, t := range missingBrew {
-		installHeader(t.Name)
-
-		// Record per-formula trust before the install (default; --no-trust or an
-		// older brew lacking `brew trust` skips this). Homebrew 6.0 makes tap-trust
-		// a hard install requirement, and a binary-download formula runs a sandboxed
-		// `def install` that needs a real trust record — so this is what unblocks
-		// the install. `brew trust` is idempotent. A trust failure is best-effort:
-		// warn and proceed to the install attempt (which will surface brew's own
-		// untrusted-tap error if trust truly didn't land), and do NOT set anyFailed —
-		// the install's exit code is the authority on whether this tool succeeded.
-		if trustEnabled {
-			if code, terr := brewTrustFormula(ctx, stdout, stderr, t.Formula); terr != nil {
-				fmt.Fprintf(stderr, "shll install: %s: trust step failed: %v (continuing to install)\n", t.Name, terr)
-			} else if code != 0 {
-				fmt.Fprintf(stderr, "shll install: %s: trust step exited %d (continuing to install)\n", t.Name, code)
+	for _, t := range missing {
+		// Delegated prerequisites may have changed during the brew phase.
+		if !t.brewManaged() {
+			probe := probeInstallState(ctx, t)
+			if probe.state != installAbsent {
+				if pos > 0 {
+					fmt.Fprintln(stdout)
+				}
+				fmt.Fprintln(stdout, probe.note)
+				continue
 			}
 		}
-
-		code, err := runChild(brewBinary, "install", t.Formula)
-		if err != nil {
-			fmt.Fprintf(stderr, "shll install: %s: %v\n", t.Name, err)
-			anyFailed = true
-			progress.errorState(pos * 100 / total)
-			continue
-		}
-		if code != 0 {
-			anyFailed = true
-			progress.errorState(pos * 100 / total)
-			continue
-		}
-		succeeded++
-	}
-
-	// Delegated (non-brew) phase: after every brew install, so a delegated tool's
-	// runtime prerequisite (hexokit for rk-desktop) is freshly installed when the
-	// delegation runs. Per tool, re-probe first: a failed
-	// prerequisite install (e.g. hexokit failed above) cascades to a skip-with-note
-	// rather than a doomed delegation attempt; the same re-probe also catches a
-	// platform that refuses only at install time. A refusal/unsuccessful probe is
-	// never a failure; the delegation's own non-zero exit IS. Skip notes print
-	// inline, before the next tool's header.
-	for _, t := range missingDelegated {
-		state, note := delegatedInstallState(ctx, t)
-		if state != delegatedAbsent {
-			if pos > 0 {
-				fmt.Fprintln(stdout)
-			}
-			fmt.Fprintln(stdout, note)
-			continue
-		}
 		installHeader(t.Name)
-		code, err := runChild(t.Install...)
-		if err != nil {
-			fmt.Fprintf(stderr, "shll install: %s: %v\n", t.Name, err)
-			anyFailed = true
-			progress.errorState(pos * 100 / total)
-			continue
-		}
-		if code != 0 {
+		if !installTool(ctx, stdout, stderr, "install", t, trustEnabled) {
 			anyFailed = true
 			progress.errorState(pos * 100 / total)
 			continue
@@ -363,55 +276,107 @@ func runInstall(ctx context.Context, env func(string) string, stdout, stderr io.
 	return nil
 }
 
-// delegatedInstallState classifies a delegated (non-brew) tool's install state
-// for `shll install`, with the note to print when the tool is not actionable.
-// It runs the tool's Probe spec via proc.RunCaptured (both streams captured so
-// run-kit's platform refusal — printed to stderr by cobra — is detectable) and
-// maps the outcome:
-//
-//   - transport error (e.g. the `rk` binary missing) → delegatedUnprobed, with
-//     a prerequisite-missing note;
-//   - non-zero exit carrying the unsupported-platform refusal →
-//     delegatedRefused, with the refusal message as the note;
-//   - any other non-zero exit → delegatedUnprobed, with a generic skip note;
-//   - exit 0 → the `Installed:` line decides: delegatedAbsent (actionable) or
-//     delegatedPresent (idempotent skip).
-//
-// The note identifies the tool and the reason it was skipped.
-func delegatedInstallState(ctx context.Context, t Tool) (state delegatedState, note string) {
-	stdout, stderrOut, code, err := proc.RunCaptured(ctx, t.Probe.Argv[0], t.Probe.Argv[1:]...)
-	if err != nil {
-		return delegatedUnprobed, fmt.Sprintf(delegatedSkipPrereqFmt, t.Name, err)
-	}
-	if code != 0 {
-		if isRkDesktopRefusal(stderrOut) || isRkDesktopRefusal(stdout) {
-			return delegatedRefused, fmt.Sprintf(delegatedSkipRefusalFmt, t.Name, strings.TrimSpace(string(firstLine(stderrOut, stdout))))
-		}
-		return delegatedUnprobed, fmt.Sprintf(delegatedSkipPrereqFmt, t.Name, strings.TrimSpace(string(firstLine(stderrOut, stdout))))
-	}
-	_, installed := parseProbeStatusLine(string(stdout), t.Probe)
-	if installed {
-		return delegatedPresent, ""
-	}
-	return delegatedAbsent, ""
+// installPlan keeps missing tools in roster order within each install phase.
+type installPlan struct {
+	brew      []Tool
+	delegated []Tool
+	skipNotes []string
 }
 
-// delegatedState is the three-way install-state classification for a delegated
-// (non-brew) roster tool.
-type delegatedState int
+func (p *installPlan) add(t Tool, probe installProbe) {
+	switch probe.state {
+	case installAbsent:
+		if t.brewManaged() {
+			p.brew = append(p.brew, t)
+		} else {
+			p.delegated = append(p.delegated, t)
+		}
+	case installRefused, installUnprobed:
+		p.skipNotes = append(p.skipNotes, probe.note)
+	}
+}
+
+func (p installPlan) tools() []Tool {
+	return slices.Concat(p.brew, p.delegated)
+}
+
+type installState int
 
 const (
-	// delegatedAbsent — probe succeeded and reports not installed → actionable.
-	delegatedAbsent delegatedState = iota
-	// delegatedPresent — probe succeeded and reports installed → idempotent skip.
-	delegatedPresent
-	// delegatedRefused — the platform refuses the tool outright (run-kit's
-	// errDesktopMacOnly) → skip-with-note, never a failure.
-	delegatedRefused
-	// delegatedUnprobed — the probe itself could not answer (prerequisite
-	// binary missing, transport error, unexpected failure) → skip-with-note.
-	delegatedUnprobed
+	installAbsent installState = iota
+	installPresent
+	installRefused
+	installUnprobed
 )
+
+type installProbe struct {
+	state   installState
+	version string
+	note    string
+}
+
+func probeInstallState(ctx context.Context, t Tool) installProbe {
+	if t.brewManaged() {
+		installed, version := probeInstalledVersion(ctx, t.Formula)
+		if installed {
+			return installProbe{state: installPresent, version: version}
+		}
+		return installProbe{state: installAbsent}
+	}
+	return delegatedInstallState(ctx, t)
+}
+
+// delegatedInstallState captures both streams so an unsupported-platform refusal
+// stays distinct from an absent tool or an unavailable prerequisite.
+func delegatedInstallState(ctx context.Context, t Tool) installProbe {
+	stdout, stderr, code, err := proc.RunCaptured(ctx, t.Probe.Argv[0], t.Probe.Argv[1:]...)
+	if err != nil {
+		return installProbe{state: installUnprobed, note: fmt.Sprintf(delegatedSkipPrereqFmt, t.Name, err)}
+	}
+	if code != 0 {
+		detail := string(firstLine(stderr, stdout))
+		if isRkDesktopRefusal(stderr) || isRkDesktopRefusal(stdout) {
+			return installProbe{state: installRefused, note: fmt.Sprintf(delegatedSkipRefusalFmt, t.Name, detail)}
+		}
+		return installProbe{state: installUnprobed, note: fmt.Sprintf(delegatedSkipPrereqFmt, t.Name, detail)}
+	}
+	if version, installed := parseProbeStatusLine(string(stdout), t.Probe); installed {
+		return installProbe{state: installPresent, version: normalizeVersion(version)}
+	}
+	return installProbe{state: installAbsent}
+}
+
+func installArgv(t Tool) []string {
+	if t.brewManaged() {
+		return []string{brewBinary, "install", t.Formula}
+	}
+	return t.Install
+}
+
+func installPreviewRows(tools []Tool) []previewRow {
+	rows := make([]previewRow, 0, len(tools))
+	for _, t := range tools {
+		rows = append(rows, previewRow{label: t.Name, cmd: argvString(installArgv(t)...)})
+	}
+	return rows
+}
+
+// installTool records per-formula trust when supported, then streams the install.
+// A trust failure warns and leaves the install attempt as the outcome authority.
+func installTool(ctx context.Context, stdout, stderr io.Writer, command string, t Tool, trustEnabled bool) bool {
+	if t.brewManaged() && trustEnabled {
+		if code, err := brewTrustFormula(ctx, stdout, stderr, t.Formula); err != nil {
+			fmt.Fprintf(stderr, "shll %s: %s: trust step failed: %v (continuing to install)\n", command, t.Name, err)
+		} else if code != 0 {
+			fmt.Fprintf(stderr, "shll %s: %s: trust step exited %d (continuing to install)\n", command, t.Name, code)
+		}
+	}
+	code, err := runStreamedChild(ctx, stdout, stderr, installArgv(t)...)
+	if err != nil {
+		fmt.Fprintf(stderr, "shll %s: %s: %v\n", command, t.Name, err)
+	}
+	return err == nil && code == 0
+}
 
 // firstLine returns the first non-empty line of the first non-empty byte slice.
 func firstLine(blobs ...[]byte) []byte {

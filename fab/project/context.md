@@ -40,7 +40,7 @@ shll/
 |---------|---------|
 | `shll install` | Install or repair the whole suite by installing missing roster tools, then run shell and agent setup |
 | `shll uninstall` | Remove the installed Homebrew-managed roster and brew-managed shll in one brew call |
-| `shll update` | Refresh brew metadata once, record missing trust for shll and its formula's tap dependencies before self-upgrading, then delegate to installed tools' `update` commands. Tool names can scope an update |
+| `shll update` | Refresh brew metadata once, self-upgrade brew-managed shll after recording trust, install missing roster tools, and delegate upgrades for previously installed tools. Tool names can scope the run |
 | `shll shell-init <shell>` | Concatenate the shell-init output of all shll tools that expose one (today: `hexokit shell-init`, `wt shell-init`, `tu shell-init`, `hop shell-init`) |
 | `shll version` | Print versions of `shll` itself and every installed shll tool |
 
@@ -59,15 +59,18 @@ shll/
 
 The shll formula is the suite bundle in the second release of the dependency rollout. A tool formula must never depend on `sahil87/tap/shll`: HexoKit calls shll at runtime, and shll's suite dependency on HexoKit would make that formula edge cyclic. `rk-desktop` is managed through `rk desktop install` and `rk desktop update`.
 
-Every brew-managed tool exposes an `update` subcommand. `shll update` upgrades each installed tool by **delegating to that tool's own `update`** (appending `--skip-brew-update` when the tool advertises it) rather than calling `brew upgrade <formula>` directly — this preserves each tool's post-upgrade side effects, e.g. rk's daemon restart (Constitution Principle IV). A tool with no `update` subcommand would fall back to `brew upgrade`. Per-tool `update` commands continue to work standalone (Constitution Principle IV) — `shll update` does not deprecate them.
+`shll update` snapshots selected tools before the run and rechecks missing tools after the shll self-upgrade. It shares roster classification, formula trust, and install operations with `shll install`. Brew-managed tools are installed first. A missing rk-desktop can be installed through `rk desktop install` when its platform and prerequisite checks pass.
+
+Every brew-managed roster tool exposes an `update` subcommand. For each tool that was present at the start, shll **delegates to the tool's own `update`** and appends `--skip-brew-update` when the tool advertises it. This preserves the tool's post-upgrade steps, such as HexoKit's daemon restart. A brew-managed tool with no `update` subcommand falls back to `brew upgrade`. Per-tool update commands also work standalone.
 
 ## External commands shll invokes
 
 - `brew update --quiet` (once per `shll update`)
 - `brew info --json=v2 sahil87/tap/shll` (reads tap dependencies after the metadata refresh)
-- `brew trust --help`, `brew trust --json=v1`, and `brew trust --formula <formula>` (capability, current trust state, and per-formula trust)
+- `brew trust --help`, `brew trust --json=v1`, and `brew trust --formula <formula>` (capability, current trust state, and per-formula trust during update or install)
 - `brew upgrade sahil87/tap/<formula>` (shll self-upgrade, and the fallback for a tool with no `update` subcommand)
-- `brew install sahil87/tap/<formula>` (each missing brew-managed roster tool)
+- `brew install sahil87/tap/<formula>` (each missing brew-managed roster tool during update or install)
+- `rk desktop status`, `rk desktop install`, and `rk desktop update` (delegated probe, install, and upgrade)
 - `brew uninstall <formula…>` (the installed suite in one call)
 - `brew list --formula --versions sahil87/tap/<formula>` (or `command -v <tool>` for presence check)
 - `<tool> update --help` (capability probe — checks for the `--skip-brew-update` substring)
