@@ -29,7 +29,7 @@ Everything else — the manual brew bootstrap, from-source builds, shell-wiring 
 
 - **One-shot install** — `shll install` records per-formula Homebrew trust and then runs `brew install sahil87/tap/<formula>` for every roster tool you don't already have. Idempotent and safe to re-run.
 - **One-line shell integration** — `shll setup shell` appends a single eval line to your rc file that wires up `hexokit`, `wt`, `tu`, `hop`, and any future toolkit shell-init in one block. No more managing four eval lines.
-- **One update for everything** — `shll update` runs `brew update` once, then upgrades every installed roster tool in sequence. Skips ones you don't have. Skips itself if it wasn't installed via brew.
+- **One update for everything** — `shll update` refreshes Homebrew metadata, upgrades brew-managed shll, installs missing roster tools, and upgrades the tools you already had.
 - **Paste-friendly version dump** — `shll version` prints one row per tool, ideal for bug reports.
 - **At-a-glance roster** — `shll list` shows every managed tool with its install status, a one-line description, and its repo (plus `--json` for scripting).
 - **One-command health check** — `shll doctor` verifies each tool is installed, runnable, and shell-wired, with an actionable fix on every problem line.
@@ -48,13 +48,13 @@ shll install --no-agent-setup  # skip the automatic agent-harness wiring
 shll install --dry-run       # preview the brew install plan, change nothing
 ```
 
-Iterates the roster (`hexokit`, `rk-desktop`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`) and, for each brew-managed one that's missing, records per-formula Homebrew trust (`brew trust --formula sahil87/tap/<formula>`) **before** running `brew install sahil87/tap/<formula>`. Homebrew 6.0 makes tap-trust a hard install requirement, so this is what lets the install proceed; `brew trust` is idempotent, so re-runs stay clean. Already-installed tools are skipped silently. `rk-desktop` is the one non-brew entry — it delegates to `rk desktop install` (skipped with a note when `rk` is missing or the platform is unsupported). Does NOT upgrade — use `shll update` for that.
+Iterates the roster (`hexokit`, `rk-desktop`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`) and, for each brew-managed one that's missing, records per-formula Homebrew trust (`brew trust --formula sahil87/tap/<formula>`) **before** running `brew install sahil87/tap/<formula>`. Homebrew 6.0 makes tap-trust a hard install requirement, so this is what lets the install proceed; `brew trust` is idempotent, so re-runs stay clean. Already-installed tools are skipped silently. `rk-desktop` is the one non-brew entry — it delegates to `rk desktop install` (skipped with a note when `rk` is missing or the platform is unsupported). Use `shll update` to repair the roster and upgrade installed tools in one run.
 
 After the install outcome, `shll install` wires the machine automatically. It runs the equivalent of [`shll setup shell`](#shll-setup-shell--wire-the-rc-file-recommended) (appends the `eval "$(shll shell-init <shell>)"` block to your rc file — sentinel-managed and idempotent, so re-runs are no-ops), then [`shll setup agent --yes`](#shll-setup-agent--wire-agent-harnesses) (places the `shll-toolkit` agent skill and delegates HexoKit's dashboard hooks, forwarding `--yes` so hexokit's hook prompt can't hang an unattended run). Both steps are best-effort: a failure warns and prints that step's manual nudge, and never changes the install's exit code. Neither runs under `--dry-run`. Opt out with `--no-shell-setup` and/or `--no-agent-setup`; after a fresh wire, restart your shell or run `exec $SHELL`.
 
 Pass `--no-trust` to skip the trust step entirely (for users who manage trust themselves). If your Homebrew is too old to ship `brew trust` (pre-6.0, where trust isn't required anyway), the trust step is skipped gracefully and the install proceeds.
 
-Re-run `shll install` to repair any missing roster tools. `--dry-run` runs read-only install-status probes and lists the install commands for the missing tools (the real run also records per-formula trust before each install).
+Re-run `shll install` to repair missing tools and refresh machine wiring. With `--dry-run`, read-only probes list the missing tools and their install commands.
 
 Each install prints a `[N/M]` progress header, and a timing summary tail closes the run.
 
@@ -67,21 +67,23 @@ Quit the separately managed desktop app before removing it. On Linux, run `rk de
 ### `shll update` — upgrade everything
 
 ```sh
-shll update                  # upgrade shll + every installed roster tool
-shll update shll             # upgrade only shll itself
-shll update hop wt           # upgrade only a named subset
-shll update --dry-run        # preview the upgrade plan, change nothing
+shll update                  # install missing tools and upgrade the toolkit
+shll update shll             # upgrade only brew-managed shll
+shll update hop wt           # install or upgrade only hop and wt
+shll update --dry-run        # preview installs and upgrades
 ```
 
-Runs `brew update --quiet` once. For a Homebrew-managed shll, it establishes trust for shll before reading the refreshed formula, trusts any untrusted tap dependencies, then runs `brew upgrade sahil87/tap/shll`. It then delegates to each installed roster tool's **own `update` subcommand** (passing `--skip-brew-update` when the tool advertises it) so each tool's post-upgrade side effects — e.g. `hexokit`'s daemon restart — are preserved. A roster tool that exposes no `update` subcommand falls back to `brew upgrade sahil87/tap/<formula>`. Uninstalled tools are skipped silently, and the loop is best-effort — one tool's failure doesn't abort the rest. Brew and per-tool progress stream directly to your terminal. If a step goes quiet for 30 seconds — typically a slow or stalled download inside brew — shll prints a still-waiting line to stderr and keeps going, backing off between repeats; it never puts a deadline on brew.
+Runs `brew update --quiet` once. For a Homebrew-managed shll, it establishes trust for shll before reading the refreshed formula, trusts any untrusted tap dependencies, then runs `brew upgrade sahil87/tap/shll`. It rechecks missing tools after the self-upgrade and installs anything still absent, recording per-formula trust where supported. For rk-desktop it runs `rk desktop install` when the platform and prerequisite checks pass, or prints a skip note.
+
+Tools present at the start are upgraded through their **own `update` subcommands**, so post-upgrade steps such as HexoKit's daemon restart still run. shll forwards `--skip-brew-update` when the tool advertises it and uses `brew upgrade` for a Homebrew tool with no `update` subcommand. After a tool fails, shll continues with the remaining steps. Brew and per-tool progress stream to the terminal. After 30 seconds of silence, shll prints a still-waiting line to stderr and backs off between repeats.
 
 When agent skills were previously placed via [`shll setup agent`](#shll-setup-agent--wire-agent-harnesses), the run ends by re-running `shll setup agent --yes` (as a subprocess, so the freshly upgraded binary places its own skill content) — the placed skills track the toolkit they describe without a manual follow-up. The refresh always forwards `--yes`, so HexoKit's hook confirmation never fires and an update never stops to ask anything. It is placement-gated (a machine that never opted in gets no writes), best-effort (it never changes the run's exit code), and previewed by `--dry-run`. `shll update --yes` (or `-y`) is still accepted for compatibility and has no effect.
 
 > **Renamed formula.** HexoKit's formula was `rk`, then `run-kit`, and is now `hexokit`. The tap's `formula_renames.json` migrates an old keg to `hexokit` on the next `brew update` / `brew upgrade`, so shll carries no migration path of its own: it manages `sahil87/tap/hexokit`, accepts `rk` and `run-kit` as target aliases, and — when `hexokit` isn't on `PATH` — probes the old binary names so `shll list`/`version`/`doctor` still report the install.
 
-Pass one or more tool names to scope the run to a subset (valid targets: `shll`, `hexokit`, `rk-desktop`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`; the legacy aliases `rk` and `run-kit` resolve to `hexokit`), processed in roster order regardless of arg order. A named-but-not-installed target is a hard error here (unlike the whole-roster sweep, which silently skips it). `--dry-run` runs the read-only probes, prints the exact commands the real run would execute (`shll (self)` first when brew-installed), then exits without writing anything.
+Pass one or more names to install or upgrade just those tools. Valid targets are `shll`, `hexokit`, `rk-desktop`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, and `hop`. The legacy aliases `rk` and `run-kit` select `hexokit`. Explicitly selecting `shll` requires a Homebrew installation of shll. Use `--dry-run` to preview the self-upgrade, installs, and delegated updates in run order with read-only probes.
 
-Each tool gets a `[N/M]` progress header, and a timing summary tail (`Done — N of M tools succeeded in <dur>.`) closes the run. After the tail, a compact **"What changed:"** digest lists the release-note titles for every tool that actually bumped, followed by a copy-pasteable `shll changelog` command for the full notes.
+Each action gets a `[N/M]` progress header. The summary reports successes, failures, and elapsed time. The **What changed** digest lists recorded version changes with release notes and reports freshly installed tools with their versions.
 
 ### `shll check-updates` — is anything outdated? (read-only)
 
@@ -270,7 +272,7 @@ shll has no state, no database, and no special knowledge of the tools it wraps. 
 | `shll` command | What it actually runs |
 |----------------|------------------------|
 | `shll install` | `brew trust --formula sahil87/tap/<formula>` then `brew install sahil87/tap/<formula>` per missing tool (`--no-trust` skips the trust step), then the automatic shell-wiring and agent-wiring steps (`--no-shell-setup` / `--no-agent-setup` opt out) |
-| `shll update` | `brew update --quiet` once, self-upgrade, then each installed tool's own `update` (delegated; `brew upgrade` fallback only when a tool has no `update`) |
+| `shll update` | `brew update --quiet` once, brew-managed self-upgrade, shared install steps for missing tools, then delegated `update` for tools present at the start |
 | `shll check-updates` | fetches `hexokit.com/versions.json` (shll.ai fallback; or GitHub releases with `--source github`), joins against `brew list --versions`, reports pending updates — read-only |
 | `shll changelog` | fetches each tool's GitHub releases (public API), filters to the requested version range, renders the notes |
 | `shll shell-init zsh` | concatenates the stdout of each installed tool's `<tool> shell-init zsh` |

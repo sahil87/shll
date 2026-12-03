@@ -8,7 +8,7 @@ The deep guide to getting `shll` and the rest of the [HexoKit toolkit](https://h
 
 ## Bootstrap via Homebrew
 
-The one-liner bootstraps `shll`, installs missing tools across the whole toolkit, then upgrades installed tools. On Ubuntu or Debian images without curl, run `sudo apt-get install -y curl` first.
+The one-liner bootstraps `shll`, runs `shll install` to install tools and wire the machine, then runs `shll update` to repair any remaining gaps and upgrade installed tools. On Ubuntu or Debian images without curl, run `sudo apt-get install -y curl` first.
 
 ```sh
 curl -fsSL https://hexokit.com/install | sh     # the whole toolkit
@@ -48,7 +48,7 @@ The installer reuses an existing Homebrew installation. When Homebrew supports `
 
 The script hands off to `shll install`, then `shll update` after a successful install. The bootstrap forwards flags to `shll install` and invokes `shll update` without arguments.
 
-- **Updating installed tools runs their update contracts** — each tool's own `update` side effects included (e.g. hexokit restarts its daemon). Freshly installed tools are cheap no-op updates. A failed install stops the bootstrap, so the update pass never runs over a broken install.
+- **The closing update pass installs anything still missing and runs each previously present tool's update.** This preserves steps such as HexoKit's daemon restart. Tools installed during the closing pass are already current and are left out of its update phase. The closing pass runs after a successful `shll install`.
 - **Shell integration and agent setup run automatically** at the end of `shll install`. If either step fails, shll prints a warning and the manual command. To opt out of agent setup during bootstrap, run `curl -fsSL https://hexokit.com/install | sh -s -- --no-agent-setup`.
 
 > **A failed download exits 0.** If the download itself fails, `curl -fsSL … | sh` still **exits 0 silently** — `sh` reads the empty input and succeeds — so an `&&`-chained next step proceeds as if the install worked. Curl's error does appear on stderr (that's the `-S`), but the pipeline's exit code cannot be trusted. (The script's `main()` wrapper protects against *partial* execution of a truncated download, not against a *failed* one.) After a run that seemed to do nothing, check `command -v shll` — or re-read stderr — before chaining on.
@@ -95,9 +95,7 @@ shll install --no-agent-setup   # skip the agent-harness wiring
 
 Both halves are re-runnable any time via `shll setup` (or individually as `shll setup shell` / `shll setup agent`) — e.g. after installing a new shell or a new agent harness.
 
-`shll install` does **not** upgrade — it only installs what's missing. Use [`shll update`](workflows.md#day-to-day-shll-update) for upgrades. It also runs no `brew update --quiet` first: `brew install` resolves the formula via the tap directly, so the metadata refresh that `shll update` performs is intentionally absent here.
-
-Use `shll install` to repair missing roster tools on an existing installation.
+`shll install` repairs missing roster tools and reruns machine wiring using the Homebrew metadata already on disk. For day-to-day maintenance, use [`shll update`](workflows.md#day-to-day-shll-update) to refresh Homebrew metadata, repair missing tools, and upgrade tools already present.
 
 Requires Homebrew. If `brew` isn't on `PATH`, `shll install` prints `shll install requires Homebrew. Install from https://brew.sh` and exits 1.
 
@@ -109,7 +107,7 @@ cd shll
 just install
 ```
 
-`just install` builds the binary and copies it to `~/.local/bin/shll`. Make sure that directory is on your `$PATH`. A from-source build participates in `shll shell-init` and `shll version` exactly like a brew install — install detection is by binary-on-PATH, not by brew. One caveat: a non-brew `shll` is **not** self-upgraded by `shll update` (there's no brew formula to upgrade), and it reports its own version as whatever the build stamped (`dev` for an unstamped local build).
+`just install` builds the binary and copies it to `~/.local/bin/shll`. Make sure that directory is on your `$PATH`. A from-source build participates in `shll shell-init` and `shll version` exactly like a brew install — install detection is by binary-on-PATH, not by brew. With a from-source shll, `shll update` still installs and upgrades roster tools. Rebuild shll from source to upgrade the manager itself. The reported shll version comes from the build stamp, or `dev` for an unstamped local build.
 
 ## `shll setup shell` — wire the rc file (recommended)
 

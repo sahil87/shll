@@ -26,25 +26,26 @@ The one-liner runs steps 1–5 for the whole toolkit. Reload the shell afterward
 shll update
 ```
 
-One command to upgrade everything you have installed. The sequence:
+`shll update` installs missing roster tools and upgrades the ones already present. It checks the roster first, then runs these steps:
 
-1. **`brew update --quiet`, exactly once.** A single metadata refresh for the whole run — `shll` tells each delegated per-tool update that *advertises* `--skip-brew-update` to skip its own internal `brew update`, so there's no redundant refresh. (A tool predating that flag runs its own `brew update`, costing one extra refresh for that tool — see [`shll update`](install.md).)
-2. **Self-upgrade.** For a brew-managed `shll`, the update establishes trust for shll, reads its refreshed formula, trusts any untrusted tap dependencies, then runs `brew upgrade sahil87/tap/shll`.
-3. **Per-tool upgrade, by delegation.** For each *installed* roster tool, `shll update` invokes that tool's **own `update` subcommand** (with `--skip-brew-update` when the tool advertises it) rather than calling `brew upgrade` directly. This preserves each tool's post-upgrade side effects — e.g. `rk`'s daemon restart — that a bare `brew upgrade` would silently drop. rk-desktop delegates to `rk desktop update` (it has no brew formula). A brew-managed tool that exposes no `update` subcommand falls back to `brew upgrade`.
+1. **Refresh Homebrew metadata.** shll runs `brew update --quiet` once and passes `--skip-brew-update` to delegated updates that advertise it. Older tools may still refresh Homebrew themselves.
+2. **Upgrade brew-managed shll.** shll records trust for its formula and any untrusted tap dependencies before running `brew upgrade sahil87/tap/shll`.
+3. **Install missing tools.** shll rechecks what was missing at the start, in case the self-upgrade installed a dependency. It records per-formula trust where supported and runs `brew install` for formulas still absent. It then delegates missing rk-desktop to `rk desktop install`, with a skip note when the platform is unsupported or its prerequisite is unavailable.
+4. **Delegate upgrades for tools present at the start.** shll invokes each tool's own `update` so post-upgrade steps such as HexoKit's daemon restart still run. An installed rk-desktop uses `rk desktop update`. A Homebrew tool with no `update` subcommand uses `brew upgrade`.
 
-Uninstalled tools are skipped (graceful degradation), and the loop is best-effort: a single tool's failure doesn't abort the rest. `brew`'s progress streams straight to your terminal. A step that goes quiet for 30 seconds — usually a slow download inside brew — gets a still-waiting line on stderr (backing off between repeats) rather than silence; shll never puts a deadline on brew.
+A failed tool step contributes to exit 1 and the remaining steps still run. Progress streams to the terminal. After 30 seconds of silence, shll prints a still-waiting line to stderr and backs off between repeats.
 
-`shll update` prints a `[N/M]` progress header before each tool and a timing summary tail at the end (`Done — N of M tools succeeded in <dur>.`, or a `X succeeded, Y failed in <dur>` form on partial failure). The tail reports exit-code outcomes and run duration — it never claims "updated" vs. "up-to-date", since the sub-tools' own output streamed past.
+Each action gets a `[N/M]` progress header. The summary reports how many succeeded or failed and how long the run took. The **What changed** digest lists new installations with known versions and release notes for version upgrades.
 
-Preview without changing anything:
+Preview with read-only probes:
 
 ```sh
 shll update --dry-run
 ```
 
-`--dry-run` runs the read-only probes (so the preview is accurate) but performs **no writes** — no `brew update`, no `brew upgrade`, no `<tool> update`. It prints an aligned table of the exact commands the real run would execute, in roster order (`shll (self)` first when brew-installed), then exits 0. The same flag exists on `shll install`.
+The preview lists the shll self step when applicable, then installs, then delegated updates. It includes all tools that are currently missing, including any that the self-upgrade may supply. An unsupported rk-desktop gets the same skip note in preview and live runs.
 
-You can also scope a run to specific tools: `shll update hop wt` upgrades just those (plus `shll update shll` for the self-upgrade alone). A named-but-not-installed target is an error here (unlike a whole-roster run, which silently skips it).
+Scope the run with `shll update hop wt` to install or upgrade those tools, or use `shll update shll` for just the Homebrew-managed self-upgrade.
 
 ## Composing shell-init
 
@@ -86,7 +87,7 @@ One column-aligned row for `shll` itself plus each roster tool — plain text, n
 | `shll` command | What it actually runs |
 |----------------|------------------------|
 | `shll install` | `brew trust --formula sahil87/tap/<formula>` then `brew install sahil87/tap/<formula>` per missing brew-managed tool (`--no-trust` skips the trust step); `rk desktop install` for rk-desktop |
-| `shll update` | `brew update --quiet` once, self-upgrade, then each installed tool's own `update` (delegated; `rk desktop update` for rk-desktop; `brew upgrade` fallback only when a brew-managed tool has no `update`) |
+| `shll update` | `brew update --quiet` once, brew-managed self-upgrade, shared install steps for missing tools, then delegated `update` for tools present at the start |
 | `shll shell-init zsh` | concatenates the stdout of each installed tool's `<tool> shell-init zsh` |
 | `shll version` | invokes `<tool> --version` per tool (`rk desktop status` for rk-desktop), formats as a table |
 

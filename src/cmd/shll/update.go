@@ -35,12 +35,12 @@ const skipBrewUpdateFlag = "--skip-brew-update"
 // Tool.Name. Named per code-quality.md (no magic strings).
 const shllSelfLabel = "shll (self)"
 
+var shllUpgradeArgv = []string{brewBinary, "upgrade", shllFormula}
+
 const shllDependencyTrustWarning = "shll update: could not trust shll's formula dependencies (continuing)"
 const shllDependencyTrustPreviewNote = "Note: shll's formula dependencies could not be read. Dependency trust will be resolved at run time."
 
-// noToolsInstalledMsg is the nothing-to-do message for `shll update` (no roster tool
-// installed AND shll itself not brew-installed). Shared by the normal short-circuit and
-// the dry-run empty case so both read identically. Named per code-quality.md.
+// noToolsInstalledMsg is the empty-roster message for `shll changelog`.
 const noToolsInstalledMsg = "No shll tools installed."
 
 // updatePreviewSkillRefreshFmt is the dry-run preview line for the conditional
@@ -59,40 +59,35 @@ const updateYesUsage = "accepted for compatibility; has no effect (the end-of-ru
 func newUpdateCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "update [tool...]",
-		Short: "brew update + per-tool update for shll and every installed shll tool",
-		Long: `Update shll itself and every installed shll tool.
+		Short: "Install missing roster tools and upgrade the toolkit",
+		Long: `Install missing roster tools and upgrade the toolkit.
 
-shll update runs ` + "`brew update --quiet`" + ` once. When upgrading a brew-managed
-shll, it establishes trust for shll before reading its refreshed formula. It then
-records any missing trust for its tap dependencies before running ` + "`brew upgrade sahil87/tap/shll`" + `.
-It then delegates to each installed roster
-tool's own ` + "`update`" + ` subcommand (with ` + "`--skip-brew-update`" + ` when the tool
-advertises it) so each tool's post-upgrade side effects (e.g. rk's daemon restart)
-are preserved. rk-desktop is not a brew formula — it delegates to ` + "`rk desktop update`" + `
-(and is skipped when ` + "`rk`" + ` is absent or the platform is unsupported). A
-brew-managed roster tool that exposes no ` + "`update`" + ` is upgraded via
-` + "`brew upgrade sahil87/tap/<formula>`" + ` instead. Uninstalled tools (including shll
-itself, e.g. on a ` + "`go install`" + ` dev build) are skipped silently. Brew and per-tool
-progress output streams directly to your terminal. If a step goes quiet for 30s
-(typically a slow or stalled download inside brew), shll prints a still-waiting
-line to stderr and keeps waiting, backing off between repeats; it never imposes
-a deadline on brew.
+shll update runs brew update --quiet once. When upgrading a brew-managed shll,
+it records trust for shll and its tap dependencies before running
+brew upgrade sahil87/tap/shll. It then rechecks missing tools and installs those
+still absent, recording per-formula trust when Homebrew supports it.
 
-When agent skills were previously placed via ` + "`shll setup agent`" + `, the run ends by
-re-running ` + "`shll setup agent --yes`" + ` so the placed skills track the freshly upgraded
-binaries (best-effort; skipped entirely when no placement exists). ` + "`--yes`" + ` is always
-forwarded through that refresh into the hexokit delegation, so its confirmation
-prompt never fires — nothing about an update prompts. ` + "`--yes`" + ` (or ` + "`-y`" + `) on
-` + "`shll update`" + ` itself is still accepted for compatibility and has no effect.
+Tools present at the start of the run delegate to their own update subcommands
+to preserve post-upgrade steps such as HexoKit's daemon restart. shll passes
+--skip-brew-update when a tool advertises it and uses brew upgrade for a
+brew-managed tool with no update subcommand. rk-desktop uses rk desktop install
+or rk desktop update and is skipped with a note when the platform or prerequisite
+is unavailable.
 
-With no arguments, shll update processes the whole roster as above. Pass one or
-more tool names to update only that subset (valid targets: shll, hexokit,
-rk-desktop, fab-kit, gig, wt, idea, tu, hop; the legacy aliases ` + "`rk`" + ` and ` + "`run-kit`" + ` resolve to
-hexokit) — e.g. ` + "`shll update shll`" + ` to bump only shll itself, or
-` + "`shll update hop wt`" + ` for a pair. The subset is always processed in roster order
-regardless of the order given. An unknown name, or a named tool that is not
-installed, is a hard error (a named tool, unlike the whole-roster sweep, is not
-silently skipped).`,
+With no arguments the command processes the whole roster. Pass one or more
+targets to scope the run. Valid targets are ` + validTargets() + `.
+The legacy names rk and run-kit resolve to hexokit. Unknown targets fail before
+any work. Explicitly targeting shll requires a Homebrew installation of shll.
+
+Progress streams to the terminal. After 30 seconds of silence shll prints a
+still-waiting line and backs off between repeats. When agent skills were
+previously placed, shll runs shll setup agent --yes at the end to refresh them.
+Update runs unattended. The --yes and -y flags are accepted for compatibility.
+
+  shll update
+  shll update gig wt
+  shll update shll
+  shll update --dry-run`,
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			dryRun, _ := cmd.Flags().GetBool(dryRunFlag)
@@ -113,384 +108,238 @@ const dryRunFlag = "dry-run"
 // dryRunFlagUsage is the shared cobra usage string for the --dry-run flag.
 const dryRunFlagUsage = "preview what would run, without making any changes"
 
-// probeResult is the per-roster-tool outcome of the read-only capability probes.
-// Indexed by roster position so results stay in roster order regardless of the
-// order the concurrent probes complete in.
+// probeResult is the pre-run state of a selected roster tool.
 type probeResult struct {
-	// installed reports whether the tool's formula is brew-installed.
-	installed bool
-	// supportsSkipFlag reports whether the tool's `update --help` advertises
-	// the `--skip-brew-update` flag. Only meaningful when installed and the tool
-	// has a non-empty Update argv.
+	tool Tool
+	installProbe
 	supportsSkipFlag bool
-	// beforeVersion is the tool's installed version, captured from the SAME
-	// `brew list --formula --versions` read the install probe runs (never from
-	// streamed foreground output — code-quality.md). "" when not installed or the
-	// version could not be parsed. Feeds the post-upgrade "What changed:" digest.
-	beforeVersion string
 }
 
-// runUpdate is the implementation seam for `shll update`. Extracted from the
-// cobra factory so update_test.go can drive it directly with bytes.Buffer
-// writers and a fake proc.Runner. When dryRun is set, the read-only probes still
-// run and the planned commands are previewed without refreshing metadata,
-// writing trust, or upgrading tools.
-//
-// args are the positional tool-name targets. Empty args = the whole-roster run
-// (unchanged behavior). One or more args restrict the run to that validated
-// subset (valid targets: the Roster names plus shll itself). An unknown name is a
-// hard error reported before any work; a named-but-not-installed target is an
-// error too (distinct from the whole-roster graceful skip — explicitly naming a
-// tool means the user expects it present).
-//
-// env resolves $HOME for the agent-skill placement probe (the conditional
-// end-of-run refresh) — injected so tests never touch the real ~. Production
-// passes os.Getenv.
-//
-// Nothing here prompts: the per-tool delegated updates and the shll self-upgrade
-// are prompt-free by the update standard, and the end-of-run refresh always runs
-// `shll setup agent --yes`. `shll update --yes` is therefore accepted but inert,
-// and this seam takes no yes parameter.
+const updateDependencyInstalledNote = "note: %s was installed with shll as a formula dependency"
+const updateAlreadyInstalledNote = "note: %s is already installed"
+
+// runUpdate snapshots the selected tools, refreshes Homebrew and upgrades shll
+// when selected, then installs missing tools before upgrading the original
+// installed set. Dry-run renders the snapshot without starting the write phase.
 func runUpdate(ctx context.Context, env func(string) string, stdout, stderr io.Writer, dryRun bool, args []string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 
-	// Resolve the subset UP FRONT — before hasBrew, the status line, and any
-	// probe — so an unknown target fails loudly with no brew/network side effect.
-	// shll itself is a valid `update` target (the motivating
-	// `shll update shll` case). Empty args yields an empty selection and the
-	// subset==false path below keeps the whole-roster behavior.
-	subset := len(args) > 0
 	selected, selfSelected, aliased, err := resolveTargets(args)
 	if err != nil {
 		fmt.Fprintf(stderr, "shll update: %v\n", err)
 		return errSilent
 	}
-
 	if !hasBrew(ctx) {
 		fmt.Fprintln(stderr, brewMissingHint)
 		return errSilent
 	}
 
-	// Legacy-alias notice: when the user named a retired token (e.g. `rk`), tell
-	// them its canonical name once. Printed to stdout (not stderr) — it is a
-	// friendly note, not an error — before the status line so it leads the output.
 	printAliasNotices(stdout, aliased)
-
-	// Instant first byte: tell the user we're working before the probe phase.
-	// Printed unconditionally — before the nothing-to-do short-circuit — so the
-	// empty case reads "Checking…\nNo shll tools installed.".
 	fmt.Fprintln(stdout, updateStatusLine)
-
-	// Concurrent read-only capability probes across the roster. These take no
-	// brew write lock, so they are safe to run in parallel — the explicit
-	// carve-out to the "sequential, not parallel" decision, which governs
-	// upgrades only. Their stdout is captured by proc.Run (not foregrounded);
-	// proc.Run's TransportCapture still streams stderr to the terminal, but the
-	// probes run here (`brew list --versions` and `<tool> update --help`, only
-	// for installed tools that have an Update argv) write their meaningful output
-	// to stdout and are silent on stderr in the normal case, so concurrent stderr
-	// interleaving is a rare, cosmetic edge rather than a correctness concern.
-	// Results are indexed by roster position so they stay in roster order
-	// regardless of completion order (the upgrade loop below relies on roster
-	// ordering). Concurrency lives here in the caller; every subprocess call still
-	// routes through internal/proc (Constitution I).
-	probes := probeRoster(ctx)
-
-	// Self-upgrade only when shll was installed via brew. A `go install` or
-	// local-build shll is not brew-managed and brew upgrade would error. For a
-	// subset run, shll is acted on only when it was explicitly named. ONE
-	// probeInstalledVersion read yields both the install fact AND shll's
-	// pre-upgrade formula version (beforeShll) — the same single-read pattern
-	// probeTool uses for roster tools, collapsing the former isInstalled +
-	// separate installedVersion pair into one brew call.
-	shllInstalled, beforeShll := probeInstalledVersion(ctx, shllFormula)
-	shllSelfInstalled := shllInstalled
-	if subset {
-		shllSelfInstalled = selfSelected && shllInstalled
+	wholeRoster := len(args) == 0
+	if wholeRoster {
+		selected = Roster
 	}
-
-	// Apply the subset to the probe results: a subset run acts on the named tools
-	// only. First enforce the named-but-not-installed error, THEN mark every
-	// non-selected roster tool as not-installed so the existing
-	// total/upgrade-loop/dry-run/tail code paths operate on the subset with no
-	// structural change (they all key off probes[i].installed). The whole-roster
-	// run leaves probes untouched.
-	if subset {
-		want := make(map[string]bool, len(selected))
-		for _, t := range selected {
-			want[t.Name] = true
-		}
-
-		// Named-but-not-installed is an error (distinct from the whole-roster
-		// graceful skip): explicitly naming a tool means the user expects it
-		// present, so its absence is surfaced rather than silently skipped. Probe
-		// results for selected tools still carry their true install status (only
-		// non-selected tools get zeroed, below). Check every selected target (incl.
-		// shll-self) before any brew write, and report all missing targets at once
-		// in roster order for a better one-shot fix.
-		var missingNamed []string
-		if selfSelected && !shllInstalled {
-			missingNamed = append(missingNamed, shllTargetToken)
-		}
-		for i, t := range Roster {
-			if want[t.Name] && !probes[i].installed {
-				missingNamed = append(missingNamed, t.Name)
-			}
-		}
-		if len(missingNamed) > 0 {
-			for _, name := range missingNamed {
-				fmt.Fprintf(stderr, "shll update: %s: not installed\n", name)
-			}
+	var selfInstalled bool
+	var beforeShll string
+	if wholeRoster || selfSelected {
+		selfInstalled, beforeShll = probeInstalledVersion(ctx, shllFormula)
+		if selfSelected && !selfInstalled {
+			fmt.Fprintf(stderr, "shll update: %s: not installed\n", shllTargetToken)
 			return errSilent
 		}
+	}
 
-		for i := range Roster {
-			if !want[Roster[i].Name] {
-				probes[i].installed = false
-			}
+	var installs installPlan
+	var upgrades []probeResult
+	for _, p := range probeRoster(ctx, selected) {
+		installs.add(p.tool, p.installProbe)
+		if p.state == installPresent {
+			upgrades = append(upgrades, p)
 		}
 	}
-
-	// Count the selected, installed tools once for both preview and progress.
-	total := 0
-	if shllSelfInstalled {
-		total++
-	}
-	for _, p := range probes {
-		if p.installed {
-			total++
-		}
+	for _, note := range installs.skipNotes {
+		fmt.Fprintln(stdout, note)
 	}
 
+	missing := installs.tools()
+	updateCount := len(upgrades)
+	if selfInstalled {
+		updateCount++
+	}
+	total := len(missing) + updateCount
 	if total == 0 {
-		fmt.Fprintln(stdout, noToolsInstalledMsg)
 		return nil
 	}
-
-	// Dry-run: probes have run (they are reads); now preview the exact commands
-	// the real run WOULD execute and exit 0 with NO write. The preview lists only
-	// actionable tools — shll (self) first when brew-installed, then each installed
-	// roster tool in roster order — using the same argv upgradeTool would build.
-	// Critically, NO `brew update --quiet`, NO `brew upgrade`, NO `<tool> update`
-	// is invoked below this point in dry-run.
 	if dryRun {
-		var rows []previewRow
-		depsAvailable := true
-		if shllSelfInstalled {
-			rows, depsAvailable = previewShllFormulaTrust(ctx)
-			rows = append(rows, previewRow{label: shllSelfLabel, cmd: argvString(brewBinary, "upgrade", shllFormula)})
-		}
-		for i, t := range Roster {
-			if !probes[i].installed {
-				continue
-			}
-			rows = append(rows, previewRow{label: t.Name, cmd: argvString(upgradeArgv(t, probes[i].supportsSkipFlag)...)})
-		}
-		printUpdatePreview(stdout, rows, total)
-		if !depsAvailable {
-			fmt.Fprintln(stdout, shllDependencyTrustPreviewNote)
-		}
-		// The real run ends with the conditional agent-skill refresh; preview it
-		// under the same placement guard so the dry-run mirrors the live path
-		// (principle №5 — an inaccurate preview is worse than none). Kept out of
-		// the tool rows: the header counts tools, and the refresh is not one.
-		if placed, _ := agentSkillPlacementState(env); placed {
-			fmt.Fprintf(stdout, updatePreviewSkillRefreshFmt+"\n", argvString(refreshArgv()...))
-		}
+		previewUpdate(ctx, env, stdout, selfInstalled, missing, upgrades, updateCount)
 		return nil
 	}
 
-	// Wall-clock start for the run-duration suffix in the summary tail. Captured
-	// from the injectable nowFunc seam (clock.go) so tests pin it deterministically.
-	// Taken after the short-circuit/dry-run returns so it measures only the
-	// write-phase the tail summarizes.
 	start := nowFunc()
-
-	// OSC 9;4 terminal progress (progress.go), on stderr so the invisible control
-	// channel never lands in piped stdout. Constructed only once the write phase
-	// begins — the dry-run/short-circuit/pre-write error paths above emit nothing —
-	// and removed via defer so EVERY post-construction exit (the brew-update
-	// failure return, success, a panic) clears the terminal's progress state.
-	// Indeterminate covers the run-wide brew refresh; the per-tool loop below
-	// switches to determinate roster-position progress.
 	progress := newProgressReporter(stderr, env)
 	defer progress.remove()
 	progress.indeterminate()
-
-	// runChild runs one write-phase child (brew update/upgrade, delegated
-	// <tool> update) via the shared streamed-tail helper (null stdin, live
-	// tee — see runStreamedChild). The end-of-run agent-skill refresh is not
-	// one of these: it stays on RunForeground (inherited stdio). It always
-	// runs with --yes, so it never asks for confirmation either.
-	runChild := func(argv ...string) (int, error) {
-		return runStreamedChild(ctx, stdout, stderr, argv...)
+	if err := refreshUpdateMetadata(ctx, stdout, stderr); err != nil {
+		return err
 	}
 
-	// Refresh brew metadata once. Streamed live so users see progress. Because
-	// each delegated `<tool> update --skip-brew-update` skips its own internal
-	// brew update, this run-wide refresh happens exactly once.
-	// RunStreamedTail returns (code, nil) when the subprocess exits non-zero
-	// (it only sets err when exec itself fails before/after spawn), so we must
-	// check both code != 0 and err != nil to treat any non-success as failure.
-	if code, err := runChild(brewBinary, "update", "--quiet"); err != nil || code != 0 {
-		if err != nil {
-			fmt.Fprintf(stderr, "shll update: brew update failed: %v\n", err)
-		} else {
-			fmt.Fprintf(stderr, "shll update: brew update failed: exit code %d\n", code)
-		}
-		return errSilent
-	}
-
-	// Best-effort: failures are recorded and reflected in the exit code, but
-	// never abort the loop — same policy for shll-self and every roster tool.
-	anyFailed := false
-
-	// Per-tool boundary framing. The color decision is computed once against the
-	// stdout writer (a TTY+NO_COLOR check) and reused for every header and the
-	// tail, so headers and tail stay on the same stream the foregrounded sub-tool
-	// output is written to (stdout) and never to stderr. succeeded feeds the
-	// summary tail; it counts by exit code only, mirroring the anyFailed facts.
-	//
-	// pos is the running 1-based position. shll (self) is the first header.
 	color := colorEnabled(stdout)
-	succeeded := 0
-	pos := 0
-
-	// updateHeader emits the per-tool header with a blank line before every header
-	// EXCEPT the first (section spacing — make tool boundaries obvious).
+	pos, succeeded := 0, 0
+	anyFailed := false
 	updateHeader := func(name string) {
 		pos++
 		if pos > 1 {
 			fmt.Fprintln(stdout)
 		}
 		printToolHeader(stdout, name, pos, total, color)
-		// Determinate progress: completed-so-far at each tool boundary. A failure
-		// pulse (errorState at pos*100/total) lands on the same value this set
-		// resumes at for the next tool, so the bar stays monotonic.
 		progress.set((pos - 1) * 100 / total)
 	}
-
-	// bumps records the version transitions of tools that ACTUALLY changed
-	// (before != after, both known) after a successful upgrade — the input to the
-	// "What changed:" digest tail. Collected in roster order (shll first) so the
-	// digest renders deterministically. Presentation-only: it never touches
-	// anyFailed or the exit code.
-	var bumps []versionBump
-
-	// Self-upgrade shll first so subsequent operations in this run benefit from
-	// the updated binary on disk (the running process keeps its mapped image,
-	// but a follow-up invocation picks up the new binary). shll has no `update`
-	// subcommand to call on itself, so this stays a direct brew upgrade.
-	if shllSelfInstalled {
-		updateHeader(shllSelfLabel)
-		if !trustShllFormulaDependencies(ctx, stdout, stderr) {
-			fmt.Fprintln(stderr, shllDependencyTrustWarning)
-		}
-		// shll's pre-upgrade formula version (beforeShll) was captured above by the
-		// single probeInstalledVersion read — a captured brew read, not the running
-		// process's ldflags version, so the digest reports the brew-formula
-		// transition the upgrade performed.
-		// The run already refreshed the tap (`brew update --quiet` above) and
-		// trusted the dependencies of exactly that formula, so the upgrade must
-		// not auto-update again and pick up a newer formula with untrusted
-		// dependencies (brewNoAutoUpdateEnv).
-		code, err := runStreamedChildEnv(ctx, stdout, stderr, []string{brewNoAutoUpdateEnv}, brewBinary, "upgrade", shllFormula)
-		if err != nil {
-			fmt.Fprintf(stderr, "shll update: shll: %v\n", err)
-			anyFailed = true
-			progress.errorState(pos * 100 / total)
-		} else if code != 0 {
-			anyFailed = true
-			progress.errorState(pos * 100 / total)
-		} else {
+	finishStep := func(ok bool) {
+		if ok {
 			succeeded++
-			// Re-query the after-version and record a bump when it changed.
-			if b, ok := makeBump(shllTargetToken, shllSelf.Repo, beforeShll, installedVersion(ctx, shllFormula)); ok {
-				bumps = append(bumps, b)
+		} else {
+			anyFailed = true
+			progress.errorState(pos * 100 / total)
+		}
+	}
+
+	var changes []versionChange
+	selfUpgraded := false
+	if selfInstalled {
+		updateHeader(shllSelfLabel)
+		selfUpgraded = upgradeShll(ctx, stdout, stderr)
+		finishStep(selfUpgraded)
+		if selfUpgraded {
+			if bump, changed := makeBump(shllTargetToken, shllSelf.Repo, beforeShll, installedVersion(ctx, shllFormula)); changed {
+				changes = append(changes, bump)
 			}
 		}
 	}
 
-	// Sequentially upgrade each installed roster tool in roster order (Design
-	// Decision #3 — brew lock + interleaved foreground output mean upgrades stay
-	// serial). Per-tool dispatch (upgradeTool):
-	//   - has Update argv + supports the flag → `<tool> update --skip-brew-update`
-	//   - has Update argv but no flag (version skew) → `<tool> update` (no flag)
-	//   - no Update argv (hypothetical future tool) → `brew upgrade <formula>`
-	// A failure in one tool is surfaced but does not abort the run — best-effort
-	// across the roster (Constitution V — Graceful Degradation). The overall exit
-	// code reflects whether any failed.
-	for i, t := range Roster {
-		if !probes[i].installed {
-			continue
-		}
+	// Recheck only the original install candidates. A self-upgrade may have
+	// installed some as formula dependencies without changing the action count.
+	current := make([]installProbe, len(missing))
+	needsBrewInstall := false
+	for i, t := range missing {
+		current[i] = probeUpdateInstallState(ctx, t)
+		needsBrewInstall = needsBrewInstall || (t.brewManaged() && current[i].state == installAbsent)
+	}
+	trustEnabled := needsBrewInstall && brewTrustAvailable(ctx)
+	for i, t := range missing {
 		updateHeader(t.Name)
-		code, err := upgradeTool(ctx, stdout, stderr, t, probes[i])
-		if err != nil {
-			fmt.Fprintf(stderr, "shll update: %s: %v\n", t.Name, err)
-			anyFailed = true
-			progress.errorState(pos * 100 / total)
-			continue
-		}
-		if code != 0 {
-			anyFailed = true
-			progress.errorState(pos * 100 / total)
-			continue
-		}
-		succeeded++
-		// Re-query the new version (a cheap captured read) and record a bump when
-		// it actually changed from the pre-upgrade probe value. probeToolInstalledVersion
-		// takes the brew read for brew-managed tools and the delegated Probe spec
-		// otherwise, so rk-desktop's after-version comes from `rk desktop status`.
-		if b, ok := makeBump(t.Name, t.Repo, probes[i].beforeVersion, toolAfterVersion(ctx, t)); ok {
-			bumps = append(bumps, b)
+		version, ok := installUpdateTool(ctx, stdout, stderr, t, current[i], selfUpgraded, trustEnabled)
+		finishStep(ok)
+		if version = changelog.NormalizeVer(version); version != "" {
+			changes = append(changes, versionChange{tool: t.Name, new: version})
 		}
 	}
 
-	// Progress tail: the bar reads complete — error-colored when any tool failed —
-	// while the refresh and digest below run; the deferred remove clears it at exit.
+	for _, p := range upgrades {
+		t := p.tool
+		updateHeader(t.Name)
+		code, err := upgradeTool(ctx, stdout, stderr, t, p)
+		if err != nil {
+			fmt.Fprintf(stderr, "shll update: %s: %v\n", t.Name, err)
+		}
+		ok := err == nil && code == 0
+		finishStep(ok)
+		if !ok {
+			continue
+		}
+		if bump, changed := makeBump(t.Name, t.Repo, p.version, toolAfterVersion(ctx, t)); changed {
+			changes = append(changes, bump)
+		}
+	}
+
 	if anyFailed {
 		progress.errorState(100)
 	} else {
 		progress.set(100)
 	}
 
-	// End-of-run agent-skill refresh: when a prior `shll setup agent` placement
-	// exists, re-run it as a subprocess so the placed skills track the freshly
-	// upgraded binaries (the running process still holds the OLD embedded skill
-	// content after a self-upgrade — only the new binary on PATH has the new
-	// bytes). Runs AFTER the roster loop so the hexokit hook delegation inside
-	// the refresh uses the just-upgraded hexokit. Placement-gated (no unsolicited
-	// writes), best-effort (never changes the exit code), and idempotent — a
-	// no-change run reports each path as "unchanged". Always `--yes`, so the
-	// hexokit delegation inside it never stops the run on a confirmation.
 	refreshPlacedAgentSkills(ctx, env, stdout, stderr)
-
-	// Summary tail: one line by exit-code counts (Done — N of M / X succeeded,
-	// Y failed) plus the wall-clock run duration. A blank line precedes it so the
-	// final tool's streamed output is separated from the tail (same section-spacing
-	// rule as the per-tool headers). Printed only after the per-tool loop ran (the
-	// empty-case short-circuit returned earlier with no header and no tail).
-	// Presentation only — it does not influence the exit code below.
 	fmt.Fprintln(stdout)
 	printSummaryTail(stdout, succeeded, total, nowFunc().Sub(start), color)
-
-	// "What changed:" digest tail: for every tool whose version actually changed,
-	// fetch its release range and print a bold per-tool transition line followed
-	// by its full release notes inline (shared `shll changelog` format). When no tool bumped
-	// (all up-to-date or all failed), NOTHING prints — the output is byte-identical
-	// to before this change. The color decision computed once above is threaded in
-	// so the digest ASCII-degrades its `→`/`—` glyphs on a non-TTY/NO_COLOR stream
-	// (per-tool-output-separation spec). Presentation-only: it never influences
-	// anyFailed or the exit code below.
-	printUpdateDigest(ctx, stdout, bumps, color)
+	printUpdateDigest(ctx, stdout, changes, color)
 
 	if anyFailed {
 		return errSilent
 	}
 	return nil
+}
+
+func previewUpdate(ctx context.Context, env func(string) string, stdout io.Writer, selfInstalled bool, missing []Tool, upgrades []probeResult, updateCount int) {
+	var rows []previewRow
+	depsAvailable := true
+	if selfInstalled {
+		rows, depsAvailable = previewShllFormulaTrust(ctx)
+		rows = append(rows, previewRow{label: shllSelfLabel, cmd: argvString(shllUpgradeArgv...)})
+	}
+	rows = append(rows, installPreviewRows(missing)...)
+	for _, p := range upgrades {
+		rows = append(rows, previewRow{label: p.tool.Name, cmd: argvString(upgradeArgv(p.tool, p.supportsSkipFlag)...)})
+	}
+	printUpdatePreview(stdout, rows, len(missing), updateCount)
+	if !depsAvailable {
+		fmt.Fprintln(stdout, shllDependencyTrustPreviewNote)
+	}
+	if placed, _ := agentSkillPlacementState(env); placed {
+		fmt.Fprintf(stdout, updatePreviewSkillRefreshFmt+"\n", argvString(refreshArgv()...))
+	}
+}
+
+func refreshUpdateMetadata(ctx context.Context, stdout, stderr io.Writer) error {
+	code, err := runStreamedChild(ctx, stdout, stderr, brewBinary, "update", "--quiet")
+	if err != nil {
+		fmt.Fprintf(stderr, "shll update: brew update failed: %v\n", err)
+		return errSilent
+	}
+	if code != 0 {
+		fmt.Fprintf(stderr, "shll update: brew update failed: exit code %d\n", code)
+		return errSilent
+	}
+	return nil
+}
+
+func upgradeShll(ctx context.Context, stdout, stderr io.Writer) bool {
+	if !trustShllFormulaDependencies(ctx, stdout, stderr) {
+		fmt.Fprintln(stderr, shllDependencyTrustWarning)
+	}
+	// Pin the metadata used to determine the dependencies we just trusted.
+	code, err := runStreamedChildEnv(ctx, stdout, stderr, []string{brewNoAutoUpdateEnv}, shllUpgradeArgv...)
+	if err != nil {
+		fmt.Fprintf(stderr, "shll update: %s: %v\n", shllTargetToken, err)
+	}
+	return err == nil && code == 0
+}
+
+func installUpdateTool(ctx context.Context, stdout, stderr io.Writer, t Tool, current installProbe, selfUpgraded bool, trustEnabled bool) (string, bool) {
+	// Recheck a delegated prerequisite immediately before installing, after
+	// the brew-managed install phase has finished.
+	if !t.brewManaged() && current.state != installPresent {
+		current = probeUpdateInstallState(ctx, t)
+	}
+	switch current.state {
+	case installPresent:
+		note := updateAlreadyInstalledNote
+		if t.brewManaged() && selfUpgraded {
+			note = updateDependencyInstalledNote
+		}
+		fmt.Fprintf(stdout, note+"\n", t.Name)
+		return current.version, true
+	case installRefused, installUnprobed:
+		// The slot was actionable before the run. Complete it as a skip so
+		// the summary does not turn an unavailable prerequisite into a failure.
+		fmt.Fprintln(stdout, current.note)
+		return "", true
+	}
+	if !installTool(ctx, stdout, stderr, "update", t, trustEnabled) {
+		return "", false
+	}
+	return toolAfterVersion(ctx, t), true
 }
 
 // trustShllFormulaDependencies establishes trust for shll before asking
@@ -532,17 +381,16 @@ func toolAfterVersion(ctx context.Context, t Tool) string {
 	return v
 }
 
-// versionBump is one tool whose version changed during a `shll update` run — the
-// digest tail's unit. Repo is the GitHub slug (not always the tool name — rk's is
-// run-kit) so the digest can fetch releases and build the compare URL.
-type versionBump struct {
+// versionChange is an installed version or a transition between two versions.
+// A fresh install has no old version or release range.
+type versionChange struct {
 	tool string
 	repo string
 	old  string
 	new  string
 }
 
-// makeBump builds a versionBump when both versions are known AND they differ.
+// makeBump builds a versionChange when both versions are known AND they differ.
 // Returns ok=false (and no bump) when either version is empty (unknown) or they
 // are equal (nothing changed) — the guard that keeps a no-op run's output
 // byte-identical to before this change.
@@ -556,54 +404,43 @@ type versionBump struct {
 // as the toolkit's tags; (2) a revision-only change (`0.6.4` → `0.6.4_1`) is not
 // a real version bump and normalizing before the equality check correctly
 // suppresses it from the digest (no release notes exist for a revision bump).
-func makeBump(tool, repo, old, new string) (versionBump, bool) {
+func makeBump(tool, repo, old, new string) (versionChange, bool) {
 	old = changelog.NormalizeVer(old)
 	new = changelog.NormalizeVer(new)
 	if old == "" || new == "" || old == new {
-		return versionBump{}, false
+		return versionChange{}, false
 	}
-	return versionBump{tool: tool, repo: repo, old: old, new: new}, true
+	return versionChange{tool: tool, repo: repo, old: old, new: new}, true
 }
 
-// probeRoster runs the read-only capability probes for every roster tool
-// concurrently and returns the results indexed by roster position. Each probe
-// determines whether the tool's formula is installed and, for installed tools
-// that expose an `update` subcommand, whether that subcommand advertises
-// `--skip-brew-update`. All subprocess calls route through internal/proc; only
-// the dispatch is concurrent.
-func probeRoster(ctx context.Context) []probeResult {
-	results := make([]probeResult, len(Roster))
+// probeRoster runs the selected tools' read-only probes concurrently and keeps
+// results in roster order. The skip-flag probe only runs for pre-existing tools.
+func probeRoster(ctx context.Context, selected []Tool) []probeResult {
+	results := make([]probeResult, len(selected))
 	var wg sync.WaitGroup
-	for i, t := range Roster {
+	for i, t := range selected {
 		wg.Add(1)
 		go func(i int, t Tool) {
 			defer wg.Done()
-			results[i] = probeTool(ctx, t)
+			p := probeResult{tool: t, installProbe: probeUpdateInstallState(ctx, t)}
+			if p.state == installPresent && t.brewManaged() && len(t.Update) > 0 {
+				p.supportsSkipFlag = toolSupportsSkipFlag(ctx, t)
+			}
+			results[i] = p
 		}(i, t)
 	}
 	wg.Wait()
 	return results
 }
 
-// probeTool performs the read-only capability probes for a single tool: install
-// status, plus `--skip-brew-update` support for installed BREW-MANAGED tools
-// that have an Update argv. The help probe is skipped for uninstalled tools,
-// tools with no Update argv, and delegated (non-brew) tools — the flag exists
-// to skip a tool's internal brew refresh, which a non-brew tool never runs.
-func probeTool(ctx context.Context, t Tool) probeResult {
-	// One probe read yields the install fact and the before-version (brew
-	// `brew list --versions` for brew-managed tools, the delegated Probe spec
-	// otherwise). The before-version is best-effort: "" means "unknown" and
-	// suppresses only this tool's digest entry, never its upgrade.
-	installed, before := probeToolInstalledVersion(ctx, t)
-	if !installed {
-		return probeResult{}
+func probeUpdateInstallState(ctx context.Context, t Tool) installProbe {
+	if !t.brewManaged() {
+		// Bound the delegated status read as on the version surface.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, versionTimeout)
+		defer cancel()
 	}
-	res := probeResult{installed: true, beforeVersion: before}
-	if t.brewManaged() && len(t.Update) > 0 {
-		res.supportsSkipFlag = toolSupportsSkipFlag(ctx, t)
-	}
-	return res
+	return probeInstallState(ctx, t)
 }
 
 // toolSupportsSkipFlag reports whether `<tool> update --help` advertises the
@@ -718,7 +555,7 @@ func upgradeArgv(t Tool, supportsSkipFlag bool) []string {
 	// Copy the shared, read-only Update argv into a fresh slice before optionally
 	// appending the flag — never mutate the roster's backing array (same
 	// slice-aliasing guard as appendArg). For a delegated tool this copy IS the
-	// whole argv — supportsSkipFlag is never probed for it (probeTool), so the
+	// whole argv — supportsSkipFlag is never probed for it (probeRoster), so the
 	// flag is never appended to a non-brew update.
 	argv := make([]string, len(t.Update))
 	copy(argv, t.Update)
@@ -754,61 +591,34 @@ const (
 	digestToolIndent = "  "
 )
 
-// printUpdateDigest prints the "What changed:" tail after the summary line, one
-// block per tool that ACTUALLY bumped (bumps already excludes no-change/unknown
-// tools, so an empty slice prints nothing — preserving the pre-change output
-// byte-for-byte). For each bumped tool it fetches the release range (concurrently)
-// and prints an indented per-tool transition line followed by the tool's full
-// release notes inline:
-//
-//	What changed:
-//	  tu 0.6.2 → 0.6.4 (2 releases)
-//
-//	v0.6.4  fix: opencode session parsing
-//	## What's Changed
-//	* fix: parse sessions with missing usage blocks
-//
-//	v0.6.3  feat: daily usage rollups
-//	...
-//
-// The release bodies are rendered IN-PROCESS from the data changelog.FetchAll
-// already returns (never a subprocess to `shll changelog`) via the shared
-// renderReleases helper, so the digest and `shll changelog` render releases in
-// one format — including the changelogCapPerTool cap with its compare-URL cap
-// notice on overflow — and cannot drift. The tool-name-bearing transition line is a
-// navigational ANCHOR, so it is bold when color is enabled (bold, NOT bold-cyan
-// — bold-cyan is reserved for the per-tool header). Displayed versions are the
-// normalized (v-stripped) forms carried on the bump. On a non-color stream the
-// `→`/`—`/`…` glyphs ASCII-degrade to `->`/`--`/`...` and no ANSI is emitted
-// (color threaded in from runUpdate; per-tool-output-separation spec).
-//
-// A tool whose fetch is unavailable (or whose range holds zero matching releases)
-// degrades to `{tool} {old} → {new} — see {compareURL}` (Constitution V; no
-// bodies exist to inline). The digest is presentation-only — it NEVER changes the
-// process exit code, and a fetch failure here is silent beyond the fallback line.
-func printUpdateDigest(ctx context.Context, w io.Writer, bumps []versionBump, color bool) {
-	if len(bumps) == 0 {
+// printUpdateDigest renders install and upgrade entries in action order. Fetch
+// release notes only for known version ranges and reuse the changelog renderer.
+func printUpdateDigest(ctx context.Context, w io.Writer, changes []versionChange, color bool) {
+	if len(changes) == 0 {
 		return
 	}
 
-	reqs := make([]changelog.RangeReq, len(bumps))
-	for i, b := range bumps {
-		reqs[i] = changelog.RangeReq{Tool: b.tool, Repo: b.repo, Old: b.old, New: b.new}
+	var reqs []changelog.RangeReq
+	for _, change := range changes {
+		if change.old != "" {
+			reqs = append(reqs, changelog.RangeReq{Tool: change.tool, Repo: change.repo, Old: change.old, New: change.new})
+		}
 	}
 	results := changelog.FetchAll(ctx, reqs)
 
 	arr := arrow(color)
-
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, digestHeader)
-
-	for i, res := range results {
-		// Blank line between tool blocks (mirroring runChangelog's per-tool
-		// separation) so tools are never separated more weakly than the releases
-		// within one tool.
+	for i, change := range changes {
 		if i > 0 {
 			fmt.Fprintln(w)
 		}
+		if change.old == "" {
+			fmt.Fprintln(w, bold(color, fmt.Sprintf("%s%s installed %s", digestToolIndent, change.tool, change.new)))
+			continue
+		}
+		res := results[0]
+		results = results[1:]
 		if res.Unavailable || len(res.Releases) == 0 {
 			// Degrade: a fetch failure OR a tag-scheme mismatch that left zero
 			// matching releases → point at the compare URL, no body lines. The

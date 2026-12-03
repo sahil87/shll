@@ -205,13 +205,6 @@ func trustUntrustedFormulae(ctx context.Context, stdout, stderr io.Writer, state
 	return ok
 }
 
-// isInstalled reports whether the named formula is installed, discarding the
-// version returned by the same Homebrew probe.
-func isInstalled(ctx context.Context, formula string) bool {
-	installed, _ := probeInstalledVersion(ctx, formula)
-	return installed
-}
-
 const (
 	brewInventoryCommandErrorFmt = "%s: %w"
 	brewInventoryExitFmt         = "%s exited %d"
@@ -292,8 +285,8 @@ func inventoryExitError(args []string, code int, diagnostic []byte) error {
 // shape (best-effort; an unknown version suppresses only a digest entry, never an
 // upgrade). One brew call powers both facts (Constitution I — proc, not raw exec;
 // code-quality.md — never parse streamed foreground output, and split on
-// whitespace rather than a regex). Callers that need only the boolean or the
-// version use the thin isInstalled/installedVersion wrappers.
+// whitespace rather than a regex). Callers that need only the
+// version use the thin installedVersion wrapper.
 func probeInstalledVersion(ctx context.Context, formula string) (installed bool, version string) {
 	out, err := proc.Run(ctx, brewBinary, "list", "--formula", "--versions", formula)
 	if err != nil {
