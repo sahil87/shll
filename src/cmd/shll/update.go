@@ -45,15 +45,16 @@ const noToolsInstalledMsg = "No shll tools installed."
 
 // updatePreviewSkillRefreshFmt is the dry-run preview line for the conditional
 // end-of-run agent-skill refresh (printed only when a placement exists, mirroring
-// the live run's guard). The %s carries the exact refresh argv from refreshArgv —
-// `shll setup agent` or `shll setup agent --yes` — so the preview reflects the flag
+// the live run's guard). The %s carries the exact refresh argv from refreshArgv
+// (`shll setup agent --yes`), so the preview can never drift from the live run
 // (an inaccurate preview is worse than none). Named per code-quality.md.
 const updatePreviewSkillRefreshFmt = "Then: %s (refresh placed agent skills)"
 
-// updateYesUsage is the cobra usage string for --yes/-y on `shll update`. The flag's
-// single consumption point is the end-of-run `shll setup agent` refresh (per-tool delegated
-// updates are already prompt-free by standard, and their argv stays fixed).
-const updateYesUsage = "forward --yes to the end-of-run shll setup agent refresh (assume yes — for unattended runs)"
+// updateYesUsage is the cobra usage string for --yes/-y on `shll update`. The flag
+// is registered but never read: the end-of-run `shll setup agent` refresh always
+// forwards --yes, and nothing else about an update prompts. It stays accepted so
+// callers that pass it (HexoKit's dashboard update button) keep working.
+const updateYesUsage = "accepted for compatibility; has no effect (the end-of-run shll setup agent refresh always forwards --yes)"
 
 func newUpdateCmd() *cobra.Command {
 	cmd := &cobra.Command{
@@ -78,11 +79,11 @@ line to stderr and keeps waiting, backing off between repeats; it never imposes
 a deadline on brew.
 
 When agent skills were previously placed via ` + "`shll setup agent`" + `, the run ends by
-re-running ` + "`shll setup agent`" + ` so the placed skills track the freshly upgraded
-binaries (best-effort; skipped entirely when no placement exists). Pass ` + "`--yes`" + `
-(or ` + "`-y`" + `) to forward ` + "`--yes`" + ` through that refresh into the hexokit delegation,
-skipping its confirmation prompt — for unattended runs (an agent-driven pane, the
-HexoKit dashboard's update button). Nothing else about the run prompts.
+re-running ` + "`shll setup agent --yes`" + ` so the placed skills track the freshly upgraded
+binaries (best-effort; skipped entirely when no placement exists). ` + "`--yes`" + ` is always
+forwarded through that refresh into the hexokit delegation, so its confirmation
+prompt never fires — nothing about an update prompts. ` + "`--yes`" + ` (or ` + "`-y`" + `) on
+` + "`shll update`" + ` itself is still accepted for compatibility and has no effect.
 
 With no arguments, shll update processes the whole roster as above. Pass one or
 more tool names to update only that subset (valid targets: shll, hexokit,
@@ -95,11 +96,12 @@ silently skipped).`,
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			dryRun, _ := cmd.Flags().GetBool(dryRunFlag)
-			yes, _ := cmd.Flags().GetBool(yesFlag)
-			return runUpdate(cmd.Context(), os.Getenv, cmd.OutOrStdout(), cmd.ErrOrStderr(), dryRun, yes, args)
+			return runUpdate(cmd.Context(), os.Getenv, cmd.OutOrStdout(), cmd.ErrOrStderr(), dryRun, args)
 		},
 	}
 	cmd.Flags().Bool(dryRunFlag, false, dryRunFlagUsage)
+	// --yes/-y is registered so it still parses, but RunE never reads it: the
+	// end-of-run refresh is unconditionally --yes (see updateYesUsage).
 	cmd.Flags().BoolP(yesFlag, yesFlagShorthand, false, updateYesUsage)
 	return cmd
 }
@@ -145,10 +147,11 @@ type probeResult struct {
 // end-of-run refresh) — injected so tests never touch the real ~. Production
 // passes os.Getenv.
 //
-// yes forwards --yes to the end-of-run `shll setup agent` refresh subprocess (its ONLY
-// consumption point — the per-tool delegated updates and the shll self-upgrade
-// argv are untouched; they are already prompt-free by the update standard).
-func runUpdate(ctx context.Context, env func(string) string, stdout, stderr io.Writer, dryRun, yes bool, args []string) error {
+// Nothing here prompts: the per-tool delegated updates and the shll self-upgrade
+// are prompt-free by the update standard, and the end-of-run refresh always runs
+// `shll setup agent --yes`. `shll update --yes` is therefore accepted but inert,
+// and this seam takes no yes parameter.
+func runUpdate(ctx context.Context, env func(string) string, stdout, stderr io.Writer, dryRun bool, args []string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -294,7 +297,7 @@ func runUpdate(ctx context.Context, env func(string) string, stdout, stderr io.W
 		// (principle №5 — an inaccurate preview is worse than none). Kept out of
 		// the tool rows: the header counts tools, and the refresh is not one.
 		if placed, _ := agentSkillPlacementState(env); placed {
-			fmt.Fprintf(stdout, updatePreviewSkillRefreshFmt+"\n", argvString(refreshArgv(yes)...))
+			fmt.Fprintf(stdout, updatePreviewSkillRefreshFmt+"\n", argvString(refreshArgv()...))
 		}
 		return nil
 	}
@@ -318,9 +321,9 @@ func runUpdate(ctx context.Context, env func(string) string, stdout, stderr io.W
 
 	// runChild runs one write-phase child (brew update/upgrade, delegated
 	// <tool> update) via the shared streamed-tail helper (null stdin, live
-	// tee — see runStreamedChild). The end-of-run
-	// agent-skill refresh deliberately stays on RunForeground (inherited
-	// stdin — the documented interactive path).
+	// tee — see runStreamedChild). The end-of-run agent-skill refresh is not
+	// one of these: it stays on RunForeground (inherited stdio). It always
+	// runs with --yes, so it never asks for confirmation either.
 	runChild := func(argv ...string) (int, error) {
 		return runStreamedChild(ctx, stdout, stderr, argv...)
 	}
@@ -461,8 +464,9 @@ func runUpdate(ctx context.Context, env func(string) string, stdout, stderr io.W
 	// bytes). Runs AFTER the roster loop so the hexokit hook delegation inside
 	// the refresh uses the just-upgraded hexokit. Placement-gated (no unsolicited
 	// writes), best-effort (never changes the exit code), and idempotent — a
-	// no-change run reports each path as "unchanged".
-	refreshPlacedAgentSkills(ctx, env, yes, stdout, stderr)
+	// no-change run reports each path as "unchanged". Always `--yes`, so the
+	// hexokit delegation inside it never stops the run on a confirmation.
+	refreshPlacedAgentSkills(ctx, env, stdout, stderr)
 
 	// Summary tail: one line by exit-code counts (Done — N of M / X succeeded,
 	// Y failed) plus the wall-clock run duration. A blank line precedes it so the

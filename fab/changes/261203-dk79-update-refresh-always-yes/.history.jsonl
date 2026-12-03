@@ -1,0 +1,13 @@
+{"action":"enter","driver":"fab-new","event":"stage-transition","stage":"intake","ts":"2026-12-03T05:09:34Z"}
+{"args":"Make shll update's end-of-run agent-skill refresh prompt-free by default: always run 'shll setup agent --yes' (forwarding --yes to hexokit agent setup) regardless of whether --yes/-y was passed to shll update. Keep 'shll update --yes/-y' accepted as a no-op for compatibility (HexoKit dashboard appends it). Standalone 'shll setup agent' and 'shll install' unchanged. Reverses the 3ovi Design Decision that rejected an unconditional --yes refresh.","cmd":"fab-new","event":"command","ts":"2026-12-03T05:09:34Z"}
+{"delta":"+0.0","event":"confidence","score":3.8,"trigger":"calc-score","ts":"2026-12-03T05:12:36Z"}
+{"cmd":"fab-switch","event":"command","ts":"2026-12-03T05:13:22Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-03T05:14:09Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-03T05:14:19Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-03T05:18:08Z"}
+{"event":"review","result":"failed","ts":"2026-12-03T05:22:25Z"}
+{"action":"re-entry","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-03T05:22:25Z"}
+{"action":"re-entry","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-03T05:23:07Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"hydrate","ts":"2026-12-03T05:25:53Z"}
+{"event":"review","result":"passed","ts":"2026-12-03T05:25:53Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"ship","ts":"2026-12-03T05:28:20Z"}
