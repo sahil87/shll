@@ -34,4 +34,4 @@ Pushing a tag publishes a release across every releasable roster repo, and CI fi
 
 ## Summary
 
-Report a per-repo outcome table: for each repo, one of **new tag** (`v<x.y.z>`), **skip** (no new commits since last tag), or **error** (dirty/stale/failed), so the whole release wave is auditable at a glance.
+Report a per-repo outcome table: for each repo, one of **new tag** (`v<x.y.z>`), **skip** (no new commits since last tag), or **error** (no `release` recipe/dirty/stale/failed), so the whole release wave is auditable at a glance.

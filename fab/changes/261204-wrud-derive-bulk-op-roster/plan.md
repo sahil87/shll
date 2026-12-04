@@ -68,26 +68,26 @@ The `## Roster` section SHALL keep the never-guess rule: a repo with no matching
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `bulk-shll-op.md` has a `## Roster` section deriving repos from `shll list --json` deduped by `repo`, with the staleness note
-- [ ] A-002 R2: root resolution uses an anchored `hop ls --json` URL match and warns against `hop <repo> where` (shll/shll.ai ambiguity)
-- [ ] A-003 R3: unmatched repo → ask-or-skip; `shll list --json` failure → ask for list, no hard-coded fallback; subset names validated against the roster
-- [ ] A-004 R4: both presets reference `bulk-shll-op` § Roster and contain no literal roster list, `hop <repo> where`, or roster count; release records an error for a repo without a `release` recipe
-- [ ] A-005 R5: memory file describes the derived roster and resolution, with the new Design Decision (verified after hydrate)
+- [x] A-001 R1: `bulk-shll-op.md` has a `## Roster` section deriving repos from `shll list --json` deduped by `repo`, with the staleness note
+- [x] A-002 R2: root resolution uses an anchored `hop ls --json` URL match and warns against `hop <repo> where` (shll/shll.ai ambiguity)
+- [x] A-003 R3: unmatched repo → ask-or-skip; `shll list --json` failure → ask for list, no hard-coded fallback; subset names validated against the roster
+- [x] A-004 R4: both presets reference `bulk-shll-op` § Roster and contain no literal roster list, `hop <repo> where`, or roster count; release records an error for a repo without a `release` recipe
+- [x] A-005 **N/A**: memory file is written at hydrate, not apply — verify then. R5: memory file describes the derived roster and resolution, with the new Design Decision (verified after hydrate)
 
 ### Scenario Coverage
 
-- [ ] A-006 R2: the documented `hop ls --json` snippet returns only `/home/sahil/code/sahil87/shll` for slug `sahil87/shll` when `shll.ai` is also registered
-- [ ] A-007 R1: the documented `shll list --json` snippet yields 8 unique repos including `gig` and `hexokit`, with `hexokit` once
+- [x] A-006 R2: the documented `hop ls --json` snippet returns only `/home/sahil/code/sahil87/shll` for slug `sahil87/shll` when `shll.ai` is also registered
+- [x] A-007 R1: the documented `shll list --json` snippet yields 8 unique repos including `gig` and `hexokit`, with `hexokit` once
 
 ### Edge Cases & Error Handling
 
-- [ ] A-008 R3: a stale subset name (e.g. `run-kit`) is reported, not run or stalled on
+- [x] A-008 R3: a stale subset name (e.g. `run-kit`) is reported, not run or stalled on
 
 ### Code Quality
 
-- [ ] A-009 Pattern consistency: new prose matches the command docs' existing tone, heading style, and owner-or-pointer framing
-- [ ] A-010 No unnecessary duplication: the roster recipe appears only in `bulk-shll-op.md`; presets point to it
-- [ ] A-011 No magic roster entries: no literal roster names or counts remain in the three command docs (the Roster example output aside)
+- [x] A-009 Pattern consistency: new prose matches the command docs' existing tone, heading style, and owner-or-pointer framing
+- [x] A-010 No unnecessary duplication: the roster recipe appears only in `bulk-shll-op.md`; presets point to it
+- [x] A-011 No magic roster entries: no literal roster names or counts remain in the three command docs (the Roster example output aside)
 
 ## Notes
 
@@ -95,11 +95,15 @@ The `## Roster` section SHALL keep the never-guess rule: a repo with no matching
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
 
+## Deletion Candidates
+
+- `.claude/commands/bulk-shll-op.md:58` (per-repo loop step 1, "on failure, ask the user for the location or skip the repo") — restates § Roster failure rule 1 (line 50); "per § Roster" alone would suffice
+
 ## Assumptions
 
 | # | Grade | Decision | Rationale | Scores |
 |---|-------|----------|-----------|--------|
-| 1 | Certain | Anchor the URL match with a regex `[:/]<owner>/<repo>(\.git)?$` rather than bare `endswith` | `endswith("sahil87/shll")` would also match a hypothetical `othersahil87/shll`; a separator-anchored regex is equally short and exact | S:80 R:90 A:85 D:80 |
+| 1 | Certain | Anchor the URL match literally: strip `.git`, then `endswith("/" + $slug) or endswith(":" + $slug)` | Bare `endswith("sahil87/shll")` would also match a hypothetical `othersahil87/shll`; a separator-anchored literal match is exact and, unlike a `test()` regex, does not treat `.` in a slug as a wildcard (review nice-to-have) | S:80 R:90 A:85 D:80 |
 | 2 | Confident | Show an illustrative example output in § Roster, explicitly labeled as an example (not authoritative) | Helps the reader sanity-check output without becoming the source of truth | S:70 R:90 A:75 D:70 |
 | 3 | Confident | Memory edit (R5) happens at hydrate, not as an apply task | Hydrate owns `docs/memory/`; apply touches only the command docs | S:75 R:90 A:80 D:75 |
 

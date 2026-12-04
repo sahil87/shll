@@ -41,13 +41,14 @@ This section owns the roster for every bulk command — `/bulk-shll-fab-upgrade`
 
    ```sh
    hop ls --json | jq -r --arg slug "sahil87/shll" \
-     '.[] | select(.url | test("[:/]" + $slug + "(\\.git)?$")) | .path'
+     '.[] | select(.url | sub("\\.git$"; "") | (endswith("/" + $slug) or endswith(":" + $slug))) | .path'
    ```
 
-   The `[:/]` prefix and `(\.git)?$` suffix anchor the match for both `git@github.com:<owner>/<repo>.git` and `https://github.com/<owner>/<repo>` URLs, so `sahil87/shll` never matches `sahil87/shll.ai`. Do **not** use `hop <repo> where`: it substring-matches repo names, so `hop shll where` is ambiguous with `shll.ai` and exits non-zero without a TTY.
+   Stripping `.git` and matching the slug literally after a `/` or `:` covers both `git@github.com:<owner>/<repo>.git` and `https://github.com/<owner>/<repo>` URLs, so `sahil87/shll` never matches `sahil87/shll.ai`. Do **not** use `hop <repo> where`: it substring-matches repo names, so `hop shll where` is ambiguous with `shll.ai` and exits non-zero without a TTY.
 
 3. **Failure rules** — never guess:
    - A repo with no matching `hop ls --json` entry: ask the user for the location or skip that repo.
+   - A repo with more than one matching entry (registered twice in `hop.yaml`): treat it as ambiguous and ask the user which path to use.
    - `shll list --json` fails (shll missing, or too old to have `list --json`): ask the user for the repo list. Never fall back to a hard-coded list.
    - An explicit subset name that is not in the derived roster (e.g. a renamed repo): report it and leave it out — do not run it or stall on it.
 
@@ -55,7 +56,7 @@ This section owns the roster for every bulk command — `/bulk-shll-fab-upgrade`
 
 Mirrors fab-operator §6's spawn sequence, **minus the operator's enrollment steps**. For each target repo:
 
-1. **Resolve the main-worktree root** — per § Roster; on failure, ask the user for the location or skip the repo.
+1. **Resolve the main-worktree root** — per § Roster.
 2. **Create a fresh worktree** — run `wt create --non-interactive` **with the target repo as the working directory** (so the worktree lands under `$(dirname <repo-root>)/<repo>.worktrees/`, not the invoker's repo). Capture the generated worktree name `<wt>` and its absolute path.
 3. **Start the agent in the worktree** — open one window in the dedicated bulk session running `fab agent` (a binary call):
 
