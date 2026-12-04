@@ -13,9 +13,9 @@ This is the generic spawn primitive. `/bulk-shll-fab-upgrade` is a preset over i
 ## Inputs
 
 1. **Target repos** — the repos to run the op in.
-   - **Default**: the 7-repo shll toolkit roster — `fab-kit, hop, idea, run-kit, shll, tu, wt`.
-   - **Subset**: an explicit list may be passed to run against fewer repos.
-   - **Root resolution**: resolve each repo's main-worktree root with `hop <repo> where` (hop's selection-first grammar). If resolution fails (`hop` unavailable or the repo not in `hop.yaml`), ask the user for the location or skip that repo — never guess a path.
+   - **Default**: every repo in the derived shll toolkit roster (see § Roster).
+   - **Subset**: an explicit list of repo names may be passed to run against fewer repos; each name is checked against the derived roster (see § Roster).
+   - **Root resolution**: per § Roster — never guess a path.
 
 2. **Per-repo task** — the recipe to run in each repo's fresh worktree, expressed as the **single** prompt / slash command handed to the spawned agent. Examples:
    - `/fab-new <description>` for a described op the agent should intake-and-run itself, or
@@ -23,11 +23,39 @@ This is the generic spawn primitive. `/bulk-shll-fab-upgrade` is a preset over i
 
 3. **PR-skip rule** — the dispatched prompt MUST instruct each agent to skip `/git-pr` entirely when the recipe produced no diff. No empty PRs.
 
+## Roster
+
+This section owns the roster for every bulk command — `/bulk-shll-fab-upgrade` and `/bulk-shll-release` point here rather than restating it. **Derive the roster; never hard-code it.** The shll binary already owns the toolkit roster, so a tool added or renamed there reaches the bulk commands with no doc edit.
+
+1. **Derive the repos** — the distinct GitHub repos behind the tools the installed `shll` manages, as `<owner>/<repo>` slugs:
+
+   ```sh
+   shll list --json | jq -r '[.[].repo] | unique | .[] | split("/")[-2:] | join("/")'
+   ```
+
+   The repo name is the slug's last segment. Dedup is by repo, not tool — `rk-desktop` and `hexokit` share the `hexokit` repo, so it appears once. Example output (illustrative only; the command is the source of truth): `sahil87/fab-kit`, `sahil87/gig`, `sahil87/hexokit`, `sahil87/hop`, … Use `shll list --json`, not `shll skill`: it covers the whole roster regardless of install status and carries the `repo` field.
+
+   The roster is whatever the **installed** shll knows. If a tool was added or renamed in a newer shll release, run `shll update` first.
+
+2. **Resolve each main-worktree root** — match the slug against the `url` of each `hop ls --json` entry and take that entry's `path`:
+
+   ```sh
+   hop ls --json | jq -r --arg slug "sahil87/shll" \
+     '.[] | select(.url | test("[:/]" + $slug + "(\\.git)?$")) | .path'
+   ```
+
+   The `[:/]` prefix and `(\.git)?$` suffix anchor the match for both `git@github.com:<owner>/<repo>.git` and `https://github.com/<owner>/<repo>` URLs, so `sahil87/shll` never matches `sahil87/shll.ai`. Do **not** use `hop <repo> where`: it substring-matches repo names, so `hop shll where` is ambiguous with `shll.ai` and exits non-zero without a TTY.
+
+3. **Failure rules** — never guess:
+   - A repo with no matching `hop ls --json` entry: ask the user for the location or skip that repo.
+   - `shll list --json` fails (shll missing, or too old to have `list --json`): ask the user for the repo list. Never fall back to a hard-coded list.
+   - An explicit subset name that is not in the derived roster (e.g. a renamed repo): report it and leave it out — do not run it or stall on it.
+
 ## Per-repo loop
 
 Mirrors fab-operator §6's spawn sequence, **minus the operator's enrollment steps**. For each target repo:
 
-1. **Resolve the main-worktree root** — `hop <repo> where`; on failure, ask the user for the location or skip the repo.
+1. **Resolve the main-worktree root** — per § Roster; on failure, ask the user for the location or skip the repo.
 2. **Create a fresh worktree** — run `wt create --non-interactive` **with the target repo as the working directory** (so the worktree lands under `$(dirname <repo-root>)/<repo>.worktrees/`, not the invoker's repo). Capture the generated worktree name `<wt>` and its absolute path.
 3. **Start the agent in the worktree** — open one window in the dedicated bulk session running `fab agent` (a binary call):
 
