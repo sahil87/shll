@@ -4,7 +4,7 @@ description: "Run fab upgrade-repo across all shll toolkit repos — a mechanica
 
 # /bulk-shll-fab-upgrade
 
-Zero-argument preset over `/bulk-shll-op`'s roster and conventions. Runs the recurring fab upgrade across the full shll toolkit roster (`fab-kit, hop, idea, run-kit, shll, tu, wt`).
+Zero-argument preset over `/bulk-shll-op`'s roster and conventions. Runs the recurring fab upgrade across the full shll toolkit roster, derived per `bulk-shll-op` § Roster.
 
 Unlike the generic `bulk-shll-op` loop, the core move here is **mechanical, not agent-driven**: `fab upgrade-repo` is a binary command, not a prompt handed to a spawned agent. No fab change is created and no pipeline (`/fab-fff`) runs. An agent enters the picture **only** when the upgrade reports that migrations are required.
 
@@ -14,7 +14,7 @@ This codifies the op improvised ad hoc in change 260718.
 
 For each roster repo, in its own `<wt>-<repo>` window of the dedicated bulk session (default `bulk-fab-upgrade`):
 
-1. **Resolve the main-worktree root** — `hop <repo> where`; on failure, ask the user for the location or skip the repo.
+1. **Resolve the main-worktree root** — per `bulk-shll-op` § Roster; on failure, ask the user for the location or skip the repo.
 2. **Create a fresh worktree** — `wt create --non-interactive` with the target repo as the working directory. Capture `<wt>` and the worktree path.
 3. **Run the binary command** `fab upgrade-repo` in the worktree and capture its console output.
 4. **Branch on the output**:
@@ -26,7 +26,7 @@ For each roster repo, in its own `<wt>-<repo>` window of the dedicated bulk sess
 Driven from the operator's monitoring loop — the tail starts when tracking shows every repo has either shipped a PR or been skipped (no diff), not by pausing the loop to wait:
 
 1. **Merge the PRs** — merge each PR created by this run (`gh pr merge --squash`). Repos that produced no PR are skipped.
-2. **Pull the merged changes** — for each repo whose PR was merged, run `git pull` in the repo's **main worktree** root (resolved earlier via `hop <repo> where`) so main picks up the merge.
+2. **Pull the merged changes** — for each repo whose PR was merged, run `git pull` in the repo's **main worktree** root (resolved earlier per `bulk-shll-op` § Roster) so main picks up the merge.
 3. **Re-sync fab scaffolding** — run the binary command `fab sync` in each merged repo's main worktree, so the freshly pulled fab-kit version redeploys its skills/scaffolding there.
 
 ## Conventions (inherited from `bulk-shll-op`)

@@ -1,0 +1,9 @@
+{"action":"enter","driver":"fab-new","event":"stage-transition","stage":"intake","ts":"2026-12-04T06:57:32Z"}
+{"args":"The bulk-shll-op, bulk-shll-fab-upgrade and bulk-shll-release commands in .claude/commands/ hard-code the repo roster (fab-kit, hop, idea, run-kit, shll, tu, wt). That is stale: run-kit was renamed hexokit and gig is missing. Replace the hard-coded roster with a derived one (e.g. from `shll skill` / the toolkit roster the shll binary knows, resolved via `hop ls --json`), or at minimum a single shared source of truth, and update docs/memory/operator/bulk-op-commands.md to match.","cmd":"fab-new","event":"command","ts":"2026-12-04T06:57:32Z"}
+{"delta":"+4.6","event":"confidence","score":4.6,"trigger":"calc-score","ts":"2026-12-04T06:58:35Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-04T07:09:21Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-04T07:09:24Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-04T07:10:42Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"hydrate","ts":"2026-12-04T07:13:22Z"}
+{"event":"review","result":"passed","ts":"2026-12-04T07:13:22Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"ship","ts":"2026-12-04T07:14:10Z"}
