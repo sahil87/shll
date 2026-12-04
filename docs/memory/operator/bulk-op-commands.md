@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "The `.claude/commands/` bulk-orchestration slash commands — `bulk-shll-op` primitive (fresh-worktree agent per roster repo via `fab agent`, one slash command each) plus `bulk-shll-fab-upgrade` (mechanical `fab upgrade-repo`; agent only for migrations) and `bulk-shll-release` (direct loop, no worktree/agent/PR): session/window conventions, ask-or-skip root resolution, operator enrollment with a non-pausing loop, and the `.gitignore` carve-out."
+description: "The `.claude/commands/` bulk-orchestration slash commands — `bulk-shll-op` primitive (fresh-worktree agent per roster repo via `fab agent`) plus `bulk-shll-fab-upgrade` (mechanical `fab upgrade-repo`; agent only for migrations) and `bulk-shll-release` (direct loop, no worktree/agent/PR): roster derived from `shll list --json`, roots via `hop ls --json`, session/window conventions, non-pausing operator enrollment, and the `.gitignore` carve-out."
 ---
 # operator/bulk-op-commands
 
@@ -16,19 +16,27 @@ Files:
 - `.claude/commands/bulk-shll-fab-upgrade.md` — zero-argument preset over the primitive.
 - `.claude/commands/bulk-shll-release.md` — patch-release preset (a direct loop, *not* the spawn primitive).
 
-The default roster is the 7 sahil87 toolkit repos: `fab-kit, hop, idea, run-kit, shll, tu, wt`. Each repo's main-worktree root is resolved with `hop <repo> where` (hop's selection-first grammar); when resolution fails (hop unavailable or the repo absent from `hop.yaml`), the agent asks the user for the location or skips that repo — there is no guessed fallback path. Wherever a bulk command needs to start an agent in a worktree, it does so via `fab agent` (a binary call that resolves and launches the repo's own configured session command) — the invoker never reads or composes another repo's session command.
+Wherever a bulk command needs to start an agent in a worktree, it does so via `fab agent` (a binary call that resolves and launches the repo's own configured session command) — the invoker never reads or composes another repo's session command.
+
+## Roster
+
+`bulk-shll-op.md` § Roster owns the roster for all three commands; the two presets point to it and never restate it. No command doc lists the repos — the roster is **derived** at run time from the installed shll binary:
+
+1. **Repos** — `shll list --json | jq -r '[.[].repo] | unique | .[] | split("/")[-2:] | join("/")'` yields the distinct `<owner>/<repo>` slugs behind the tools shll manages; the repo name is the slug's last segment. Dedup is by repo, not tool (`rk-desktop` and `hexokit` share the `hexokit` repo). `shll list --json` covers the whole roster regardless of install status and carries the `repo` field. The roster is whatever the **installed** shll knows, so a newly added or renamed tool needs `shll update` first.
+2. **Roots** — each slug is matched literally against the `url` of the `hop ls --json` entries (`.git` stripped, slug preceded by `/` or `:`, so SSH and HTTPS URLs both match and `sahil87/shll` never matches `sahil87/shll.ai`); the entry's `path` is the main-worktree root. `hop <repo> where` is not used — it substring-matches names, so `hop shll where` is ambiguous with `shll.ai` and exits non-zero without a TTY.
+3. **Failure rules** — never guess: no matching `hop ls --json` entry → ask the user for the location or skip the repo; more than one match → ask which path; `shll list --json` fails → ask the user for the repo list, never fall back to a hard-coded list; an explicit subset name absent from the derived roster → report it and leave it out.
 
 ## `bulk-shll-op` — the generic primitive
 
 Runs a single per-repo operation as a batch. Inputs:
 
-1. **Target repos** — default: the full 7-repo roster; an explicit subset may be passed.
+1. **Target repos** — default: every repo in the derived roster (§ Roster); an explicit subset of repo names may be passed, each checked against the roster.
 2. **Per-repo task** — the recipe to run in each fresh worktree, expressed as the **single** prompt / slash command handed to the spawned agent (e.g. `/fab-new <description>` or `/fab-fff <change>`).
 3. **PR-skip rule** — the dispatched prompt MUST instruct each agent to skip `/git-pr` when the recipe produced no diff. No empty PRs.
 
 **Per-repo loop** — mirrors fab-operator §6's spawn sequence, minus the operator's enrollment steps. For each target repo:
 
-1. Resolve the main-worktree root (`hop <repo> where`; on failure ask the user or skip the repo).
+1. Resolve the main-worktree root per § Roster.
 2. `wt create --non-interactive` **with the target repo as the working directory**, so the worktree lands under `$(dirname <repo-root>)/<repo>.worktrees/` rather than the invoker's repo. Capture the generated worktree name `<wt>` and absolute path.
 3. Start the agent in the worktree: `tmux new-window -t <bulk-session> -n "<wt>-<repo>" -c <worktree-path> "fab agent"` — `fab agent` resolves and launches the repo's own configured session command from the worktree.
 4. Dispatch the task once the session is up: `tmux send-keys -t "<bulk-session>:<wt>-<repo>" "<task>" Enter`, sending **exactly one** slash command per agent (no `&&`-joined strings — a spawned agent reads one leading `/command` per prompt, per fab-operator §6).
@@ -39,20 +47,20 @@ A zero-argument preset over `bulk-shll-op`'s roster and conventions whose core m
 
 ## `bulk-shll-release` — patch-release preset
 
-Cuts a patch release of every roster repo via each repo's `just release` recipe (default bump: patch). All 7 roster repos carry a `release` recipe; shll's reference implementation is **tag-driven** — `scripts/release.sh` computes the next semver from the latest `v*` tag, creates and pushes the tag, and CI takes over (cross-compile, GitHub Release, Homebrew-tap bump). No tracked files change; the working tree must be clean.
+Cuts a patch release of every roster repo via each repo's `just release` recipe (default bump: patch). Every roster repo is expected to carry a `release` recipe; shll's reference implementation is **tag-driven** — `scripts/release.sh` computes the next semver from the latest `v*` tag, creates and pushes the tag, and CI takes over (cross-compile, GitHub Release, Homebrew-tap bump). No tracked files change; the working tree must be clean.
 
 Because `just release` writes no tracked files and opens no PR, this preset is a **direct sequential per-repo loop** run by the invoking agent — not the `bulk-shll-op` spawn loop. No worktree, no spawned agent, no PR. Per roster repo, in order:
 
 1. Resolve the main-worktree root; run the release from the repo root itself.
-2. Verify releasable: working tree clean (`git status --porcelain` empty), on `main`, at `origin/main` (via `git fetch origin`). A merely **stale** `main` (clean, strictly behind) is pulled up to date with `git pull --ff-only` and proceeds; a dirty tree, off-`main` checkout, or diverged/ahead `main` records an **error** for the repo and moves on.
+2. Verify releasable: a `release` justfile recipe exists (`just --summary` lists it — the agent never improvises a release command), working tree clean (`git status --porcelain` empty), on `main`, at `origin/main` (via `git fetch origin`). A merely **stale** `main` (clean, strictly behind) is pulled up to date with `git pull --ff-only` and proceeds; a missing `release` recipe, dirty tree, off-`main` checkout, or diverged/ahead `main` records an **error** for the repo and moves on.
 3. **Skip repos with no new commits since the last tag** — if `git describe --tags --exact-match HEAD` succeeds (HEAD already carries the latest tag), record a **skip**. This is the release-only-if-changed analogue of the primitive's PR-skip rule; a zero-commit release is pointless.
 4. Run `just release` (patch) in the repo root; record the **new tag**.
 
-The run ends with a per-repo outcome table: each repo is **new tag** (`v<x.y.z>`), **skip** (no new commits since last tag), or **error** (dirty / stale / failed).
+The run ends with a per-repo outcome table: each repo is **new tag** (`v<x.y.z>`), **skip** (no new commits since last tag), or **error** (no `release` recipe / dirty / stale / failed).
 
 ### Confirmation gate
 
-Before the **first** tag push, the agent computes each releasable repo's next version, presents the **repo → next-version** list (noting skips/errors), and obtains **explicit user confirmation**. A tag push publishes a release across up to 7 repos and fires CI on the tag — outward-facing and not reversible in the "delete it quietly" sense — so the gate is mandatory.
+Before the **first** tag push, the agent computes each releasable repo's next version, presents the **repo → next-version** list (noting skips/errors), and obtains **explicit user confirmation**. A tag push publishes a release across every releasable roster repo and fires CI on the tag — outward-facing and not reversible in the "delete it quietly" sense — so the gate is mandatory.
 
 ## Operator tracking
 
@@ -89,3 +97,9 @@ This is what keeps `commands/` a hand-authored, tracked home while `skills/` rem
 **Why**: `just release` (`scripts/release.sh`) is tag-driven and modifies no tracked files, so there is nothing to PR and a per-repo worktree adds nothing; a confirmation gate before the first push covers the outward-facing risk.
 **Rejected**: Reusing the `bulk-shll-op` spawn loop — it would spin up worktrees and agents for an op that produces no diff and no PR, pure overhead.
 *Introduced by*: 260719-hh4t-bulk-op-operator-commands
+
+### Roster derived from the shll binary, resolved via `hop ls --json`
+**Decision**: The bulk commands derive their repo roster from `shll list --json` (deduplicated by `repo`) and resolve each root by literally matching the repo slug against `hop ls --json` URLs; `bulk-shll-op.md` § Roster owns the recipe and the presets point to it.
+**Why**: The shll binary is the toolkit roster's contract (constitution § Tool Roster Source of Truth), so a tool added or renamed in shll's source reaches the bulk commands with no doc edit. `hop <repo> where` substring-matches names and cannot resolve `shll` (ambiguous with `shll.ai`) without a TTY.
+**Rejected**: Re-listing the repo names in one shared section — fixes today's list but goes stale on the next roster change, as the earlier hard-coded list did when `run-kit` became `hexokit` and `gig` joined. `shll skill` as the source — plain text with no repo field, and it lists installed tools only.
+*Introduced by*: 261204-wrud-derive-bulk-op-roster
