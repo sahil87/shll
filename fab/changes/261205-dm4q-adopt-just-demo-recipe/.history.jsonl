@@ -1,0 +1,10 @@
+{"action":"enter","driver":"fab-new","event":"stage-transition","stage":"intake","ts":"2026-12-05T19:57:10Z"}
+{"args":"Backlog item dm4q: adopt the pr-evidence just demo recipe in shll","cmd":"fab-new","event":"command","ts":"2026-12-05T19:57:10Z"}
+{"delta":"+3.9","event":"confidence","score":3.9,"trigger":"calc-score","ts":"2026-12-05T19:58:58Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-05T20:01:52Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-05T20:02:00Z"}
+{"action":"start","cli":"codex","effort":"xhigh","event":"dispatch","kind":"fresh","model":"gpt-6.2-sol","run":"00afcdc7","rung":"pane","stage":"apply","ts":"2026-12-05T20:03:44Z"}
+{"action":"end","cli":"codex","duration_s":9,"effort":"xhigh","event":"dispatch","kind":"fresh","model":"gpt-6.2-sol","run":"00afcdc7","rung":"pane","stage":"apply","state":"orphaned","ts":"2026-12-05T20:03:53Z"}
+{"action":"start","cli":"codex","effort":"xhigh","event":"dispatch","kind":"restart","model":"gpt-6.2-sol","run":"85b3277c","rung":"pane","stage":"apply","ts":"2026-12-05T20:04:22Z"}
+{"action":"end","cli":"codex","duration_s":402,"effort":"xhigh","event":"dispatch","kind":"restart","model":"gpt-6.2-sol","run":"85b3277c","rung":"pane","stage":"apply","state":"done","ts":"2026-12-05T20:11:04Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-05T20:11:40Z"}

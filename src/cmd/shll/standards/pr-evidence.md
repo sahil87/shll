@@ -106,7 +106,8 @@ The evidence obligations bind every toolkit repo's pull requests from publicatio
 
 - **`gig` is the reference implementation** for text and recordings. `just demo <name> [--before [<ref>]]` runs committed demo inputs on a rig with a temporary `HOME` and fake agent CLIs, writes to a gitignored `.demo/`, and prints the PR block plus an attach line when it records.
 - **`hexokit`'s `just demo`** records its web and desktop-shell surfaces with `--before [<ref>]`, writes to a gitignored `.demo/`, and prints the PR block and a single attach line. Pending: the move from its `No recording:` label to `No evidence:`, and transcript evidence for `rk` CLI output changes.
-- **`shll`, `hop`, `wt`, `tu`, `idea`, `fab-kit`**: no `just demo` recipe yet. Evidence is produced by hand under the rules above.
+- **`shll`'s `just demo`** runs committed `docs/demos/<name>.demo` command lists under `env -i` with a temporary `HOME` and fake `brew` and roster-tool executables. It supports `--before [<ref>]`, writes text transcripts to a gitignored `.demo/`, and prints the PR block without an attachment command.
+- **`hop`, `wt`, `tu`, `idea`, `fab-kit`** still produce evidence by hand under the rules above while awaiting a `just demo` recipe.
 
 ## Verifying conformance
 

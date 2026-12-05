@@ -18,6 +18,10 @@ install:
 test:
     cd src && go test ./...
 
+# Generate PR evidence from a committed demo on an isolated rig.
+demo *args:
+    ./scripts/demo.sh {{args}}
+
 # Cut a release: compute next semver tag from `git describe`, push the tag.
 # CI (.github/workflows/release.yml) takes over from there to cross-compile,
 # create the GitHub Release, and update the Homebrew tap. Working tree must be clean.
