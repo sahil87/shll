@@ -12,6 +12,7 @@ The name predates the HexoKit rebrand: it came from the toolkit's original landi
 - **CLI framework**: [cobra](https://github.com/spf13/cobra) (subcommand routing, completion generation)
 - **Process execution**: `os/exec` wrapped in `internal/proc` (per Constitution Principle I)
 - **Build**: `justfile` → `scripts/` (per Constitution Principle VI), mirrors hop's layout
+- **PR evidence** uses `just demo <name> [--before [<ref>]]`
 - **Distribution**: Homebrew tap at [`sahil87/homebrew-tap`](https://github.com/sahil87/homebrew-tap), formula `shll`
 - **CI**: GitHub Actions cross-compile + release on `v*` tags, auto-PRs the formula bump to the tap
 
@@ -26,13 +27,31 @@ shll/
 │   ├── cmd/shll/         # cobra entry + subcommand files (main.go, update.go, shell_init.go, version.go)
 │   └── internal/
 │       └── proc/         # subprocess wrapper (Run, RunForeground, ErrNotFound)
-├── scripts/              # build.sh, install-local.sh (dev build+copy), release.sh; install.sh = curl|sh bootstrap served at hexokit.com/install (shll.ai/install is a byte copy)
+├── scripts/              # build.sh, install-local.sh (dev build+copy), release.sh, demo.sh (PR evidence)
+│                         # install.sh is the curl|sh bootstrap at hexokit.com/install (shll.ai/install is a byte copy)
 ├── justfile              # one-line recipes delegating to scripts/
 ├── README.md
 ├── LICENSE
 ├── fab/                  # fab-kit project state
 └── docs/                 # memory + specs
+    └── demos/            # committed command lists for just demo
 ```
+
+## PR evidence
+
+Run `just demo <name> [--before [<ref>]]` with `go`, `git`, and `just` installed. Each `docs/demos/<name>.demo` file contains one shell command per line and supports blank lines and `#` comments. The recipe builds shll from the working tree with `go build` and stamps the version from `git describe`. With `--before`, it also builds the merge base with the change's base branch in a temporary detached worktree. Pass `--before <ref>` to use that commit for Before.
+
+Each pass runs the same commands under `env -i` with a temporary `HOME`, `PATH=<rig>/bin:/usr/bin:/bin`, `NO_COLOR=1`, and stdin from `/dev/null`. Fake `brew` and roster-tool executables only print `fake <tool>: <args>`, so shll's calls to those tools leave the real installation alone.
+
+The recipe writes `.demo/<name>-after.md` and, when produced, `.demo/<name>-before.md` in the gitignored `.demo/` directory. It lists the files and prints a paste-ready `### Before (<sha>)` and `### After (working tree)` Markdown block. Evidence consists of text transcripts and requires no recordings or attachment command.
+
+| The diff… | Evidence |
+|---|---|
+| Changes CLI stdout, stderr, exit codes, or help | Add or reuse a command list and run `just demo <name> --before`. |
+| Changes a standards document or the `shll standards` list | Run `just demo standards --before`. |
+| Changes how `update`, `install`, `uninstall`, `doctor`, or `setup` calls `brew` or a roster tool | Run a demo to capture the `fake brew: …` and `fake <tool>: …` calls. For behavior that depends on real Homebrew state, use `No evidence: <reason>`, name the surface, and list the tests that verified it. |
+| Changes the `scripts/install.sh` bootstrap | Use `No evidence: <reason>` because the bootstrap installs Homebrew and the suite. Cite the `scripts/test-install-*.sh` tests and any other validation performed. |
+| Has no observable effect | Use `No evidence: <reason>` and describe the validation performed. |
 
 ## Subcommands (current scope)
 

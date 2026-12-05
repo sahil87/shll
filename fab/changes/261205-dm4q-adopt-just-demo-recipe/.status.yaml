@@ -1,0 +1,58 @@
+id: dm4q
+name: 261205-dm4q-adopt-just-demo-recipe
+created: 2026-12-05T19:57:10Z
+created_by: sahil-noon
+change_type: feat
+issues: []
+progress:
+    intake: done
+    apply: done
+    review: done
+    hydrate: done
+    ship: done
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 7
+    acceptance_count: 24
+    acceptance_completed: 24
+confidence:
+    certain: 10
+    confident: 6
+    tentative: 0
+    unresolved: 0
+    score: 3.9
+    fuzzy: true
+    dimensions:
+        signal: 74.4
+        reversibility: 86.9
+        competence: 80.9
+        disambiguation: 77.5
+stage_metrics:
+    intake: {started_at: "2026-12-05T19:57:10Z", driver: fab-new, iterations: 1, completed_at: "2026-12-05T20:02:00Z"}
+    apply: {started_at: "2026-12-05T20:02:00Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-05T20:11:40Z"}
+    review: {started_at: "2026-12-05T20:11:40Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-05T20:30:25Z"}
+    hydrate: {started_at: "2026-12-05T20:30:25Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-05T20:34:58Z"}
+    ship: {started_at: "2026-12-05T20:34:58Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-05T20:37:04Z", active_s: 126}
+prs:
+    - https://github.com/sahil87/shll/pull/127
+base_branch: main
+change_type_source: explicit
+true_impact:
+    added: 1240
+    deleted: 16
+    net: 1224
+    excluding:
+        added: 663
+        deleted: 1
+        net: 662
+    tests:
+        added: 427
+        deleted: 0
+        net: 427
+    computed_at: "2026-12-05T20:37:04Z"
+    computed_at_stage: ship
+summary: Add just demo for isolated Before and After CLI transcripts and document PR evidence conformance
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2026-12-05T20:37:04Z

@@ -1,0 +1,5 @@
+# List the standards, preview pr-evidence and its adoption status, then show an unknown-name error.
+shll standards
+shll standards pr-evidence | head -n 5
+shll standards pr-evidence | awk '/^## Conformance / { show = 1 } /^## Verifying conformance/ { show = 0 } show'
+shll standards nope
