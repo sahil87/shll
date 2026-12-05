@@ -1,0 +1,7 @@
+{"action":"enter","driver":"fab-proceed","event":"stage-transition","stage":"intake","ts":"2026-12-05T02:44:23Z"}
+{"args":"Add hexokit-site to the /bulk-shll-fab-upgrade roster as an explicit extra repo, alongside the derived roster.","cmd":"fab-proceed","event":"command","ts":"2026-12-05T02:44:23Z"}
+{"delta":"+0.0","event":"confidence","score":4.6,"trigger":"calc-score","ts":"2026-12-05T02:45:39Z"}
+{"cmd":"fab-switch","event":"command","ts":"2026-12-05T02:46:07Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-05T02:46:20Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-05T02:46:26Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-05T02:47:03Z"}
