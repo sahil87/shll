@@ -11,3 +11,4 @@
 {"action":"end","duration_s":51,"event":"dispatch","kind":"continuation","run":"9a9b5d8b","rung":"native","stage":"review","state":"done","ts":"2026-12-05T19:24:07Z"}
 {"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"hydrate","ts":"2026-12-05T19:24:07Z"}
 {"event":"review","result":"passed","ts":"2026-12-05T19:24:07Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"ship","ts":"2026-12-05T19:25:43Z"}

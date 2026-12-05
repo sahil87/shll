@@ -1,18 +1,18 @@
 ---
 type: memory
-description: "The toolkit-wide standards *documents* the shll repo hosts and serves: the `docs/site/standards/` restructure and naming (`skill` not `agent`), the `skill` standard's contract (incl. two-tier placement), the help-dump `aliases` field, the producer-surface standards (`update`/`version`/`shell-init`), `install-composition` (centralized install docs on hexokit.com), `config-home` (fixed $HOME/.config/<tool>/ root), the HexoKit blockquote, and hexokit.com as the consuming site throughout."
+description: "The toolkit-wide standards *documents* the shll repo hosts and serves: the `docs/site/standards/` layout and naming, the `skill` contract (incl. two-tier placement), the help-dump `aliases` field, `update`/`version`/`shell-init`, `install-composition`, `config-home`, `pr-evidence` (Before/After PR evidence, `just demo` interface, `No evidence:` escape), the HexoKit blockquote, and hexokit.com as the consuming site."
 ---
 # cli/standards-content
 
 **Domain**: cli
 
-The toolkit-wide standards *documents* — the canonical `docs/site/standards/*.md` pages the shll repo hosts, and which `shll standards` embeds and serves. This file covers the **content and structure** of those documents: the `docs/site/standards/` directory restructure (i70w), the `skill` standard's contract, the three producer-surface standards (`update`, `version`, `shell-init`), the `install-composition` standard, and the `config-home` standard. The **command** that reads them — its roster, embed mechanism, drift guard, and output shapes — is [cli/standards](/cli/standards.md).
+The toolkit-wide standards *documents* — the canonical `docs/site/standards/*.md` pages the shll repo hosts, and which `shll standards` embeds and serves. This file covers the **content and structure** of those documents: the `docs/site/standards/` directory restructure (i70w), the `skill` standard's contract, the three producer-surface standards (`update`, `version`, `shell-init`), the `install-composition` standard, the `config-home` standard, and the `pr-evidence` standard. The **command** that reads them — its roster, embed mechanism, drift guard, and output shapes — is [cli/standards](/cli/standards.md).
 
 > Placement note: these are toolkit-wide documents, not shll-CLI behavior, but the shll repo is where their canonical source lives and where the reader command consumes them, so the memory lives beside [cli/standards](/cli/standards.md) rather than in a separate single-file domain.
 
 ## The `docs/site/standards/` restructure
 
-The nine producer-facing standards pages live in the `docs/site/standards/` subdirectory (i70w established the layout):
+The ten producer-facing standards pages live in the `docs/site/standards/` subdirectory (i70w established the layout):
 
 ```
 docs/site/
@@ -27,7 +27,8 @@ docs/site/
     ├── version.md              # producer-surface standard (y367)
     ├── shell-init.md           # producer-surface standard (y367)
     ├── install-composition.md  # install-time composition standard (w6ay)
-    └── config-home.md          # config location + override-cascade standard (km8t)
+    ├── config-home.md          # config location + override-cascade standard (km8t)
+    └── pr-evidence.md          # PR Before/After evidence standard (4y1h)
 ```
 
 ### Why the subdirectory
@@ -46,7 +47,7 @@ docs/site/
 
 ### docs/site closure
 
-Intra-family relative links (principles ↔ help-dump ↔ readme-extraction ↔ skill ↔ update ↔ version ↔ shell-init ↔ install-composition ↔ config-home) all resolve inside `docs/site/standards/` with no `..` escape (readme-extraction standard, closure rule 1) — the nine files share one directory. The three producer-surface pages cross-link each other (`version` ↔ `update` on the one-string binary/formula identity; `shell-init` → `principles` for the exit-2 usage convention) and back to `principles.md`, all same-directory; `install-composition` links to `principles.md` and to `update.md` (whose shll-out-of-producer-scope carve-out it mirrors), same-directory; `config-home` links to `principles.md` and to `update.md` (the one-string tool-name identity its directory-naming rule reuses), same-directory. Links leaving the published set are absolute `https://…` URLs; there are no images. `principles.md` carries a "The contracts" section and same-directory companion links to all eight companion standards; its "Consuming these standards" URLs point at `/shll/standards/…`.
+Intra-family relative links (principles ↔ help-dump ↔ readme-extraction ↔ skill ↔ update ↔ version ↔ shell-init ↔ install-composition ↔ config-home ↔ pr-evidence) all resolve inside `docs/site/standards/` with no `..` escape (readme-extraction standard, closure rule 1) — the ten files share one directory. The three producer-surface pages cross-link each other (`version` ↔ `update` on the one-string binary/formula identity; `shell-init` → `principles` for the exit-2 usage convention) and back to `principles.md`, all same-directory; `install-composition` links to `principles.md` and to `update.md` (whose shll-out-of-producer-scope carve-out it mirrors), same-directory; `config-home` links to `principles.md` and to `update.md` (the one-string tool-name identity its directory-naming rule reuses), same-directory; `pr-evidence` links only to `principles.md` plus in-page anchors. Links leaving the published set are absolute `https://…` URLs; there are no images. `principles.md` carries a "The contracts" section and same-directory companion links to all nine companion standards; its "Consuming these standards" URLs point at `/shll/standards/…`.
 
 ## The `help-dump` standard defines the optional `aliases` field
 
@@ -249,6 +250,56 @@ The page follows the house register (single `#` H1 `Standard: config-home`, impl
 **Rejected**: `binary+repo` (nothing lives canonically as a repo file the way the `skill` bundle does); a new scope value (`TestStandardsRosterIntegrity` pins the four-value vocabulary).
 *Introduced by*: `260823-km8t-config-home-standard`.
 
+## The `pr-evidence` standard
+
+`docs/site/standards/pr-evidence.md` (4y1h) is the standard for **how every toolkit repo shows a reviewer what a change does**. It is the shared contract lifted out of gig's and hexokit's constitutions (§ PR Evidence), which had converged on near-identical rules; each repo's constitution keeps only its tools, surfaces and extra requirements. Scope `repo`: the obligations are met by the repo's files (the `just demo` recipe, committed demo inputs, the gitignored `.demo/`) and by its pull requests. It binds all eight toolkit repos (`shll`, `hop`, `wt`, `tu`, `idea`, `hexokit`, `fab-kit`, `gig`). Its obligations:
+
+- **When evidence is required (MUST)**: any change to observable behavior (stdout, stderr, exit codes, help, files written, UI rendering, interaction). CLI output changes need a transcript in **every** repo, UI-first repos included; a backend/CLI change with a UI-visible effect also needs evidence of that effect.
+- **The single escape label `No evidence: <reason>`** plus the validation performed, for two cases only: no observable effect (docs, pure refactor, test-only), or an observable change on a surface the repo names as uncapturable. A run that should have been possible but did not complete is not an escape — it falls under the incomplete-evidence rule.
+- **Before and After (MUST)**: labeled **Before** (merge-base build — merge base of the change with its base branch) and **After** (PR build), same commands/scenario under comparable conditions; bug fix → reproduction vs fix; feature → prior behavior or absence vs new behavior.
+- **Medium selection**: prefer the most searchable medium that shows the behavior — text output → a fenced transcript keeping each command, stdout, stderr and exit code apart; static visual change → screenshot; behavior over time → short recording. The page names no capture tool.
+- **Isolated rig (MUST)**: never the author's live config, state, daemons or sessions; no credentials in evidence.
+- **The `just demo` interface (MUST, phased in)**: `just demo <name> [--before [<ref>]]` — committed inputs selected by `<name>`; no flag = After only; bare `--before` = also the merge base with the change's base branch; `--before <ref>` = that ref; output to the gitignored `.demo/`; prints the produced files, a paste-ready labeled Before/After Markdown block, and — only when binary media were produced — a single `gh pr edit --attach …` line; a pass that could not run is reported, never silently omitted; report on stdout, diagnostics on stderr. Implementation is per-repo.
+- **Attachments, not commits (MUST)**: images/video via `gh pr create/edit --attach`, never committed; transcripts pasted as text; demo inputs committed.
+- **Incomplete evidence (MUST)**: a missing Before/After run is explained and named; only produced evidence is reported; an installable missing tool is not a limitation.
+- **What each repo adds**: tools per medium, surface → evidence mapping, extras (viewports, lanes, agent coverage), uncapturable surfaces. Repo rules may tighten the standard, never loosen it.
+- **Adoption**: the evidence obligations bind every repo's PRs from publication; the recipe is adopted per repo, and a repo without one is not in violation while its PRs meet the evidence rules by hand.
+- **Conformance receipts** (page's own audit, 2026-12-05): `gig` is the reference implementation (transcripts + recordings); `hexokit` has `just demo` recording lanes with `--before` and the attach line, pending the `No recording:` → `No evidence:` label move and `rk` CLI transcripts; `shll`, `hop`, `wt`, `tu`, `idea`, `fab-kit` have no recipe yet.
+
+`principles.md` lists it as the ninth companion in a "how changes are reviewed" clause, with a contracts-table row whose Implements cell reads `— (review process)`, and its Scope definition widens **repo** to "the repo itself — its file structure, its recipes, and (for pr-evidence) its pull requests". There is no automated conformance probe; the page's "Verifying conformance" checklist (repo half + per-PR half) is the check.
+
+### Design Decisions
+
+#### Medium-neutral standard
+**Decision**: The standard states a medium-selection rule and names no recording or capture tool; each repo's constitution/context names its tools.
+**Why**: Tools differ per surface (terminal, browser, desktop shell) and change faster than the contract; the shared obligation is the evidence, not the tool.
+**Rejected**: Naming each repo's current tools (binds every repo to tools that fit one surface and churns the standard on every tool swap).
+*Introduced by*: `261205-4y1h-pr-evidence-standard`
+
+#### One escape label with two cases
+**Decision**: `No evidence: <reason>` is the only escape label toolkit-wide, covering no-observable-effect changes and changes observable only on a surface the repo names as uncapturable; an attempted-but-failed run is reported under incomplete evidence instead.
+**Why**: Two repos had already diverged (`No evidence:` vs `No recording:`); separating "cannot be captured anywhere" from "should have been captured but failed" keeps the escape from absorbing failed runs.
+**Rejected**: Per-repo labels (drift, and tooling cannot recognize them); reusing the incomplete-evidence rule for uncapturable surfaces (an author cannot tell which rule applies).
+*Introduced by*: `261205-4y1h-pr-evidence-standard`
+
+#### CLI transcripts in every repo
+**Decision**: A change to any CLI command's output or exit needs a text transcript, including in repos whose main surface is a UI.
+**Why**: Every toolkit repo ships a CLI (hexokit ships `rk`); a UI-first repo's evidence rules otherwise leave CLI output unevidenced.
+**Rejected**: Exempting "internal" CLI behavior in UI-first repos (the exemption hexokit's constitution carried).
+*Introduced by*: `261205-4y1h-pr-evidence-standard`
+
+#### Interface in the contract, implementation per repo, adoption phased
+**Decision**: `just demo <name> [--before [<ref>]]` and its output contract are part of the standard; each repo implements it, on its own cadence, with hand-produced evidence under the same rules until then.
+**Why**: A fixed interface lets cross-repo tooling (e.g. a PR workflow) drive any repo the same way; six of eight repos had no recipe, and the `skill` standard set the phased-adoption precedent.
+**Rejected**: Requiring the recipe immediately (most of the toolkit non-conformant on publication with nothing changed in practice); leaving the recipe optional (tooling could never rely on it).
+*Introduced by*: `261205-4y1h-pr-evidence-standard`
+
+#### Implements no single principle; scope `repo`
+**Decision**: The contracts-table Implements cell records `— (review process)`; roster scope is `repo`.
+**Why**: Every other contract makes a runtime principle concrete; pr-evidence governs how a change to any principle's surface is shown in review. Its obligations live in repo files and pull requests, nothing in the binary.
+**Rejected**: Mapping to №2/№3/№4 (overclaims); minting an eleventh principle (the ten are runtime contracts); `binary+repo` or a new scope value (nothing ships in the binary; `TestStandardsRosterIntegrity` pins the four-value vocabulary).
+*Introduced by*: `261205-4y1h-pr-evidence-standard`
+
 ## The `readme-extraction` standard's mandated blockquote
 
 `docs/site/standards/readme-extraction.md` rule 1 fixes the head order of every toolkit README (`#` H1 → the canonical toolkit blockquote → a contiguous badge run → prose) and gives the blockquote as one exact line for all seven repos:
@@ -274,4 +325,4 @@ The blockquote is the toolkit's most visible cross-repo brand surface (the first
 - The **command** that reads/serves these documents (roster, embed mechanism, drift guard, output shapes, the `scope` field): [cli/standards](/cli/standards.md).
 - The `standards.go` file-layout row and where `standards` sits in the subcommand surface: [cli/commands](/cli/commands.md).
 - The shll-side consumer machinery these three standards codify (probe-first ordering, digest, timeout, composer concatenation): [cli/update](/cli/update.md), [cli/version](/cli/version.md), [cli/shell-init](/cli/shell-init.md).
-- Live canonical documents (rendered): [principles](https://hexokit.com/shll/standards/principles), [help-dump](https://hexokit.com/shll/standards/help-dump), [readme-extraction](https://hexokit.com/shll/standards/readme-extraction), [skill](https://hexokit.com/shll/standards/skill), [update](https://hexokit.com/shll/standards/update), [version](https://hexokit.com/shll/standards/version), [shell-init](https://hexokit.com/shll/standards/shell-init), [install-composition](https://hexokit.com/shll/standards/install-composition), [config-home](https://hexokit.com/shll/standards/config-home).
+- Live canonical documents (rendered): [principles](https://hexokit.com/shll/standards/principles), [help-dump](https://hexokit.com/shll/standards/help-dump), [readme-extraction](https://hexokit.com/shll/standards/readme-extraction), [skill](https://hexokit.com/shll/standards/skill), [update](https://hexokit.com/shll/standards/update), [version](https://hexokit.com/shll/standards/version), [shell-init](https://hexokit.com/shll/standards/shell-init), [install-composition](https://hexokit.com/shll/standards/install-composition), [config-home](https://hexokit.com/shll/standards/config-home), [pr-evidence](https://hexokit.com/shll/standards/pr-evidence).
