@@ -1,18 +1,32 @@
 ---
-description: "Run fab upgrade-repo across all shll toolkit repos — a mechanical per-repo move in a fresh worktree; an agent is started only when the upgrade prints that /fab-setup migrations is required. Ships a PR per repo only if anything changed, then merges the PRs, git-pulls each merged repo's main worktree, and runs fab sync there. Zero-argument preset over bulk-shll-op's roster and conventions."
+description: "Run fab upgrade-repo across all shll toolkit repos (the derived roster plus listed extra fab repos such as hexokit-site) — a mechanical per-repo move in a fresh worktree; an agent is started only when the upgrade prints that /fab-setup migrations is required. Ships a PR per repo only if anything changed, then merges the PRs, git-pulls each merged repo's main worktree, and runs fab sync there. Zero-argument preset over bulk-shll-op's roster and conventions."
 ---
 
 # /bulk-shll-fab-upgrade
 
-Zero-argument preset over `/bulk-shll-op`'s roster and conventions. Runs the recurring fab upgrade across the full shll toolkit roster, derived per `bulk-shll-op` § Roster.
+Zero-argument preset over `/bulk-shll-op`'s roster and conventions. Runs the recurring fab upgrade across the full shll toolkit roster, derived per `bulk-shll-op` § Roster, plus the extra fab repos listed in § Extra repos.
 
 Unlike the generic `bulk-shll-op` loop, the core move here is **mechanical, not agent-driven**: `fab upgrade-repo` is a binary command, not a prompt handed to a spawned agent. No fab change is created and no pipeline (`/fab-fff`) runs. An agent enters the picture **only** when the upgrade reports that migrations are required.
 
 This codifies the op improvised ad hoc in change 260718.
 
+## Extra repos
+
+Some fab-managed repos in the toolkit are not shll-managed tools, so `shll list --json` cannot derive them. They are listed here explicitly; adding one is a doc edit to this list. Only this command reads it — `/bulk-shll-op` and `/bulk-shll-release` stay tools-only.
+
+- `sahil87/hexokit-site` — the hexokit.com docs site (fab repo, not a shll tool)
+
+The run's targets are formed as:
+
+1. **Derive the roster** — per `bulk-shll-op` § Roster step 1.
+2. **Add the extras** — append the repos above, deduplicated by slug, so a listed repo that later becomes a tool appears once. If `shll list --json` fails and the user supplies the repo list instead, the extras are still added.
+3. **Resolve every target** — extras included, per `bulk-shll-op` § Roster steps 2–3: the same `hop ls --json` slug match and the same failure rules. Never guess a path.
+
+Everything below — the per-repo recipe, the PR-skip rule, and the after-run tail — applies unchanged to extra repos. The `<repo>` in a `<wt>-<repo>` window name is the slug's last segment (e.g. `<wt>-hexokit-site`).
+
 ## Per-repo recipe
 
-For each roster repo, in its own `<wt>-<repo>` window of the dedicated bulk session (default `bulk-fab-upgrade`):
+For each target repo (derived roster plus extra repos), in its own `<wt>-<repo>` window of the dedicated bulk session (default `bulk-fab-upgrade`):
 
 1. **Resolve the main-worktree root** — per `bulk-shll-op` § Roster; on failure, ask the user for the location or skip the repo.
 2. **Create a fresh worktree** — `wt create --non-interactive` with the target repo as the working directory. Capture `<wt>` and the worktree path.
