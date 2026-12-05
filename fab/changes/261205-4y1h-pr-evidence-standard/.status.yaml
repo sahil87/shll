@@ -9,7 +9,7 @@ progress:
     apply: done
     review: done
     hydrate: done
-    ship: active
+    ship: done
     review-pr: pending
 plan:
     generated: true
@@ -33,14 +33,15 @@ stage_metrics:
     apply: {started_at: "2026-12-05T19:15:22Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-05T19:18:04Z"}
     review: {started_at: "2026-12-05T19:18:04Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-05T19:24:07Z"}
     hydrate: {started_at: "2026-12-05T19:24:07Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-05T19:25:43Z"}
-    ship: {started_at: "2026-12-05T19:25:43Z", driver: fab-fff, iterations: 1}
-prs: []
+    ship: {started_at: "2026-12-05T19:25:43Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-05T19:26:03Z"}
+prs:
+    - https://github.com/sahil87/shll/pull/126
 change_type_source: explicit
 base_branch: main
 true_impact:
-    added: 597
-    deleted: 9
-    net: 588
+    added: 681
+    deleted: 27
+    net: 654
     excluding:
         added: 143
         deleted: 5
@@ -49,9 +50,9 @@ true_impact:
         added: 0
         deleted: 0
         net: 0
-    computed_at: "2026-12-05T19:25:43Z"
-    computed_at_stage: hydrate
+    computed_at: "2026-12-05T19:26:03Z"
+    computed_at_stage: ship
 summary: 'Added the pr-evidence toolkit standard (scope repo): Before/After PR evidence, medium rule, isolated rig, just demo interface, No evidence: escape; roster/embed gain a tenth entry'
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-05T19:25:43Z
+last_updated: 2026-12-05T19:26:03Z
