@@ -23,7 +23,7 @@ Nine companion standards make these principles concrete for every tool repo. Thr
 
 ## The contracts
 
-The set is two-tiered. This page is the **foundation** — the principles every tool is built against. Below it sit the **mechanical contracts**: narrow, testable standards that make a specific principle concrete for every repo, each pinned by a shipped enforcement mechanism. One contract, [pr-evidence](pr-evidence.md), governs review rather than runtime behavior: it sets how a change to any of these surfaces is evidenced in its pull request, so it implements no single principle.
+The set is two-tiered. This page is the **foundation** — the principles every tool is built against. Below it sit the **mechanical contracts**: narrow, testable standards that make a specific principle concrete for every repo, each pinned by a shipped enforcement mechanism. One contract, [pr-evidence](pr-evidence.md), governs review rather than runtime behavior: it sets how a change to any of these surfaces is evidenced in its pull request, so it implements no single principle, and it is checked by its review checklist and each repo's `just demo` recipe rather than by one shipped mechanism.
 
 | Contract | Implements | Scope | What it standardizes |
 |----------|-----------|-------|----------------------|

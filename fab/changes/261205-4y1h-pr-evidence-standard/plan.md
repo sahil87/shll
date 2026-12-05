@@ -92,32 +92,32 @@ The page SHALL state that the evidence obligations bind every toolkit repo's PRs
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `docs/site/standards/pr-evidence.md` exists in the house register (H1 `Standard: pr-evidence`, intro with scope `repo` and the bound repos, obligation sections, `## Verifying conformance`)
-- [ ] A-002 R2: The page has an Adoption statement (evidence rules bind now; `just demo` per-repo, hand-made evidence meanwhile) and a dated conformance status for gig, hexokit and the repos without a recipe
-- [ ] A-003 R3: `principles.md` lists nine companions consistently in the intro enumeration, the contracts table and the consuming paragraph
-- [ ] A-004 R4: `standardsRoster` and the sync array carry `pr-evidence` (scope `repo`, correct source path/embed name); the embed copy exists
-- [ ] A-005 R5: `fab/backlog.md` carries an open `[dm4q]` item for shll's `just demo` recipe
+- [x] A-001 R1: `docs/site/standards/pr-evidence.md` exists in the house register (H1 `Standard: pr-evidence`, intro with scope `repo` and the bound repos, obligation sections, `## Verifying conformance`) <!-- verified: H1, intro (scope repo, eight bound repos, principles relationship), obligation sections, `## Verifying conformance` at pr-evidence.md:1-128 -->
+- [x] A-002 R2: The page has an Adoption statement (evidence rules bind now; `just demo` per-repo, hand-made evidence meanwhile) and a dated conformance status for gig, hexokit and the repos without a recipe <!-- verified (re-review): `## Adoption` (pr-evidence.md:101-103, now states a not-yet-adopted repo is not in violation) and `## Conformance (verified 2026-12-05)` covering gig, hexokit, and shll/hop/wt/tu/idea/fab-kit (:105-109) -->
+- [x] A-003 R3: `principles.md` lists nine companions consistently in the intro enumeration, the contracts table and the consuming paragraph <!-- verified (re-review): principles.md:9 "Nine" + review clause, contracts intro :26 (pr-evidence exception incl. enforcement), row :38, consuming list :126 "nine" incl. pr-evidence -->
+- [x] A-004 R4: `standardsRoster` and the sync array carry `pr-evidence` (scope `repo`, correct source path/embed name); the embed copy exists <!-- verified: standards.go roster entry (scope repo, SourcePath/EmbedName correct), sync-standards.sh STANDARDS appended, src/cmd/shll/standards/pr-evidence.md present and identical -->
+- [x] A-005 R5: `fab/backlog.md` carries an open `[dm4q]` item for shll's `just demo` recipe <!-- verified: fab/backlog.md open `[dm4q]` item with interface and isolation details -->
 
 ### Behavioral Correctness
 
-- [ ] A-006 R1: The page carries every shared-contract clause — Before/After from merge base vs PR build with same commands, repro/absence rule, isolated rig with no credentials, `just demo <name> [--before [<ref>]]` with `.demo/`, paste block and single attach line, attachments not commits with committed inputs, `No evidence: <reason>` + validation, incomplete-run explanation and report-only-produced
-- [ ] A-007 R1: The page makes CLI transcripts mandatory in every repo, including UI-first repos, and uses `No evidence:` as the only escape label
-- [ ] A-008 R4: `shll standards` lists ten entries with `pr-evidence` last; `shll standards pr-evidence` output byte-matches the canonical file
+- [x] A-006 R1: The page carries every shared-contract clause — Before/After from merge base vs PR build with same commands, repro/absence rule, isolated rig with no credentials, `just demo <name> [--before [<ref>]]` with `.demo/`, paste block and single attach line, attachments not commits with committed inputs, `No evidence: <reason>` + validation, incomplete-run explanation and report-only-produced <!-- verified: Before/After + same scenario (:21-25), repro/absence (:23-24), rig + no secrets (:53-54), `just demo` interface with `.demo/`, paste block, single attach line (:60-76), attachments/committed inputs (:80-82), `No evidence:` + validation (:15-17), incomplete/report-only-produced (:86-87) — re-review line refs -->
+- [x] A-007 R1: The page makes CLI transcripts mandatory in every repo, including UI-first repos, and uses `No evidence:` as the only escape label <!-- verified (re-review): pr-evidence.md:14 (every repo, incl. UI-first) and :15-17 (single escape label, two cases, incomplete runs routed to § Incomplete evidence); `No recording:` appears only as hexokit's pending migration note -->
+- [x] A-008 R4: `shll standards` lists ten entries with `pr-evidence` last; `shll standards pr-evidence` output byte-matches the canonical file <!-- verified: built HEAD into scratch — `shll standards` prints ten rows with pr-evidence last at scope repo; `shll standards pr-evidence | cmp` byte-identical; `--json` has 10 objects -->
 
 ### Scenario Coverage
 
-- [ ] A-009 R4: `just test` passes — including `TestStandardsEmbedMatchesCanonical` and `TestStandardsRosterIntegrity` — with no test-code changes
+- [x] A-009 R4: `just test` passes — including `TestStandardsEmbedMatchesCanonical` and `TestStandardsRosterIntegrity` — with no test-code changes <!-- verified: `just test` passes; `go test -count=1 -run TestStandards ./cmd/shll/` passes all 8 incl. EmbedMatchesCanonical and RosterIntegrity; standards_test.go untouched -->
 
 ### Edge Cases & Error Handling
 
-- [ ] A-010 R1: The page names no capture/recording tool (no VHS, Playwright, ffmpeg, asciinema, etc.) — media are described by kind only
-- [ ] A-011 R1: Intra-family links resolve inside `docs/site/standards/` with no `..` escape; links leaving the published set are absolute URLs
+- [x] A-010 R1: The page names no capture/recording tool (no VHS, Playwright, ffmpeg, asciinema, etc.) — media are described by kind only <!-- verified: grep for VHS/Playwright/ffmpeg/asciinema/ttyd/Xvfb/Electron/.tape finds none; media described by kind only -->
+- [x] A-011 R1: Intra-family links resolve inside `docs/site/standards/` with no `..` escape; links leaving the published set are absolute URLs <!-- verified: only links are `principles.md` (same-directory) and absolute https://hexokit.com/toolkit/; no `..` -->
 
 ### Code Quality
 
-- [ ] A-012 Pattern consistency: the page follows the register of the existing standards; the roster entry mirrors existing field shapes; the sync array edit matches its neighbors
-- [ ] A-013 No unnecessary duplication: the page states each obligation once; no magic strings added to `standards.go` beyond the roster row
-- [ ] A-014 Sub-tool integration and subprocess rules untouched: no new `os/exec` or subprocess call (the change adds a data row only)
+- [x] A-012 Pattern consistency: the page follows the register of the existing standards; the roster entry mirrors existing field shapes; the sync array edit matches its neighbors <!-- verified: register matches siblings (HexoKit intro link, bold MUST bullets, Failure mode paragraphs, dated Conformance, closing checklist); roster/sync edits mirror neighbors -->
+- [x] A-013 No unnecessary duplication: the page states each obligation once; no magic strings added to `standards.go` beyond the roster row <!-- verified: each obligation stated once (the closing checklist restates by design, as in siblings); only the roster row added to standards.go -->
+- [x] A-014 Sub-tool integration and subprocess rules untouched: no new `os/exec` or subprocess call (the change adds a data row only) <!-- verified: Go diff is a single data row; no os/exec or subprocess changes -->
 
 ## Notes
 

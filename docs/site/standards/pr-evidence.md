@@ -12,7 +12,9 @@ This is a review-process contract, not a runtime one, so it implements none of t
 
 - **Any change to observable behavior MUST carry Before/After evidence in the PR body.** Observable means anything a user, an agent, or a calling program can see: stdout, stderr, exit codes, help output, files a command writes, what a UI renders, and how an interaction behaves.
 - **CLI output changes need a transcript in every repo.** This includes repos whose main surface is a UI: a change to what any CLI command prints, or how it exits, is evidenced as text. A backend or CLI change whose effect shows up in a UI also needs evidence of that visible effect.
-- **A change with no observable effect states `No evidence: <reason>` and the validation performed** — for example documentation, a pure refactor, or a test-only change, with the tests or commands run to confirm nothing changed. This is the single escape label for every repo.
+- **A change with no observable effect states `No evidence: <reason>` and the validation performed** — for example documentation, a pure refactor, or a test-only change, with the tests or commands run to confirm nothing changed.
+- **The same label covers an observable change on a surface the repo cannot capture at all** — one its constitution or context names as unrecordable (for example behavior specific to a platform the rig cannot run). The reason names that surface, and the validation describes how the behavior was verified instead.
+- `No evidence:` is the single escape label for every repo. A run that should have been possible but did not complete is not an escape; it falls under [Incomplete evidence](#incomplete-evidence).
 
 **Failure mode.** A PR that describes its effect in prose asks the reviewer to trust the description or reproduce it by hand. Evidence from a different scenario than the one changed, or from only one side of the change, proves nothing about the difference.
 
@@ -57,7 +59,7 @@ The tools that produce each medium are the repo's choice. They are named in the 
 
 ## The `just demo` interface
 
-Every repo MUST expose one recipe that produces its evidence:
+Every repo MUST expose one recipe that produces its evidence (phased in per repo; see [Adoption](#adoption)):
 
 ```
 just demo <name> [--before [<ref>]]
@@ -81,7 +83,7 @@ The interface is shared so tooling can drive any toolkit repo the same way — f
 
 ## Incomplete evidence
 
-- **If a required Before or After run could not be completed, the PR body MUST say so and name the missing evidence.** Examples are a merge base that does not build, or a surface the platform cannot record.
+- **If a required Before or After run could not be completed, the PR body MUST say so and name the missing evidence.** Examples are a merge base that does not build, or a pass that fails on the rig.
 - **The PR body MUST report only evidence that was actually produced.** A scenario that was not run is never described as passing.
 - A missing tool that the author can install is not a limitation. The author installs it and produces the evidence.
 
@@ -92,13 +94,13 @@ Each repo's constitution or context names:
 - the tools it uses for each medium, and how to install them;
 - which of its surfaces map to which evidence (for example, a table from "the diff changes…" to the demo to run);
 - any extra requirements, such as viewport coverage, several recording lanes, or coverage across supported agents;
-- any surface it cannot record, evidenced with `No evidence: <reason>` and the verification performed instead.
+- any surface it cannot capture at all, which takes `No evidence: <reason>` and the verification performed instead (see [When evidence is required](#when-evidence-is-required)).
 
 A repo's rules may tighten this standard. They may not loosen it.
 
 ## Adoption
 
-The evidence obligations bind every toolkit repo's pull requests from publication. The `just demo` recipe is adopted per repo, on its own cadence. Until a repo ships one, its authors produce Before/After evidence by hand under the same rules (same scenario, merge base against PR build, isolated rig) and say in the PR body that `just demo` is not yet available. A repo that uses a different escape label moves to `No evidence:` when it adopts.
+The evidence obligations bind every toolkit repo's pull requests from publication. The `just demo` recipe is adopted per repo, on its own cadence. Until a repo ships one, its authors produce Before/After evidence by hand under the same rules (same scenario, merge base against PR build, isolated rig) and say in the PR body that `just demo` is not yet available. A repo that has not yet adopted the recipe is not in violation, as long as its pull requests meet the evidence rules by hand. A repo that uses a different escape label moves to `No evidence:` when it adopts.
 
 ## Conformance (verified 2026-12-05)
 
@@ -124,5 +126,5 @@ For each pull request:
 - The medium fits the behavior: transcript for text, screenshot for a static visual change, recording for behavior over time.
 - The evidence came from an isolated rig and contains no credentials.
 - Images and video are attachments, not commits.
-- A change with nothing observable states `No evidence: <reason>` and the validation performed.
+- A change with nothing observable, or observable only on a surface the repo cannot capture, states `No evidence: <reason>` and the validation performed.
 - Any missing evidence is named, and nothing unrun is reported as passing.
