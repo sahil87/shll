@@ -61,20 +61,20 @@ The per-repo recipe (fresh worktree, `fab upgrade-repo`, branching on "/fab-setu
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `bulk-shll-fab-upgrade.md` has a `## Extra repos` section between the intro and `## Per-repo recipe`, listing exactly `sahil87/hexokit-site` with a one-line note and explaining why extras exist
-- [ ] A-002 R2: The doc states targets = derived roster ∪ extras, deduplicated by slug, resolved with `bulk-shll-op` § Roster's recipe and failure rules; the intro, frontmatter description, and per-repo recipe opening all reflect the extras
-- [ ] A-003 R3: The doc states the recipe, PR-skip rule, and merge/pull/`fab sync` tail apply unchanged to extras, and the window-name segment is the slug's last segment
-- [ ] A-004 R4: `bulk-shll-op.md` and `bulk-shll-release.md` are byte-identical to `main`
+- [x] A-001 R1: `bulk-shll-fab-upgrade.md` has a `## Extra repos` section between the intro and `## Per-repo recipe`, listing exactly `sahil87/hexokit-site` with a one-line note and explaining why extras exist
+- [x] A-002 R2: The doc states targets = derived roster ∪ extras, deduplicated by slug, resolved with `bulk-shll-op` § Roster's recipe and failure rules; the intro, frontmatter description, and per-repo recipe opening all reflect the extras
+- [x] A-003 R3: The doc states the recipe, PR-skip rule, and merge/pull/`fab sync` tail apply unchanged to extras, and the window-name segment is the slug's last segment
+- [x] A-004 R4: `bulk-shll-op.md` and `bulk-shll-release.md` are byte-identical to `main`
 
 ### Edge Cases & Error Handling
 
-- [ ] A-005 R2: The doc covers the `shll list --json` failure path (extras still added to a user-supplied list) and dedupe if an extra becomes a tool
+- [x] A-005 R2: The doc covers the `shll list --json` failure path (extras still added to a user-supplied list) and dedupe if an extra becomes a tool
 
 ### Code Quality
 
-- [ ] A-006 Pattern consistency: The new section matches the doc's existing heading, bullet, and cross-reference style (`bulk-shll-op` § Roster pointers rather than restated recipes)
-- [ ] A-007 No unnecessary duplication: The `hop ls --json` recipe and failure rules are pointed to, not copied
-- [ ] A-008 No magic strings: The only hard-coded repo is the one in the explicit, labeled extras list
+- [x] A-006 Pattern consistency: The new section matches the doc's existing heading, bullet, and cross-reference style (`bulk-shll-op` § Roster pointers rather than restated recipes)
+- [x] A-007 No unnecessary duplication: The `hop ls --json` recipe and failure rules are pointed to, not copied
+- [x] A-008 No magic strings: The only hard-coded repo is the one in the explicit, labeled extras list
 
 ## Notes
 
