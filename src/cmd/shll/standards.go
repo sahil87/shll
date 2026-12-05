@@ -135,6 +135,13 @@ var standardsRoster = []standard{
 		SourcePath:  "docs/site/standards/config-home.md",
 		EmbedName:   "config-home.md",
 	},
+	{
+		Name:        "pr-evidence",
+		Description: "Before/After PR evidence for observable changes: isolated rig, medium rule, `just demo <name> [--before]`, `No evidence:` escape",
+		Scope:       "repo",
+		SourcePath:  "docs/site/standards/pr-evidence.md",
+		EmbedName:   "pr-evidence.md",
+	},
 }
 
 // standardJSONItem is one roster row as emitted by `shll standards --json`. Field
