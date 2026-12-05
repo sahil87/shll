@@ -8,5 +8,6 @@
 
 | File | Description |
 |------|-------------|
+| [demo](demo.md) | `just demo` produces text PR evidence from committed command lists. Covers Before commit selection, isolated shll builds with fake tools, transcript and report formats, exit codes, and the roster drift guard. |
 | [install-bootstrap](install-bootstrap.md) | `scripts/install.sh` — POSIX toolkit bootstrap served at hexokit.com/install. Covers preflight, headless Homebrew and shellenv, per-formula trust using shll’s direct tap dependencies, metadata pinning, and the flags-only hand-off to `shll install` followed by bare `shll update`. |
 | [release-workflow](release-workflow.md) | `release.yml` — cross-compiles, publishes GitHub Releases, and updates the Homebrew tap for `v*` tags. Covers the two-release suite dependency rollout and hexokit.com’s scheduled help-tree pull. |

@@ -1,10 +1,10 @@
 ---
 type: memory
-description: "shll's conformance state against the 10 toolkit standards: four audited on HEAD against v0.0.23 (principles, help-dump, readme-extraction, skill) with two fixes; version pinned by a test; shell-init/update/install-composition by construction or N/A; config-home N/A; pr-evidence followed by hand with `just demo` deferred; roster passes for rk-desktop and gig. Includes the conformance-report-in-PR-body convention."
+description: "shll's conformance to the ten toolkit standards, including the CLI and README audit, version and skill tests, PR evidence with `just demo`, and the rk-desktop and gig roster passes. Covers the conformance report in the PR body and how deferred gaps are tracked."
 ---
 # cli/standards-conformance
 
-shll's own conformance to the HexoKit toolkit's binding, producer-facing standards — the constitution-mandated work that verifies the publisher of the standards itself obeys them. This file records **which standards shll meets on HEAD**, the per-standard audit method, the two gaps this change fixed, the determinations that are conformant by design, and where the one deferred standard is tracked.
+This file records shll's conformance to the HexoKit toolkit's binding, producer-facing standards, including the audit method, conformance checks, applicability determinations, and backlog tracking. shll generates PR evidence for CLI behavior with the [demo runner](/ci/demo.md).
 
 > The standards **command** that serves the documents (`shll standards`) is [cli/standards](/cli/standards.md); the standards **documents** themselves (the `docs/site/standards/` restructure + the `skill` contract) are [cli/standards-content](/cli/standards-content.md). This file is the **conformance receipt** — how shll measures up against those documents.
 
@@ -16,7 +16,7 @@ The constitution's Toolkit Standards article (§ Additional Constraints — qas0
 
 ## Audit method
 
-The audit is **runtime-enumerated, not assumed**: `shll standards` lists the standards, and `shll standards <name>` prints each one; that list is authoritative. `shll standards` enumerates **ten** standards. The **four** documentation/help standards (`principles`, `help-dump`, `readme-extraction`, `skill`) carry a behavioral audit against **shll v0.0.23** (`shll version`'s shll row — standards are versioned with the shll release); their audit table is below. The three producer-surface standards (`update`, `version`, `shell-init`) codify shll's own already-shipped probe behavior, so shll's posture against them is a **by-construction / not-applicable** determination rather than a behavioral audit — see [The three producer-surface standards](#the-three-producer-surface-standards-updateversionshell-init) below. The eighth standard, `install-composition`, is likewise a **by-construction** determination (shll composes the toolkit and probes/degrades by its own constitution) — see [The `install-composition` standard](#the-install-composition-standard-conformant-by-construction) below. The ninth, `config-home`, is **N/A for shll** — shll has no config file — see [The `config-home` standard](#the-config-home-standard-na--shll-has-no-config-file) below. The tenth, `pr-evidence`, is a repo/process standard: its evidence rules are followed by hand and its `just demo` recipe is deferred — see [The `pr-evidence` standard](#the-pr-evidence-standard-evidence-rules-followed-just-demo-deferred) below.
+The audit is **runtime-enumerated, not assumed**: `shll standards` lists the standards, and `shll standards <name>` prints each one; that list is authoritative. `shll standards` enumerates **ten** standards. The **four** documentation/help standards (`principles`, `help-dump`, `readme-extraction`, `skill`) carry a behavioral audit against **shll v0.0.23** (`shll version`'s shll row — standards are versioned with the shll release); their audit table is below. The three producer-surface standards (`update`, `version`, `shell-init`) codify shll's own already-shipped probe behavior, so shll's posture against them is a **by-construction / not-applicable** determination rather than a behavioral audit — see [The three producer-surface standards](#the-three-producer-surface-standards-updateversionshell-init) below. The eighth standard, `install-composition`, is likewise a **by-construction** determination (shll composes the toolkit and probes/degrades by its own constitution) — see [The `install-composition` standard](#the-install-composition-standard-conformant-by-construction) below. The ninth, `config-home`, is **N/A for shll** — shll has no config file — see [The `config-home` standard](#the-config-home-standard-na--shll-has-no-config-file) below. The tenth, `pr-evidence`, governs what shll PRs show and the tooling that produces their transcripts. See [The `pr-evidence` standard](#the-pr-evidence-standard).
 
 - **Standards *text* comes from the installed binary (v0.0.23)**, which is byte-matched to this repo's `docs/site/standards/` by the `TestStandardsEmbedMatchesCanonical` drift guard (see [cli/standards §the drift guard](/cli/standards.md#the-drift-guard-teststandardsembedmatchescanonical)).
 - **Behavioral checks run against a dev build from repo HEAD** (`cd src && go build -o /tmp/shll-audit ./cmd/shll`), not the installed v0.0.23 — the repo, not the shipped binary, is what a conformance change can fix.
@@ -112,16 +112,14 @@ The ninth standard, `config-home` (km8t), binds every toolkit tool that has — 
 
 *Introduced by*: `260823-km8t-config-home-standard`.
 
-## The `pr-evidence` standard: evidence rules followed, `just demo` deferred
+## The `pr-evidence` standard
 
-The tenth standard, `pr-evidence` (4y1h), binds shll as a toolkit repo (scope `repo`). shll's posture splits along the standard's two halves:
+The `pr-evidence` standard binds shll's repository and its pull requests (4y1h).
 
 | Half | shll's posture | Basis |
 |------|----------------|-------|
-| **Evidence obligations** (Before/After from merge base vs PR build, isolated rig, transcript for CLI output, `No evidence:` escape) | **Followed by hand.** shll's surface is text, so its evidence is transcripts. The change that published the standard carries its own hand-made Before/After transcript (`shll standards` gaining a row; `shll standards pr-evidence` going from the unknown-name error to the document), built from the merge base and the PR head and run with `env -i`, a temporary `HOME`, and a restricted `PATH`. | The standard's Adoption clause: a repo without a recipe is not in violation while its PRs meet the evidence rules by hand. |
-| **`just demo` recipe** | **Not yet adopted — deferred to backlog `[dm4q]`.** shll has no `just demo`; the deferred design is a transcript runner (`scripts/demo.sh`, Constitution VI) over committed command lists, building After from the working tree and Before from a temporary merge-base worktree, on a rig with a fake `brew` and fake roster tools so `update`/`install`/`doctor` never touch the real machine. | A new subsystem — this repo's deferral convention, not an in-change fix. |
-
-*Introduced by*: `261205-4y1h-pr-evidence-standard`.
+| **Evidence obligations** | PRs that change observable CLI behavior carry labeled Before and After transcripts from the same scenario on an isolated rig. PRs with no observable effect or with an uncapturable surface named by the repo state `No evidence: <reason>` and the validation performed. | The project context maps each surface to its evidence and names the bootstrap and real Homebrew state as uncapturable surfaces. |
+| **`just demo` recipe** | **Adopted.** `just demo <name> [--before [<ref>]]` runs committed command lists with fake `brew` and roster executables. It writes transcripts to the gitignored `.demo/` directory and prints the text PR block. | The runner, commit selection, and fixture tests are documented in [ci/demo](/ci/demo.md). |
 
 ## The rk-desktop roster-entry conformance pass
 
@@ -163,7 +161,7 @@ The pass opened no new shll deferral. Two gaps sit outside this repo: the hexoki
 
 ## Where deferred gaps are tracked
 
-Larger gaps (new subsystems, breaking output-contract changes) defer to `fab/backlog.md` items with fresh 4-char IDs (this repo's deferral convention — precedent `[38a6]`/`[tkch]`/`[agst]`), referenced by ID in the report. This audit created no new deferrals — the only deferred standard (`skill`) was tracked in `[agst]`, both other gaps were additive and fixed at audit time, and `[agst]` is resolved (above). The one open deferral is `[dm4q]` — shll's `pr-evidence` `just demo` recipe (above).
+Conformance reports refer larger gaps, such as new subsystems or breaking output contracts, to four-character IDs in `fab/backlog.md`. The skill bundle satisfies the skill deferral (`[agst]`). The PR evidence recipe satisfies the completed backlog item (`[dm4q]`).
 
 ## The conformance-report-in-PR-body convention
 
