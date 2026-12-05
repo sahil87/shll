@@ -1,0 +1,14 @@
+{"action":"enter","driver":"fab-new","event":"stage-transition","stage":"intake","ts":"2026-12-05T19:13:13Z"}
+{"args":"Add a pr-evidence toolkit standard lifting the shared Before/After PR-evidence contract from gig and hexokit constitutions into docs/site/standards/","cmd":"fab-new","event":"command","ts":"2026-12-05T19:13:13Z"}
+{"delta":"+4.4","event":"confidence","score":4.4,"trigger":"calc-score","ts":"2026-12-05T19:15:08Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-05T19:15:19Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-05T19:15:22Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-05T19:18:04Z"}
+{"action":"start","event":"dispatch","kind":"fresh","run":"aca43cdf","rung":"native","stage":"review","ts":"2026-12-05T19:20:19Z"}
+{"cmd":"fab-continue","event":"command","ts":"2026-12-05T19:20:50Z"}
+{"action":"end","duration_s":177,"event":"dispatch","kind":"fresh","run":"aca43cdf","rung":"native","stage":"review","state":"done","ts":"2026-12-05T19:23:16Z"}
+{"action":"start","event":"dispatch","kind":"continuation","run":"9a9b5d8b","rung":"native","stage":"review","ts":"2026-12-05T19:23:16Z"}
+{"action":"end","duration_s":51,"event":"dispatch","kind":"continuation","run":"9a9b5d8b","rung":"native","stage":"review","state":"done","ts":"2026-12-05T19:24:07Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"hydrate","ts":"2026-12-05T19:24:07Z"}
+{"event":"review","result":"passed","ts":"2026-12-05T19:24:07Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"ship","ts":"2026-12-05T19:25:43Z"}

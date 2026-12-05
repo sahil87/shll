@@ -6,7 +6,7 @@ Each principle is a testable contract: an **obligation** (MUST/SHOULD, in the [R
 
 The set builds on [anc.dev](https://anc.dev)'s eight principles for agent-native CLIs, adapted where the toolkit's experience disagreed — most notably the confirmation/automation reconciliation in №1 and №5, and idempotency in №6.
 
-Eight companion standards make these principles concrete for every tool repo. Three cover documentation and help: [help-dump](help-dump.md) (the machine-readable help contract), [readme-extraction](readme-extraction.md) (README and `docs/site/` structure), and [skill](skill.md) (the offline, embedded `<tool> skill` agent bundle). Four cover how `shll` composes the toolkit: [update](update.md) (the in-place upgrade contract — prompt-free unconditionally, with the brew-handling safety rules), [version](version.md) (the `--version` shape shll probes), [shell-init](shell-init.md) (the eval-safe `shell-init` output shll concatenates), and [install-composition](install-composition.md) (suite formula dependencies, runtime probes, and centralized install docs). One covers per-tool configuration: [config-home](config-home.md) (the fixed config root and the override cascade every tool resolves settings by).
+Nine companion standards make these principles concrete for every tool repo. Three cover documentation and help: [help-dump](help-dump.md) (the machine-readable help contract), [readme-extraction](readme-extraction.md) (README and `docs/site/` structure), and [skill](skill.md) (the offline, embedded `<tool> skill` agent bundle). Four cover how `shll` composes the toolkit: [update](update.md) (the in-place upgrade contract — prompt-free unconditionally, with the brew-handling safety rules), [version](version.md) (the `--version` shape shll probes), [shell-init](shell-init.md) (the eval-safe `shell-init` output shll concatenates), and [install-composition](install-composition.md) (suite formula dependencies, runtime probes, and centralized install docs). One covers per-tool configuration: [config-home](config-home.md) (the fixed config root and the override cascade every tool resolves settings by). One covers how changes are reviewed: [pr-evidence](pr-evidence.md) (labeled Before/After evidence in every pull request that changes observable behavior).
 
 | # | Principle | Obligation |
 |---|-----------|------------|
@@ -23,7 +23,7 @@ Eight companion standards make these principles concrete for every tool repo. Th
 
 ## The contracts
 
-The set is two-tiered. This page is the **foundation** — the principles every tool is built against. Below it sit the **mechanical contracts**: narrow, testable standards that make a specific principle concrete for every repo, each pinned by a shipped enforcement mechanism.
+The set is two-tiered. This page is the **foundation** — the principles every tool is built against. Below it sit the **mechanical contracts**: narrow, testable standards that make a specific principle concrete for every repo, each pinned by a shipped enforcement mechanism. One contract, [pr-evidence](pr-evidence.md), governs review rather than runtime behavior: it sets how a change to any of these surfaces is evidenced in its pull request, so it implements no single principle, and it is checked by its review checklist and each repo's `just demo` recipe rather than by one shipped mechanism.
 
 | Contract | Implements | Scope | What it standardizes |
 |----------|-----------|-------|----------------------|
@@ -35,8 +35,9 @@ The set is two-tiered. This page is the **foundation** — the principles every 
 | [shell-init](shell-init.md) | №2, №4 | binary | The eval-safe `shell-init` output shll concatenates into every shell |
 | [install-composition](install-composition.md) | №7, №8 | binary + repo | The shll suite formula owns toolkit dependencies. Runtime sibling calls require probes and install hints. Install docs live on hexokit.com |
 | [config-home](config-home.md) | №6, №4 | binary | The fixed `$HOME/.config/<tool>/` config root, the `defaults < config file < env < CLI flag` cascade, and the deployment-bootstrap-only env rule |
+| [pr-evidence](pr-evidence.md) | — (review process) | repo | Labeled Before/After evidence (merge base vs PR build) for every observable change, the medium-selection rule, the isolated rig, the `just demo` recipe interface, and the `No evidence:` escape |
 
-**Scope** names where a contract lives: **binary** obligations are satisfied by the compiled tool at runtime; **repo** obligations are satisfied by the repo's file structure; **binary + repo** spans both (the `skill` bundle ships in the binary *and* is canonically a repo file). A tool conforms to a contract when both its scope halves are met.
+**Scope** names where a contract lives: **binary** obligations are satisfied by the compiled tool at runtime; **repo** obligations are satisfied by the repo itself — its file structure, its recipes, and (for pr-evidence) its pull requests; **binary + repo** spans both (the `skill` bundle ships in the binary *and* is canonically a repo file). A tool conforms to a contract when both its scope halves are met.
 
 ## 1. Non-interactive by default
 
@@ -122,4 +123,4 @@ The set is two-tiered. This page is the **foundation** — the principles every 
 
 ## Consuming these standards
 
-This page and its eight companion standards ([help-dump](help-dump.md), [readme-extraction](readme-extraction.md), [skill](skill.md), [update](update.md), [version](version.md), [shell-init](shell-init.md), [install-composition](install-composition.md), [config-home](config-home.md)) are canonical here, in the [shll repo](https://github.com/sahil87/shll)'s `docs/site/standards/` tree, and render on [hexokit.com](https://hexokit.com) at `/shll/standards/…`. The implementation-anchored consumer contracts (schemas, extraction code, pull workflows) live in the [hexokit-site repo's specs](https://github.com/sahil87/hexokit-site/tree/main/docs/specs) and link back here.
+This page and its nine companion standards ([help-dump](help-dump.md), [readme-extraction](readme-extraction.md), [skill](skill.md), [update](update.md), [version](version.md), [shell-init](shell-init.md), [install-composition](install-composition.md), [config-home](config-home.md), [pr-evidence](pr-evidence.md)) are canonical here, in the [shll repo](https://github.com/sahil87/shll)'s `docs/site/standards/` tree, and render on [hexokit.com](https://hexokit.com) at `/shll/standards/…`. The implementation-anchored consumer contracts (schemas, extraction code, pull workflows) live in the [hexokit-site repo's specs](https://github.com/sahil87/hexokit-site/tree/main/docs/specs) and link back here.

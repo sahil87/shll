@@ -1,0 +1,58 @@
+id: 4y1h
+name: 261205-4y1h-pr-evidence-standard
+created: 2026-12-05T19:13:13Z
+created_by: sahil-noon
+change_type: docs
+issues: []
+progress:
+    intake: done
+    apply: done
+    review: done
+    hydrate: done
+    ship: done
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 5
+    acceptance_count: 14
+    acceptance_completed: 14
+confidence:
+    certain: 4
+    confident: 5
+    tentative: 0
+    unresolved: 0
+    score: 4.4
+    fuzzy: true
+    dimensions:
+        signal: 71.7
+        reversibility: 87.2
+        competence: 83.3
+        disambiguation: 78.3
+stage_metrics:
+    intake: {started_at: "2026-12-05T19:13:13Z", driver: fab-new, iterations: 1, completed_at: "2026-12-05T19:15:22Z"}
+    apply: {started_at: "2026-12-05T19:15:22Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-05T19:18:04Z"}
+    review: {started_at: "2026-12-05T19:18:04Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-05T19:24:07Z"}
+    hydrate: {started_at: "2026-12-05T19:24:07Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-05T19:25:43Z"}
+    ship: {started_at: "2026-12-05T19:25:43Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-05T19:26:03Z"}
+prs:
+    - https://github.com/sahil87/shll/pull/126
+change_type_source: explicit
+base_branch: main
+true_impact:
+    added: 681
+    deleted: 27
+    net: 654
+    excluding:
+        added: 143
+        deleted: 5
+        net: 138
+    tests:
+        added: 0
+        deleted: 0
+        net: 0
+    computed_at: "2026-12-05T19:26:03Z"
+    computed_at_stage: ship
+summary: 'Added the pr-evidence toolkit standard (scope repo): Before/After PR evidence, medium rule, isolated rig, just demo interface, No evidence: escape; roster/embed gain a tenth entry'
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2026-12-05T19:26:03Z
