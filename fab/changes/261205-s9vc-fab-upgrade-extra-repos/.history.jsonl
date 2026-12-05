@@ -10,3 +10,4 @@
 {"action":"end","cli":"codex","duration_s":54,"effort":"xhigh","event":"dispatch","kind":"fresh","model":"gpt-6.2-astra","run":"9d7065af","rung":"pane","stage":"review","state":"done","ts":"2026-12-05T05:54:22Z"}
 {"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"hydrate","ts":"2026-12-05T05:54:30Z"}
 {"event":"review","result":"passed","ts":"2026-12-05T05:54:30Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"ship","ts":"2026-12-05T05:55:08Z"}
