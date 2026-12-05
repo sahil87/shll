@@ -100,7 +100,7 @@ A repo's rules may tighten this standard. They may not loosen it.
 
 ## Adoption
 
-The evidence obligations bind every toolkit repo's pull requests from publication. The `just demo` recipe is adopted per repo, on its own cadence. Until a repo ships one, its authors produce Before/After evidence by hand under the same rules (same scenario, merge base against PR build, isolated rig) and say in the PR body that `just demo` is not yet available. A repo that has not yet adopted the recipe is not in violation, as long as its pull requests meet the evidence rules by hand. A repo that uses a different escape label moves to `No evidence:` when it adopts.
+The evidence obligations bind every toolkit repo's pull requests from publication. The `just demo` recipe is adopted per repo, on its own cadence. Until a repo ships one, its authors produce Before/After evidence by hand under the same rules (same scenario, merge base against PR build, isolated rig) and say in the PR body that `just demo` is not yet available. A repo that has not yet adopted the recipe is not in violation, as long as its pull requests meet the evidence rules by hand. The `No evidence:` label also applies from publication, regardless of the recipe: a repo whose own docs name a different escape label switches to `No evidence:` now.
 
 ## Conformance (verified 2026-12-05)
 
