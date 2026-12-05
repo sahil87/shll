@@ -134,48 +134,57 @@ The repo SHALL commit `docs/demos/standards.demo` running `shll standards`, `shl
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `justfile` has a one-line `demo *args` recipe calling `./scripts/demo.sh {{args}}`; usage errors exit 2 with empty stdout and `Usage:` on stderr
-- [ ] A-002 R2: commands run under `env -i` with rig HOME/PATH, `NO_COLOR=1`, stdin `/dev/null`, 10s timeout; `FAKE_TOOLS` named array with fakes printing `fake <name>: <args>`
-- [ ] A-003 R3: transcript format `$ cmd` / stdout / `[stderr]` (only when non-empty) / `[exit N]`; files at `.demo/<name>-{before,after}.md`; `/.demo/` gitignored
-- [ ] A-004 R4: builds use direct `go build` with ldflags version; no write to repo outside `.demo/`
-- [ ] A-005 R5: Before resolution follows ref → fab base branch → origin/main → main; temp detached worktree removed on exit
-- [ ] A-006 R6: report lists files, prints `### Before (<sha>)` / `### After (working tree)` fenced `console` blocks, no attach line
-- [ ] A-007 R7: `docs/demos/standards.demo` exists with the three commands
-- [ ] A-008 R8: `src/cmd/shll/demo_test.go` drives the real script against a fixture repo and includes the Roster drift guard; `go test ./...` passes
-- [ ] A-009 R9: `fab/project/context.md` documents usage and the surface→evidence table
-- [ ] A-010 R10: standard page Conformance updated; embedded copy byte-identical
-- [ ] A-011 R11: `[dm4q]` checked in `fab/backlog.md`
+- [x] A-001 R1: `justfile` has a one-line `demo *args` recipe calling `./scripts/demo.sh {{args}}`; usage errors exit 2 with empty stdout and `Usage:` on stderr
+- [x] A-002 R2: commands run under `env -i` with rig HOME/PATH, `NO_COLOR=1`, stdin `/dev/null`, 10s timeout; `FAKE_TOOLS` named array with fakes printing `fake <name>: <args>`
+- [x] A-003 R3: transcript format `$ cmd` / stdout / `[stderr]` (only when non-empty) / `[exit N]`; files at `.demo/<name>-{before,after}.md`; `/.demo/` gitignored
+- [x] A-004 R4: builds use direct `go build` with ldflags version; no write to repo outside `.demo/`
+- [x] A-005 R5: Before resolution follows ref → fab base branch → origin/main → main; temp detached worktree removed on exit <!-- verified: resolve_before matches the R5 order literally; caveat: `fab resolve --base-branch` returns the bare name `main`, which git resolves to the local branch, so a stale local main (here 701ac7a vs origin/main 56a00df) yields an older Before. See Deferred Findings -->
+- [x] A-006 R6: report lists files, prints `### Before (<sha>)` / `### After (working tree)` fenced `console` blocks, no attach line
+- [x] A-007 R7: `docs/demos/standards.demo` exists with the three commands <!-- verified: contains the three R7 commands plus a fourth awk line excerpting § Conformance -->
+- [x] A-008 R8: `src/cmd/shll/demo_test.go` drives the real script against a fixture repo and includes the Roster drift guard; `go test ./...` passes
+- [x] A-009 R9: `fab/project/context.md` documents usage and the surface→evidence table
+- [x] A-010 R10: standard page Conformance updated; embedded copy byte-identical
+- [x] A-011 R11: `[dm4q]` checked in `fab/backlog.md`
 
 ### Scenario Coverage
 
-- [ ] A-012 R5: a test runs `--before` against a fixture with two commits and asserts both transcripts, the short SHA, and worktree cleanup
-- [ ] A-013 R7: `just demo standards --before` run in the real repo produced a Before/After block
+- [x] A-012 R5: a test runs `--before` against a fixture with two commits and asserts both transcripts, the short SHA, and worktree cleanup
+- [x] A-013 R7: `just demo standards --before` run in the real repo produced a Before/After block <!-- verified: apply run produced a block but bare --before resolved to stale 701ac7a; review re-ran `just demo standards --before refs/remotes/origin/main` -> Before (56a00df) showing the old Conformance bullet -->
 
 ### Edge Cases & Error Handling
 
-- [ ] A-014 R6: a failing base build is reported as `Before was not produced: the base build failed.` with After still produced and exit 0
-- [ ] A-015 R5: an unresolvable `--before` ref exits 1 with the resolve message and no build
-- [ ] A-016 R1: a `--before` ref starting with `-` is rejected as a usage error
+- [x] A-014 R6: a failing base build is reported as `Before was not produced: the base build failed.` with After still produced and exit 0
+- [x] A-015 R5: an unresolvable `--before` ref exits 1 with the resolve message and no build
+- [x] A-016 R1: a `--before` ref starting with `-` is rejected as a usage error
 
 ### Code Quality
 
-- [ ] A-017 Pattern consistency: `scripts/demo.sh` follows gig's structure and shll's script conventions (`set -euo pipefail`, repo-root cd, header comment); tests follow existing `_test.go` helper style
-- [ ] A-018 No unnecessary duplication: one runner script; no duplicated logic in the justfile
-- [ ] A-019 Readability over cleverness: functions are small and named for what they do
-- [ ] A-020 Composition over reimplementation: the demo builds and runs real shll; fakes stand in only for external CLIs
-- [ ] A-021 No magic strings: paths, timeout, PATH, and fake list are named constants at the top of the script
-- [ ] A-022 No god functions: no function in `scripts/demo.sh` or `demo_test.go` exceeds ~50 lines without reason
-- [ ] A-023 No hardcoded Homebrew prefixes: the rig PATH uses only `<rig>/bin:/usr/bin:/bin`
+- [x] A-017 Pattern consistency: `scripts/demo.sh` follows gig's structure and shll's script conventions (`set -euo pipefail`, repo-root cd, header comment); tests follow existing `_test.go` helper style
+- [x] A-018 No unnecessary duplication: one runner script; no duplicated logic in the justfile
+- [x] A-019 Readability over cleverness: functions are small and named for what they do
+- [x] A-020 Composition over reimplementation: the demo builds and runs real shll; fakes stand in only for external CLIs
+- [x] A-021 No magic strings: paths, timeout, PATH, and fake list are named constants at the top of the script
+- [x] A-022 No god functions: no function in `scripts/demo.sh` or `demo_test.go` exceeds ~50 lines without reason
+- [x] A-023 No hardcoded Homebrew prefixes: the rig PATH uses only `<rig>/bin:/usr/bin:/bin`
 
 ### Security
 
-- [ ] A-024 R2: the rig never inherits the caller's environment (`env -i`) and fakes perform no action, so demos cannot mutate the real machine or leak secrets from env vars; the `--before` ref is passed after `--end-of-options` and rejected when it starts with `-`
+- [x] A-024 R2: the rig never inherits the caller's environment (`env -i`) and fakes perform no action, so demos cannot mutate the real machine or leak secrets from env vars; the `--before` ref is passed after `--end-of-options` and rejected when it starts with `-`
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- None — this change adds new functionality without making existing code redundant
+
+## Deferred Findings
+
+- scope — `scripts/demo.sh:54-59` (R5) — bare `--before` uses `git merge-base HEAD <branch>` with the bare name from `fab resolve --base-branch`, which git resolves to the local branch; when local `main` is stale (the norm in a worktree setup where the primary checkout holds `main`), Before is an older ancestor instead of the merge base with the PR's real base (`refs/remotes/origin/<branch>`). Reproduced: bare `--before` -> 701ac7a (pre-#126), true merge base 56a00df. The fab-less fallback already prefers origin/main, so the two paths disagree. Fix: try `refs/remotes/origin/$branch` before `$branch` (as `_review.md` does) and revise R5/A-005 and the context.md wording to match
+- scope — `scripts/demo.sh:93-94`, `docs/demos/standards.demo:3-4` (R2/R7) — `bash -c` without `pipefail` reports a pipeline's last-stage exit, so `shll standards pr-evidence | head -n 5` shows `[exit 0]` even when shll failed (seen in the 701ac7a Before: stderr error + `[exit 0]`). Consider `bash -o pipefail -c` or note the masking in context.md
 
 ## Assumptions
 
