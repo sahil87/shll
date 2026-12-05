@@ -5,3 +5,8 @@
 {"cmd":"fab-fff","event":"command","ts":"2026-12-05T02:46:20Z"}
 {"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-05T02:46:26Z"}
 {"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-05T02:47:03Z"}
+{"action":"start","cli":"codex","effort":"xhigh","event":"dispatch","kind":"fresh","model":"gpt-6.2-astra","run":"9d7065af","rung":"pane","stage":"review","ts":"2026-12-05T05:53:28Z"}
+{"cmd":"fab-continue","event":"command","ts":"2026-12-05T05:53:50Z"}
+{"action":"end","cli":"codex","duration_s":54,"effort":"xhigh","event":"dispatch","kind":"fresh","model":"gpt-6.2-astra","run":"9d7065af","rung":"pane","stage":"review","state":"done","ts":"2026-12-05T05:54:22Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"hydrate","ts":"2026-12-05T05:54:30Z"}
+{"event":"review","result":"passed","ts":"2026-12-05T05:54:30Z"}
