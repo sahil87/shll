@@ -9,7 +9,7 @@ progress:
     apply: done
     review: done
     hydrate: done
-    ship: active
+    ship: done
     review-pr: pending
 plan:
     generated: true
@@ -33,25 +33,26 @@ stage_metrics:
     apply: {started_at: "2026-12-06T14:46:32Z", driver: fab-adopt, iterations: 3, completed_at: "2026-12-06T14:53:45Z", first_started_at: "2026-12-06T14:20:10Z", active_s: 1474}
     review: {started_at: "2026-12-06T14:53:45Z", driver: fab-adopt, iterations: 3, completed_at: "2026-12-06T14:54:55Z", first_started_at: "2026-12-06T14:21:04Z", active_s: 611}
     hydrate: {started_at: "2026-12-06T14:54:55Z", driver: fab-adopt, iterations: 1, completed_at: "2026-12-06T15:05:08Z", first_started_at: "2026-12-06T14:54:55Z", active_s: 613}
-    ship: {started_at: "2026-12-06T15:05:08Z", driver: fab-adopt, iterations: 1, first_started_at: "2026-12-06T15:05:08Z"}
-prs: []
+    ship: {started_at: "2026-12-06T15:05:08Z", driver: fab-adopt, iterations: 1, completed_at: "2026-12-06T15:07:15Z", first_started_at: "2026-12-06T15:05:08Z", active_s: 127}
+prs:
+    - https://github.com/sahil87/shll/pull/130
 base_branch: main
 change_type_source: explicit
 summary: Document the shared telemetry sender, shll controls, and their config, build, and CI contracts.
 true_impact:
-    added: 0
-    deleted: 0
-    net: 0
+    added: 4361
+    deleted: 52
+    net: 4309
     excluding:
-        added: 0
-        deleted: 0
-        net: 0
+        added: 3650
+        deleted: 12
+        net: 3638
     tests:
-        added: 0
+        added: 1810
         deleted: 0
-        net: 0
-    computed_at: "2026-12-06T15:05:08Z"
-    computed_at_stage: hydrate
+        net: 1810
+    computed_at: "2026-12-06T15:07:15Z"
+    computed_at_stage: ship
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-06T15:05:08Z
+last_updated: 2026-12-06T15:07:15Z
