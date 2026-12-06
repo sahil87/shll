@@ -1,0 +1,10 @@
+# Show telemetry status on a fresh machine, turn it off and on again, then show the JSON form and the help.
+shll telemetry status
+shll telemetry disable
+cat ~/.config/shll/telemetry.json
+shll telemetry status | head -n 2
+shll telemetry enable
+DO_NOT_TRACK=1 shll telemetry status | head -n 1
+shll telemetry status --json | head -n 12
+shll telemetry --help | sed -n '1,12p'
+shll telemetry nope

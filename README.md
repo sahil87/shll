@@ -251,6 +251,28 @@ $ shll skill shll             # shll's own bundle (served from the embedded copy
 
 The agent-facing reader for each tool's offline skill bundle — the one-page usage briefing an agent loads before driving the tool (per the toolkit's [`skill` standard](docs/site/standards/skill.md)). The bare form is a **glossary**, not a dump of every bundle: it lists the installed tools one line each (shll first, then the roster, PATH probe only — no brew calls), never concatenating bundles, so an agent picks the one it needs and asks for it by name. `shll skill <tool>` streams that tool's own `<tool> skill` output **byte-for-byte** (`shll skill shll` serves shll's own bundle from an embedded copy, drift-guarded against [docs/site/skill.md](docs/site/skill.md)). A tool that isn't installed, or whose version predates its `skill` subcommand, prints a one-line notice to stderr and exits 1; an unknown tool name is a usage error (exit 2).
 
+### `shll telemetry` — anonymous usage telemetry
+
+```sh
+shll telemetry status           # is it on, the install ID, and the exact body each installed tool sends
+shll telemetry status --json    # the same as one JSON object
+shll telemetry disable          # off for every shll tool on this machine; forgets the install ID
+shll telemetry enable           # back on; a new ID is made when the next ping is due
+```
+
+Every tool in the toolkit sends one small ping on a UTC day it is used: its name and version, the machine's operating system and CPU type, how it was installed, and a random ID shared by the tools on that machine. HexoKit also sends the kinds of client connected to it. No names, paths, commands or content are sent, and no time finer than the day. The numbers are public at [telemetry.hexokit.com](https://telemetry.hexokit.com), which also says what is stored and for how long.
+
+Nothing is sent:
+
+- from a development build (a version that is not `x.y.z`), or when `CI` is set;
+- when `DO_NOT_TRACK` is set to anything but `0`, or after `shll telemetry disable`;
+- for housekeeping runs that are not use: `shell-init`, completion, `--version`, `--help`, `help-dump`, and a tool's `update` (except `shll update`, which is the command you typed);
+- until 24 hours after the one-time notice. The first tool to run in a terminal prints it to stderr; HexoKit shows it in its UI.
+
+The opt-out and the ID are in `~/.config/shll/telemetry.json`, a file you can also edit by hand (`{"disabled": true}`). A tool waits at most 300 ms at exit for its ping and otherwise behaves the same whether or not it went out.
+
+The payload and the collector's answers are fixed by [the contract](src/telemetry/contract-v1.md). The sending code is the Go module in [`src/telemetry`](src/telemetry/), which every tool imports, so the rules exist once.
+
 ### `shll setup agent` — wire agent harnesses
 
 > Renamed from `shll agent-setup`: the old spelling still works — hidden, silent, for one release cycle — then it will be removed.
@@ -267,7 +289,7 @@ Once placed, the skill maintains itself: [`shll update`](#shll-update--upgrade-e
 
 ## How composition works
 
-shll has no state, no database, and no special knowledge of the tools it wraps. Every subcommand is a thin coordinator over the per-tool CLIs:
+shll has no database and no special knowledge of the tools it wraps, and it keeps no state apart from the [telemetry](#shll-telemetry--anonymous-usage-telemetry) ID and opt-out. Every subcommand is a thin coordinator over the per-tool CLIs:
 
 | `shll` command | What it actually runs |
 |----------------|------------------------|
@@ -281,6 +303,7 @@ shll has no state, no database, and no special knowledge of the tools it wraps. 
 | `shll doctor` | probes `<tool> --version` + reads your rc file, reports install + wiring health |
 | `shll standards` | prints build-time-embedded copies of the canonical `docs/site/` standards (no subprocess, no network) |
 | `shll skill <tool>` | passes through the tool's own `<tool> skill` output byte-for-byte (`shll skill shll` serves an embedded copy) |
+| `shll telemetry` | reads and writes `~/.config/shll/telemetry.json`; `status` also probes `<tool> --version` per tool (no network) |
 | `shll setup agent` | places the `shll-toolkit` skill at the global skill paths (`~/.claude/skills/` only when `claude` is on PATH), then delegates `hexokit agent setup` for HexoKit's hooks |
 
 Per Constitution Principle IV (Composition, Not Replacement): `hop update`, `wt shell-init`, etc. continue to work standalone. shll's only job is to fan-out, collect output, and degrade gracefully when a tool is missing.
@@ -296,6 +319,7 @@ Per Constitution Principle IV (Composition, Not Replacement): `hop update`, `wt 
 - [docs/site/standards/update.md](docs/site/standards/update.md) — producer standard for the in-place `update` subcommand (`--skip-brew-update` probe, exit-code semantics, brew-handling safety, naming/release alignment)
 - [docs/site/standards/version.md](docs/site/standards/version.md) — producer standard for the `--version` surface shll probes (2s budget, first-non-empty-line token, binary-name-equals-tool install probe)
 - [docs/site/standards/shell-init.md](docs/site/standards/shell-init.md) — producer standard for the eval-safe `shell-init` output shll concatenates (stdout-only shell source, diagnostics to stderr, fail-non-zero)
+- [src/telemetry/contract-v1.md](src/telemetry/contract-v1.md) — the telemetry payload contract: every field a ping carries and how a tool reacts to each answer
 - `shll --help` — full subcommand listing
 - **Command reference at [hexokit.com/shll/commands](https://hexokit.com/shll/commands/)** — a browsable, always-current command tree. [hexokit.com](https://hexokit.com) pulls shll's CLI help tree daily as a machine-readable `help/shll.json` and renders it at that page. The export is produced by a hidden `help-dump` subcommand (internal build tooling, not a user command).
 - Per-tool repos for the wrapped CLIs:

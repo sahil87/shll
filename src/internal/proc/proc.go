@@ -176,6 +176,17 @@ var LookPath = func(name string) bool {
 	return err == nil
 }
 
+// Path returns the absolute path name resolves to on PATH, or "" when it does
+// not resolve. Like LookPath it spawns nothing, and it is a package-level
+// variable so tests can answer without touching the real PATH.
+var Path = func(name string) string {
+	path, err := exec.LookPath(name)
+	if err != nil {
+		return ""
+	}
+	return path
+}
+
 // Run captures stdout from name+args using TransportCapture. stderr passes through
 // to the parent's stderr so subprocess error messages reach the user. If the binary
 // is not on PATH, the returned error is ErrNotFound (callers can match it directly

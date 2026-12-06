@@ -46,6 +46,16 @@ jobs:
         working-directory: src
         run: go test ./...
 
+      # src/telemetry is a module of its own (the other tools import it), so
+      # the ./... patterns above stop at its go.mod. gofmt above does cover it.
+      - name: go vet (telemetry module)
+        working-directory: src/telemetry
+        run: go vet ./...
+
+      - name: go test (telemetry module)
+        working-directory: src/telemetry
+        run: go test ./...
+
   # Single stable status check to pin branch protection to. Pinning the
   # ruleset to this job (rather than `test` directly) means the required
   # check name stays constant even if `test` is later split or renamed —

@@ -31,6 +31,7 @@ One line each, keyed to the subcommand:
 - `shll list` — the roster with install status, descriptions, repo links (`--json`).
 - `shll doctor` — read-only health check: installed, runnable, trusted, shell-wired (`--json`; any FAIL → exit 1).
 - `shll standards [name]` — read the toolkit's binding producer-facing CLI standards (`--json` list; `<name>` prints the doc).
+- `shll telemetry status|enable|disable` — anonymous usage telemetry for every tool on this machine. `status` (`--json`) prints whether it is on, the install ID and the exact body each installed tool sends; it sends nothing. `DO_NOT_TRACK=1` also turns sending off.
 
 ## Composition patterns
 

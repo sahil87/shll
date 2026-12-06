@@ -141,9 +141,11 @@ shll's own bundle is authored canonically at **`docs/site/skill.md`** (the [stan
 
 - **Committed copy** `src/cmd/shll/skill/skill.md`, embedded via `//go:embed skill/skill.md` → `skillFS embed.FS` in `skill.go`.
 - **Sync step** — `scripts/sync-standards.sh` gained a second section (`docs/site/skill.md` → `src/cmd/shll/skill/skill.md`) alongside the standards copy loop; the `//go:generate ../../../scripts/sync-standards.sh` directive is also in `skill.go`. See [cli/standards §the build-time embed mechanism](/cli/standards.md#the-build-time-embed-mechanism).
-- **Drift guard** — `TestSkillEmbedMatchesCanonical` (`skill_test.go`) keeps the embedded copy byte-honest against `docs/site/skill.md` on every `go test`, mirroring `TestStandardsEmbedMatchesCanonical`. A budget test asserts ≤150 lines (the bundle is 53 lines today).
+- **Drift guard** — `TestSkillEmbedMatchesCanonical` (`skill_test.go`) checks that the embedded bytes match `docs/site/skill.md`. A budget test caps the bundle at 150 lines.
 
 The bundle's `shll setup agent` capability line describes **skills placement** (place the `shll-toolkit` skill at the two global skill paths, then delegate hexokit hooks), NEVER stanza injection — a wording correctness requirement of the current design (the rejected stanza mechanism, see [cli/setup](/cli/setup.md)).
+
+The capability list includes `shll telemetry status|enable|disable`. It describes the read-only status and `--json` preview of the install ID and payload, the machine-wide controls, and the `DO_NOT_TRACK=1` suppressor. See [cli/telemetry](/cli/telemetry.md).
 
 ## Named constants (code-quality.md — no magic strings)
 

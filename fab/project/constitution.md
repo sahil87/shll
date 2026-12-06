@@ -8,6 +8,8 @@ All process execution MUST use `exec.CommandContext` with explicit argument slic
 ### II. No Database, No State
 shll is stateless. Every invocation re-derives information at request time — installed versions from `brew list`, latest versions from `brew info`, shell-init output from each sub-tool's own `shell-init`/`shell-setup` command. shll SHALL NOT cache, persist, or otherwise carry state between invocations.
 
+One carve-out: anonymous usage telemetry. The shared sender (`src/telemetry`, a Go module of its own that every toolkit tool imports) keeps the machine's install ID and opt-out in `$HOME/.config/shll/telemetry.json`, and its send markers under `$XDG_STATE_HOME/shll/telemetry/`. No shll command reads these files to decide what it does; only `shll telemetry` shows and changes them. The carve-out covers telemetry alone and SHALL NOT be widened to cache anything a command can re-derive.
+
 ### III. Wrap, Don't Reinvent
 - For Homebrew operations, shell out to `brew` — do not parse formula files or query the Homebrew API directly.
 - For shell-init composition, invoke each sub-tool's existing `shell-init` / `shell-setup` subcommand and concatenate the output. shll SHALL NOT duplicate or rewrite per-tool shell logic.
@@ -44,4 +46,4 @@ This repo publishes and MUST itself conform to the HexoKit toolkit's binding, pr
 
 ## Governance
 
-**Version**: 1.3.0 | **Ratified**: 2026-05-09 | **Last Amended**: 2026-12-03
+**Version**: 1.4.0 | **Ratified**: 2026-05-09 | **Last Amended**: 2026-12-06

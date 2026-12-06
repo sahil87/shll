@@ -62,7 +62,7 @@ resolve_before() {
 build_shll() (
   local source="$1" binary="$2" version
   cd "$source" || return 1
-  version="$(git describe --tags --always 2>/dev/null || printf 'dev')"
+  version="$(git describe --tags --match 'v*' --always 2>/dev/null || printf 'dev')"
   cd src || return 1
   # Keep Go telemetry in scratch while reusing the caller's build and module caches.
   TEST_TELEMETRY_DIR="$scratch/go-telemetry" go build -ldflags "-X main.version=${version}" -o "$binary" ./cmd/shll

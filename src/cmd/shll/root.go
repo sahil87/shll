@@ -22,6 +22,7 @@ Subcommands:
   shll list                   list the managed shll tools with install status and repo links
   shll standards [name]       read the toolkit's binding standards (list them, or print one)
   shll skill [tool] [topic]   read a tool's agent skill bundle or one of its topic pages (or list installed tools)
+  shll telemetry <verb>       show or change anonymous usage telemetry for every tool (status, enable, disable)
 
 Per-tool CLIs continue to work standalone — shll wraps them, it does not replace them.`
 
@@ -56,6 +57,7 @@ func newRootCmd() *cobra.Command {
 		newListCmd(),
 		newStandardsCmd(),
 		newSkillCmd(),
+		newTelemetryCmd(),
 		// Hidden deprecated pre-consolidation spellings, kept registered (silent —
 		// no cobra Deprecated field) for one release cycle: an OLD binary's
 		// `shll update` self-refresh executes `shll agent-setup --yes` against the

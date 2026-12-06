@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="$(git describe --tags --always 2>/dev/null || echo dev)"
+# --match: the sender module's own tags (src/telemetry/v*) are not shll releases.
+VERSION="$(git describe --tags --match 'v*' --always 2>/dev/null || echo dev)"
 
 # Refresh the embedded standards copies from their canonical docs/site sources
 # before building (Constitution VI: thin justfile, logic in scripts/). The copies

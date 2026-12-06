@@ -25,3 +25,4 @@ fkf_version: "0.1"
 | [cli](cli/index.md) | — |
 | [internal](internal/index.md) | — |
 | [operator](operator/index.md) | Repo-tooling for the fab-operator role — `.claude/commands/` bulk-orchestration slash commands that run one operation across the shll toolkit roster. |
+| [telemetry](telemetry/index.md) | Shared usage telemetry sender, payload contract, and local sending state. |

@@ -144,7 +144,7 @@ Helpers: `standardByName(name) (standard, bool)` and `validStandards() string` b
 
 ## Wiring
 
-`newStandardsCmd()` is registered in `newRootCmd()` (`src/cmd/shll/root.go`) alongside the other subcommands, and a one-line `shll standards [name]` entry was added to the `rootLong` help text. It is one of the twelve user-facing subcommands (see [cli/commands §Constitution VII](/cli/commands.md#constitution-vii-justification-per-subcommand)). No subprocess is involved, so `internal/proc` is untouched (Constitution I applies vacuously — no `os/exec`, no shell surface). `help-dump` picks up the new visible subcommand **mechanically** via its programmatic cobra walk — **no `help_dump.go` change** (see [cli/help-dump-contract](/cli/help-dump-contract.md)).
+`newRootCmd()` registers `newStandardsCmd()`, and `rootLong` includes `shll standards [name]`. The command reads embedded documents in process. `help-dump` includes the command through its Cobra walk. See [cli/commands](/cli/commands.md#constitution-vii-justification-per-subcommand) and [cli/help-dump-contract](/cli/help-dump-contract.md).
 
 ## Constitution VII justification
 

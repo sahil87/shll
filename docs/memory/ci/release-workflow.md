@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "`release.yml` — cross-compiles, publishes GitHub Releases, and updates the Homebrew tap for `v*` tags. Covers the two-release suite dependency rollout and hexokit.com’s scheduled help-tree pull."
+description: "shll release and CI workflows. Covers v* tag selection, release artifacts, Homebrew tap updates, and local and CI coverage of the shll and telemetry Go modules."
 ---
 # ci/release-workflow
 
@@ -11,7 +11,7 @@ Per Constitution VI, releases are cut by tagging `v*`; the workflow cross-compil
 ## Triggers
 
 - `push: tags: v*` — the canonical release path (tag-driven). `version`/`tag` come from `${GITHUB_REF#refs/tags/}`.
-- `workflow_dispatch` with a `bump` choice (`patch`/`minor`/`major`) — runs `scripts/release.sh <bump>` to create the tag from `main`, then proceeds. Dispatch must run from `main` (`if: github.event_name == 'push' || github.ref == 'refs/heads/main'`).
+- `workflow_dispatch` on `main` accepts a `patch`, `minor`, or `major` bump and runs `scripts/release.sh <bump>`. The job takes the first result of `git tag -l 'v*' --sort=-v:refname` as the shll tag. The sender's `src/telemetry/vX.Y.Z` tags use a separate namespace.
 
 `concurrency: group: release, cancel-in-progress: false` serializes releases. Workflow-level `permissions: contents: write` covers the GitHub Release on `sahil87/shll`.
 
@@ -26,6 +26,12 @@ Per Constitution VI, releases are cut by tagging `v*`; the workflow cross-compil
 7. **Update Homebrew tap** — clones `sahil87/homebrew-tap` with `HOMEBREW_TAP_TOKEN`, renders `Formula/shll.rb` from `.github/formula-template.rb`, commits and pushes directly (single-repo, no race).
 
 All third-party actions are pinned to commit SHAs.
+
+## Local and CI test coverage
+
+`just test` delegates to `scripts/test.sh`, which runs `go test ./...` first in `src` and then in `src/telemetry`.
+
+`.github/workflows/ci.yml` uses `src/go.mod` for the Go version and `src/go.sum` for the dependency cache. Its formatting check runs `gofmt -l .` from `src` and covers both modules. The `go vet ./...` and `go test ./...` steps run separately in `src` and `src/telemetry` because Go package patterns stop at nested module boundaries. The `ci-gate` job reports the test job's result for branch protection.
 
 ## hexokit.com help-tree integration
 
