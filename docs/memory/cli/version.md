@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "`shll version` — column-aligned plain-text table, per-tool 2s timeout, ldflags-injected `shll` version; also hosts the shared `toolInstalled`/`probeToolVersion` install probe's two branches (brew-managed `<tool> --version` PATH probe with the `LegacyNames` (`rk`, `run-kit`) fallback chain, ErrNotFound-only; delegated Probe-spec probe parsing `rk desktop status`'s `Installed:` line), plus the root `shll --version` flag (producer surface) pinned by a `version`-standard conformance test."
+description: "`shll version` and its plain-text table, build stamping, and root version flags. Covers bounded shared install probes, legacy executable names used by telemetry status, and the delegated desktop probe."
 ---
 # cli/version
 
@@ -64,7 +64,7 @@ The two regexes are compiled once via `regexp.MustCompile` at package scope; the
 
 The install probe is a **shared helper** (lst7), so `version` is not the sole definition of "installed = runnable":
 
-- `probeToolVersion(ctx, tool) ([]byte, error)` (`src/cmd/shll/version.go:94`) is the **single** definition of the probe, branching on the tool's install seam (t26g):
+- `probeToolVersionWithName(ctx, tool) ([]byte, string, error)` returns the probe output, executable name, and error. `probeToolVersion` wraps it and returns the output and error. [Telemetry status](/cli/telemetry.md#status-text-and-version-probes) passes the returned name to `proc.Path` to identify the install channel, including for a legacy alias. The probe branches on the tool's install seam.
   - **Delegated (non-brew) tool — `tool.Probe != nil` (rk-desktop).** There is no `--version` surface; `probeDelegatedVersion` (`src/cmd/shll/version.go:110`) runs the spec's argv (`rk desktop status`) via `proc.RunCaptured` — both streams captured, so a platform-refusal message on either stream is visible — under the same `versionTimeout` bound, then `parseProbeStatusLine` (`src/cmd/shll/version.go:157`) scans stdout for the first line whose first whitespace field is the trimmed `LinePrefix` (`Installed:`): value == `AbsentValue` (`not installed`) → not installed; any other value → installed, and the value IS the version, returned as a synthetic `<Name> version <value>` line that flows through the existing `normalizeVersion` pipeline (`rk desktop status`'s `v<X>` passes through verbatim; a prefix line with no value reports not-installed). No matching line, a transport error, or a non-zero exit (including `rk desktop`'s unsupported-platform refusal) → an error, which every caller maps to its not-installed representation.
   - **Brew-managed tool.** The bounded `<tool.Name> --version` PATH invocation (`subCtx, cancel := context.WithTimeout(ctx, versionTimeout)`, `proc.Run(subCtx, name, "--version")`, capture transport, Constitution I), carrying the **legacy-name fallback** (below, 9bak).
 
@@ -92,7 +92,7 @@ Pinned by `version_test.go`: a hexokit visible only under the legacy `rk` binary
 The `shll` row's version comes from the package-level `version = "dev"` declared in `src/cmd/shll/main.go:19`, then passed through `normalizeVersion`. Build behavior:
 
 - Default (uninjected): raw `dev` → normalized `dev`. Covers `go run` and unstamped local builds.
-- Stamped: `scripts/build.sh` invokes `go build -ldflags "-X main.version=${VERSION}" ...`, where `VERSION=$(git describe --tags --always 2>/dev/null || echo dev)`. A stamped `v0.0.1` stays `v0.0.1`; a stamped bare `0.0.1` becomes `v0.0.1`.
+- `scripts/build.sh` stamps `main.version` through ldflags using `git describe --tags --match 'v*' --always` with `dev` as fallback. The glob limits shll's version source to shll tags and excludes the sender's `src/telemetry/vX.Y.Z` tags. The display keeps `v0.0.1` as is and normalizes bare `0.0.1` to `v0.0.1`.
 
 Tests override the variable directly (`TestVersion_LdflagsInjection`) — no special build hook needed for testing.
 

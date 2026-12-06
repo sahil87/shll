@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "The toolkit-wide standards *documents* the shll repo hosts and serves: the `docs/site/standards/` layout and naming, the `skill` contract (incl. two-tier placement), the help-dump `aliases` field, `update`/`version`/`shell-init`, `install-composition`, `config-home`, `pr-evidence` (Before/After PR evidence, `just demo` interface, `No evidence:` escape), the HexoKit blockquote, and hexokit.com as the consuming site."
+description: "Canonical toolkit standards and their layout. Covers the statelessness carve-out for telemetry, skill placement, help-dump aliases, producer CLI contracts, config-home, installation, PR evidence, and the HexoKit docs site."
 ---
 # cli/standards-content
 
@@ -48,6 +48,10 @@ docs/site/
 ### docs/site closure
 
 Intra-family relative links (principles ↔ help-dump ↔ readme-extraction ↔ skill ↔ update ↔ version ↔ shell-init ↔ install-composition ↔ config-home ↔ pr-evidence) all resolve inside `docs/site/standards/` with no `..` escape (readme-extraction standard, closure rule 1) — the ten files share one directory. The three producer-surface pages cross-link each other (`version` ↔ `update` on the one-string binary/formula identity; `shell-init` → `principles` for the exit-2 usage convention) and back to `principles.md`, all same-directory; `install-composition` links to `principles.md` and to `update.md` (whose shll-out-of-producer-scope carve-out it mirrors), same-directory; `config-home` links to `principles.md` and to `update.md` (the one-string tool-name identity its directory-naming rule reuses), same-directory; `pr-evidence` links only to `principles.md` plus in-page anchors. Links leaving the published set are absolute `https://…` URLs; there are no images. `principles.md` carries a "The contracts" section and same-directory companion links to all nine companion standards; its "Consuming these standards" URLs point at `/shll/standards/…`.
+
+## The principles standard
+
+Principle 6 sets the statelessness rule. Its shll enforcement clause reserves one carve-out for the sender's install ID, opt-out, and send markers. These files control telemetry, and other command behavior derives its inputs at invocation time. This matches Constitution 1.4.0, Principle II. See [the sender's files](/telemetry/sender.md#config-state-and-locking).
 
 ## The `help-dump` standard defines the optional `aliases` field
 
@@ -232,7 +236,7 @@ The page follows the house register (single `#` H1 `Standard: install-compositio
 - **Env is deployment bootstrap only (MUST)**: env forms exist only for keys needed at/before process start, per-deployment (e.g. hexokit's `RK_PORT`/`RK_HOST`); env is never an override channel for preference keys (the page names hexokit's RK_AUTO_NAME misstep as the banned failure mode).
 - **State is not config (MAY, bounded)**: XDG-honoring state dirs (`$XDG_STATE_HOME/<tool-name>/`) are allowed only for droppable, never-authoritative files — the asymmetry is deliberate (an env mismatch on a droppable cache cannot fork behavior).
 - **The fab-kit exception**: `~/.fab-kit/` is the documented, closed exception (config co-located with its version cache, per fab-kit's own decision record). New tools get no exception.
-- **Conformance receipts** (page's own audit, 2026-08-23): `hop` is the reference implementation (`src/internal/config/resolve.go` + env-immovability test); `idea` conforms (`systemConfigDir` → `~/.config/idea`); `hexokit` is adopting via its config-consolidation plan (`~/.rk/settings.yaml` → `$HOME/.config/hexokit/config.yaml`); `wt`/`tu` have no config file and are bound when they grow one.
+- **Conformance receipts** list `hop` as the reference implementation, `idea` and shll as conforming, and `hexokit` as adopting the standard. `wt` and `tu` fall under the rule when they gain a config file. shll's receipt covers the fixed `$HOME/.config/shll/telemetry.json` and its path test, with separately located XDG send state. The page documents `DO_NOT_TRACK` and `CI` as shll's departure from the environment rule. Both can only suppress telemetry. See [shll's config-home conformance](/cli/standards-conformance.md#the-config-home-standard).
 
 The page follows the house register (single `#` H1 `Standard: config-home`, implements-principle line, MUST/SHOULD sections, closing `## Verifying conformance` checklist).
 

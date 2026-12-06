@@ -88,7 +88,7 @@ For the `--released` backend there is exactly one manifest fetch (one or two GET
 ### Ordered URL list with sequential fallback, not a single URL or a race
 **Decision**: The manifest host is an ordered package-level list `manifestURLs = {manifestURLDefault (hexokit.com), manifestURLFallback (shll.ai)}`; `FetchManifest` loops over it, returning the first intact manifest and wrapping `ErrUnavailable` only after every URL fails. The exported `SetTransportForTest` collapses the list to one URL so its signature and every existing consumer are unchanged.
 **Why**: The toolkit site moves from shll.ai to hexokit.com in phases; shll.ai keeps serving a byte copy of the manifest through the cutover, so a sequential fallback keeps every shipped binary reading a live manifest whichever host is up, with zero extra requests on the happy path and the single-degradation `ErrUnavailable` contract intact.
-**Rejected**: Racing both hosts in parallel (an extra GET on every run and cancellation complexity for no user-visible gain); an env or config override for the host (the `config-home` standard bans env preference channels and shll has no config file); leaving shll.ai as the sole URL (every shipped binary would depend forever on the redirect host's byte-copy endpoint).
+**Rejected**: Racing both hosts adds a GET and cancellation complexity. Environment or config overrides would make release resolution depend on local preferences. Using shll.ai alone would tie release resolution to the redirect host's byte-copy endpoint.
 *Introduced by*: `260911-ttoa-hexokit-banner-and-policy`.
 
 ### Version parsing stays in `internal/changelog`; `versions` owns only policy

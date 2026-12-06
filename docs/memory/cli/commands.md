@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "Root and subcommand wiring, exit-code sentinels, version injection, and the hardcoded `Roster`, including the Homebrew suite formula contract, delegated desktop entry, and HexoKit aliases."
+description: "Root and subcommand wiring, exit-code sentinels, version injection, telemetry at startup and exit, and the hardcoded roster with its suite formula, delegated desktop entry, and HexoKit aliases."
 ---
 # cli/commands
 
@@ -8,10 +8,11 @@ Top-level command surface for the `shll` binary — the cobra root, the subcomma
 
 ## Binary entry point
 
-`shll` is a single Go binary. The entry point is `src/cmd/shll/main.go:20`:
+`shll` is a single Go binary. The entry point is `src/cmd/shll/main.go`.
 
 - The package-level `version = "dev"` (`src/cmd/shll/main.go:18`) is overridden via `-ldflags "-X main.version=<v>"` at build time. The literal default is `dev` (covers `go run` and unstamped local builds).
-- `main()` builds the cobra root via `newRootCmd()`, sets `rootCmd.Version = version`, executes, and translates any `RunE` error to an exit code via `translateExit`.
+- `main()` builds the Cobra root, sets `rootCmd.Version = version`, and calls `startTelemetry(os.Args[1:])` before `rootCmd.Execute()`. It calls `Wait()` before translating any command error through `translateExit`. See [cli/telemetry](/cli/telemetry.md#shll-invocation-policy).
+- `src/go.mod` requires `github.com/sahil87/shll/src/telemetry v0.0.0` and replaces it with `./telemetry`. The binary builds the sender from this tree.
 
 ## Cobra root
 
@@ -19,11 +20,11 @@ Top-level command surface for the `shll` binary — the cobra root, the subcomma
 
 - `Use: "shll"`
 - `Short: "meta-CLI for the HexoKit toolkit"`
-- A `Long` block (`rootLong`, `src/cmd/shll/root.go`) listing the twelve user-facing subcommands and noting that per-tool CLIs continue to work standalone.
+- A `Long` block (`rootLong`, `src/cmd/shll/root.go`) listing the thirteen user-facing subcommands, including `shll telemetry <verb>`, and noting that per-tool CLIs continue to work standalone.
 - `SilenceUsage: true` and `SilenceErrors: true` — usage is not printed on RunE errors, and cobra's default error printer is suppressed. The `translateExit` layer in `main.go` owns stderr.
-- `AddCommand` (`src/cmd/shll/root.go`) wires **15 factory funcs**: `newDoctorCmd()`, `newInstallCmd()`, `newUpdateCmd()`, `newCheckUpdatesCmd()`, `newUninstallCmd()`, `newChangelogCmd()`, `newShellInitCmd()`, `newSetupCmd()`, `newVersionCmd()`, `newListCmd()`, `newStandardsCmd()`, `newSkillCmd()`, plus the three hidden factories `newShellSetupCmd()`, `newAgentSetupCmd()` (the hidden deprecated compat spellings — see [cli/setup](/cli/setup.md)), and the hidden `newHelpDumpCmd()`. The hidden commands are not counted in the user-facing surface (see [cli/help-dump-contract](/cli/help-dump-contract.md)), so the **user-facing surface is twelve**.
+- `AddCommand` (`src/cmd/shll/root.go`) wires 16 factories. The visible factories are `newDoctorCmd()`, `newInstallCmd()`, `newUpdateCmd()`, `newCheckUpdatesCmd()`, `newUninstallCmd()`, `newChangelogCmd()`, `newShellInitCmd()`, `newSetupCmd()`, `newVersionCmd()`, `newListCmd()`, `newStandardsCmd()`, `newSkillCmd()`, and `newTelemetryCmd()`. The hidden factories are `newShellSetupCmd()`, `newAgentSetupCmd()`, and `newHelpDumpCmd()`. See [cli/setup](/cli/setup.md) and [cli/help-dump-contract](/cli/help-dump-contract.md).
 
-Per Constitution VII (Minimal Surface Area), every top-level subcommand requires explicit justification in the change's intake. The current user-facing surface is twelve subcommands (the hidden `help-dump` and the hidden compat spellings `shell-setup`/`agent-setup` are not counted — see [cli/help-dump-contract](/cli/help-dump-contract.md)).
+Constitution VII (Minimal Surface Area) requires explicit justification for each top-level subcommand.
 
 ### Constitution VII justification per subcommand
 
@@ -40,6 +41,7 @@ Every user-facing subcommand carries its own Constitution VII justification, rep
 - **`check-updates`** (puxw) — solves the update-check-policy-is-mis-homed gap: a machine primitive for an external consumer (HexoKit's daemon, which runs `shll check-updates --json --released`) plus an internal consumer (`shll changelog`), making shll the single policy authority so consumers never compile in `versions.json` parsing, version comparison, or notify-threshold policy. Cannot be a flag on `update` — `update`'s contract is to *perform writes* (even `--dry-run` previews brew commands rather than resolving latest versions), whereas `check-updates` resolves latest versions and writes nothing. Not a per-tool concern — whole-roster version resolution against the toolkit manifest is inherently the meta-tool's job (Constitution IV). `changelog` is the nearest neighbor but answers a different question (release *notes* vs. "is anything outdated, and does it cross the notify threshold?" as data). See [cli/check-updates](/cli/check-updates.md).
 - **`shell-init`** — solves the cold-start cost and N-eval-line burden when multiple shell-integrating tools are installed. Per-tool `shell-init` keeps working standalone (Constitution IV).
 - **`version`** — solves the bug-report triage pain. Cannot live on a per-tool CLI because the value is the cross-tool aggregation.
+- **`telemetry`** provides status and control for the shared machine opt-out and install ID. The controls have a distinct purpose from existing commands, and per-tool ownership would fragment the shared settings. See [cli/telemetry](/cli/telemetry.md#constitution-vii-justification).
 - **`list`** (lst7) — solves the toolkit-discovery gap (the hexokit.com toolkit page advertises `shll list`). Cannot fold into `version`: `version` is deliberately frozen as plain-text-only, no-JSON, versions-only output for bug reports (version Design Decision #4), whereas `list` aggregates roster *metadata* (one-line descriptions + repo links) and needs structured `--json` — bolting that on would either break version's contract or be `list` in disguise. Not a per-tool concern (Constitution IV) — the value is the cross-tool aggregation. The roster it iterates is single-sourced with what `install`/`update`/`version`/`shell-init` consume, so it cannot drift from what's actually managed. See [cli/list](/cli/list.md#constitution-vii-justification) for the full justification and behavior.
 
 ## Exit-code translation
@@ -190,8 +192,9 @@ Every command that meaningfully shows the toolkit renders **shll FIRST, then the
 
 | File | Role |
 |------|------|
-| `main.go` | Entry point, version variable, `translateExit`, `errSilent`, `errExitCode`; the `0/1/2` usage-error classification: `usageExitCode = 2` (named constant), `cobraUsageErrorPrefixes` (the stable arg/command usage-error prefixes) and `isUsageError` (prefix-anchored classifier) (3sss) — see [exit-code translation](#exit-code-translation). |
-| `root.go` | `newRootCmd()` — cobra root that `AddCommand`s 15 factory funcs (12 user-facing — `doctor`, `install`, `update`, `check-updates`, `uninstall`, `changelog`, `shell-init`, `setup`, `version`, `list`, `standards`, `skill` — plus the hidden `help-dump` and the hidden compat spellings `shell-setup`/`agent-setup`); also holds the `rootLong` help text listing the twelve user-facing subcommands. A root `SetFlagErrorFunc` wraps flag-parse errors in `errExitCode{code: usageExitCode}` (inherited by every subcommand) so bad flags exit 2 (3sss) — see [the root `SetFlagErrorFunc`](#the-root-setflagerrorfunc). |
+| `main.go` | Entry point, version variable, telemetry startup and exit wait, and `0/1/2` error classification through `translateExit`. See [exit-code translation](#exit-code-translation). |
+| `root.go` | `newRootCmd()` and `rootLong`. Registers 16 command factories and lists the 13 visible commands in root help. The inherited `SetFlagErrorFunc` wraps flag-parse errors for usage exit 2. See [the root `SetFlagErrorFunc`](#the-root-setflagerrorfunc). |
+| `telemetry.go` | `newTelemetryCmd()` and its status, enable, and disable verbs, plus `startTelemetry` for shll's own ping. See [cli/telemetry](/cli/telemetry.md). |
 | `tools.go` | Defines `Tool`, `Roster`, `ToolProbe`, `brewManaged()`, the delegated desktop probe and argv, `shllSelf`, and the canonical name and alias resolver. See [the roster](#hardcoded-tool-roster) and [aliases](#the-legacy-target-aliases). |
 | `brew.go` | Homebrew presence and version probes, `suiteFormulae`, the tri-state inventory used by uninstall, the trust capability and state probes, per-formula trust writes, direct tap dependency discovery, and the shared streamed child helpers. See [install](/cli/install.md#per-formula-trust-before-install), [uninstall](/cli/uninstall.md#inventory-and-removal-order), and [update](/cli/update.md#trust-posture-and-the-homebrew-604-floor). |
 | `doctor.go` | `newDoctorCmd()` (registers the `--json` bool flag) + `runDoctor` + `evaluateTool(ctx, tool, fact, trust)` + `probeVersion` (three-way version state — delegates to `version.go`'s `probeToolVersion`, inheriting the legacy-name fallback rather than re-implementing it) + `resolveWiringFact` (read-only rc-block check) + `resolveTrustFact`/`trustFact` (read-only `brew trust --json=v1` trust set, 0854 — the per-installed-tool "formula trusted?" sub-check, WARN on installed-but-untrusted) + the typed `doctorResult` struct (text + JSON render from one source) + marker/suggestion named constants (incl. `suggestNotTrustedFmt` (0854)) + `shllDoctorResult()` — the always-OK shll-first row built directly (not via `evaluateTool`, no self-subprocess), prepended in `runDoctor` and excluded from the problem-count denominator (bb7r). Read-only diagnostic; the four checks are binary-on-PATH, reports-a-version, formula-trusted, and shell-wired. See [doctor](/cli/doctor.md). |
@@ -245,8 +248,9 @@ Two presentation-only behaviors in `ui.go`, both TTY-gated via the existing thre
 
 ## Cross-references
 
-- Constitution I (Security First) → all subprocesses go through [`internal/proc`](/internal/proc.md); network I/O is likewise isolated in the internal packages [`internal/changelog`](/internal/changelog.md) and [`internal/versions`](/internal/versions.md) (the only `net/http` importers — no `cmd/shll` file imports it, guarded by `TestCmdShllNoNetHTTP`, r01z/puxw). (`ui.go` makes no subprocess calls — it is pure presentation.)
-- Constitution III (Wrap, Don't Reinvent) + IV (Composition, Not Replacement) → every subcommand shells out; nothing reimplements brew or per-tool logic. shll's framing prints only *around* each subprocess; sub-tool bytes are never rewritten.
+- Constitution I (Security First) routes subprocesses through [`internal/proc`](/internal/proc.md). HTTP lives in [`internal/changelog`](/internal/changelog.md), [`internal/versions`](/internal/versions.md), and the [telemetry module](/telemetry/sender.md). `TestCmdShllNoNetHTTP` guards the command package.
+- Constitution II (No Database, No State) in [constitution 1.4.0](../../../fab/project/constitution.md) makes one exception for the shared telemetry install ID and opt-out in `$HOME/.config/shll/telemetry.json` and send state under `$XDG_STATE_HOME/shll/telemetry/`. Telemetry status and controls expose this state. Other command behavior continues to derive its inputs at invocation time.
+- Constitution III (Wrap, Don't Reinvent) and IV (Composition, Not Replacement) require shll to delegate brew and per-tool operations to the respective CLIs.
 - Constitution V (Graceful Degradation) → uninstalled tools never produce errors; missing tools are skipped silently. Eval-safety drives `shell-init`'s comment-separator exception (see [cli/shell-init](/cli/shell-init.md#the-deliberate-exception--do-not-unify-onto-the--header)).
-- Constitution VII (Minimal Surface Area) → the user-facing subcommand list is twelve (`doctor`, `install`, `update`, `check-updates`, `uninstall`, `changelog`, `shell-init`, `setup`, `version`, `list`, `standards`, `skill`). Each carries its own justification — see the [per-subcommand justification](#constitution-vii-justification-per-subcommand) above. Flags (`--dry-run`, `--json`), helper files (`ui.go`, `clock.go`), aliases, hidden compat spellings (`shell-setup` with the `shell-install` alias, `agent-setup`), and added behavior on existing commands do not raise the count.
+- Constitution VII (Minimal Surface Area) applies to the 13 user-facing subcommands. See the [per-subcommand justification](#constitution-vii-justification-per-subcommand).
 - Constitution III (Tool Roster Source of Truth) → `shll` is deliberately NOT in `Roster` (the managed sub-tool list); the shll-first display entry is the prepended shared `shllSelf` descriptor, so `len(Roster)` stays 7 and the `TestRosterOrder` invariant is untouched — see [the shared `shllSelf` descriptor](#the-shared-shllself-descriptor).

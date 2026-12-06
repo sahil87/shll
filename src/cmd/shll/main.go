@@ -22,7 +22,12 @@ func main() {
 	rootCmd := newRootCmd()
 	rootCmd.Version = version
 
-	if err := rootCmd.Execute(); err != nil {
+	// The ping runs alongside the command and is given a moment at exit; the
+	// command's own outcome never depends on it.
+	ping := startTelemetry(os.Args[1:])
+	err := rootCmd.Execute()
+	ping.Wait()
+	if err != nil {
 		os.Exit(translateExit(err))
 	}
 }

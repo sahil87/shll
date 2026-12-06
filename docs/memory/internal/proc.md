@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "Subprocess wrapper with capture, foreground, and streamed-tail transports, child-specific environment via `Request.Env` and `RunStreamedTailEnv`, plus the `LookPath` probe, `ErrNotFound` sentinel, and `Runner` test seam."
+description: "Subprocess wrapper with capture, foreground, and streamed-tail transports, child environment, the ErrNotFound sentinel, and the Runner, LookPath, and Path test seams."
 ---
 # internal/proc
 
@@ -53,9 +53,12 @@ func RunCaptured(ctx context.Context, name string, args ...string) (stdout, stde
 // silent skip, Constitution V). A package-level variable (like Runner) so
 // tests can force the answer without touching the real PATH.
 var LookPath = func(name string) bool
+
+// Path returns the executable path from exec.LookPath, or "" on lookup failure.
+var Path = func(name string) string
 ```
 
-That is the entire surface command code uses. Callers never import `os/exec` directly. Children inherit the parent environment. `Request.Env` can add or override variables for a single subprocess. `LookPath` is the one member that spawns nothing; it exists so a presence question (e.g. `shll setup agent`'s claude gate — see [cli/setup §the placement set](/cli/setup.md#the-placement-set-two-candidate-paths-cover-four-harnesses-the-claude-write-is-gated)) stays `os/exec`-free in command code without paying Constitution I's subprocess ceremony.
+Children inherit the parent environment. `Request.Env` can add or override variables for a single subprocess. `LookPath` and `Path` are pure lookups and swappable package-level variables. `LookPath` answers presence checks such as the Claude CLI gate in `shll setup agent`. `Path` returns the executable path for the name that answered a version probe, allowing [telemetry status](/cli/telemetry.md#status-text-and-version-probes) to identify the install channel without spawning another process.
 
 
 ## Internal types

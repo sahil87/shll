@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "shll's conformance to the ten toolkit standards, including the CLI and README audit, version and skill tests, PR evidence with `just demo`, and the rk-desktop and gig roster passes. Covers the conformance report in the PR body and how deferred gaps are tracked."
+description: "shll's conformance to the toolkit standards, including CLI and README audits, version and skill tests, the telemetry config-home receipt, PR evidence, and roster checks."
 ---
 # cli/standards-conformance
 
@@ -16,7 +16,7 @@ The constitution's Toolkit Standards article (§ Additional Constraints — qas0
 
 ## Audit method
 
-The audit is **runtime-enumerated, not assumed**: `shll standards` lists the standards, and `shll standards <name>` prints each one; that list is authoritative. `shll standards` enumerates **ten** standards. The **four** documentation/help standards (`principles`, `help-dump`, `readme-extraction`, `skill`) carry a behavioral audit against **shll v0.0.23** (`shll version`'s shll row — standards are versioned with the shll release); their audit table is below. The three producer-surface standards (`update`, `version`, `shell-init`) codify shll's own already-shipped probe behavior, so shll's posture against them is a **by-construction / not-applicable** determination rather than a behavioral audit — see [The three producer-surface standards](#the-three-producer-surface-standards-updateversionshell-init) below. The eighth standard, `install-composition`, is likewise a **by-construction** determination (shll composes the toolkit and probes/degrades by its own constitution) — see [The `install-composition` standard](#the-install-composition-standard-conformant-by-construction) below. The ninth, `config-home`, is **N/A for shll** — shll has no config file — see [The `config-home` standard](#the-config-home-standard-na--shll-has-no-config-file) below. The tenth, `pr-evidence`, governs what shll PRs show and the tooling that produces their transcripts. See [The `pr-evidence` standard](#the-pr-evidence-standard).
+The audit is **runtime-enumerated, not assumed**: `shll standards` lists the standards, and `shll standards <name>` prints each one; that list is authoritative. `shll standards` enumerates **ten** standards. The **four** documentation/help standards (`principles`, `help-dump`, `readme-extraction`, `skill`) carry a behavioral audit against **shll v0.0.23** (`shll version`'s shll row — standards are versioned with the shll release); their audit table is below. The three producer-surface standards (`update`, `version`, `shell-init`) codify shll's own already-shipped probe behavior, so shll's posture against them is a **by-construction / not-applicable** determination rather than a behavioral audit — see [The three producer-surface standards](#the-three-producer-surface-standards-updateversionshell-init) below. The eighth standard, `install-composition`, is likewise a **by-construction** determination (shll composes the toolkit and probes/degrades by its own constitution) — see [The `install-composition` standard](#the-install-composition-standard-conformant-by-construction) below. The ninth, `config-home`, covers shll's fixed telemetry config and its documented environment exception. See [the config-home standard](#the-config-home-standard). The tenth, `pr-evidence`, governs what shll PRs show and the tooling that produces their transcripts. See [The `pr-evidence` standard](#the-pr-evidence-standard).
 
 - **Standards *text* comes from the installed binary (v0.0.23)**, which is byte-matched to this repo's `docs/site/standards/` by the `TestStandardsEmbedMatchesCanonical` drift guard (see [cli/standards §the drift guard](/cli/standards.md#the-drift-guard-teststandardsembedmatchescanonical)).
 - **Behavioral checks run against a dev build from repo HEAD** (`cd src && go build -o /tmp/shll-audit ./cmd/shll`), not the installed v0.0.23 — the repo, not the shipped binary, is what a conformance change can fix.
@@ -106,11 +106,11 @@ The **seven roster tools'** conformance to `install-composition` — removing th
 
 *Policy B carve-out + voluntary slim introduced by*: `260720-d4o6-install-docs-policy-b`.
 
-## The `config-home` standard: N/A — shll has no config file
+## The `config-home` standard
 
-The ninth standard, `config-home` (km8t), binds every toolkit tool that has — or grows — a config file. shll's posture is **N/A by construction**: shll is stateless (Constitution II — no database, no state, and no config file; every invocation re-derives at request time), so the fixed-root, cascade, and env-restriction obligations have no subject in shll today. shll is bound the day it grows a config file, like `wt`/`tu`. The toolkit's conforming implementations the standard cites as receipts are `hop` (the reference implementation) and `idea`; `hexokit`'s adoption is its own config-consolidation work, and `fab-kit` is the standard's documented, closed exception. Publishing the standard opened no shll gap and no deferral.
+shll conforms for its telemetry config. `ConfigPath` derives `$HOME/.config/shll/telemetry.json` directly from `$HOME`. `TestPaths` pins the fixed path against `XDG_CONFIG_HOME`. The separate send state honors an absolute `XDG_STATE_HOME`. This configuration is the telemetry carve-out in Constitution 1.4.0, Principle II. See [telemetry state and locking](/telemetry/sender.md#config-state-and-locking).
 
-*Introduced by*: `260823-km8t-config-home-standard`.
+The documented departure from the environment rule is that `DO_NOT_TRACK` and `CI` can suppress sending in the caller's environment. `shll telemetry status` names the active suppressor. See [the config-home conformance receipts](/cli/standards-content.md#the-config-home-standard).
 
 ## The `pr-evidence` standard
 

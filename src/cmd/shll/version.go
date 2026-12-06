@@ -94,17 +94,25 @@ func runVersion(ctx context.Context, stdout io.Writer) error {
 // LegacyNames surface — the hexokit formula still installs `rk` as an
 // interchangeable alias.
 func probeToolVersion(ctx context.Context, tool Tool) ([]byte, error) {
+	out, _, err := probeToolVersionWithName(ctx, tool)
+	return out, err
+}
+
+func probeToolVersionWithName(ctx context.Context, tool Tool) ([]byte, string, error) {
 	if tool.Probe != nil {
-		return probeDelegatedVersion(ctx, tool)
+		out, err := probeDelegatedVersion(ctx, tool)
+		return out, tool.Probe.Argv[0], err
 	}
-	out, err := probeVersionByName(ctx, tool.Name)
+	name := tool.Name
+	out, err := probeVersionByName(ctx, name)
 	for _, legacy := range tool.LegacyNames {
 		if !errors.Is(err, proc.ErrNotFound) {
 			break
 		}
-		out, err = probeVersionByName(ctx, legacy)
+		name = legacy
+		out, err = probeVersionByName(ctx, name)
 	}
-	return out, err
+	return out, name, err
 }
 
 // probeDelegatedVersion runs a delegated (non-brew) tool's Probe spec and maps

@@ -14,9 +14,9 @@ build:
 install:
     ./scripts/install-local.sh
 
-# Run the Go test suite under src/.
+# Run the Go test suites: shll under src/, and the telemetry sender module under src/telemetry/.
 test:
-    cd src && go test ./...
+    ./scripts/test.sh
 
 # Generate PR evidence from a committed demo on an isolated rig.
 demo *args:
