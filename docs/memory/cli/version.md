@@ -92,7 +92,7 @@ Pinned by `version_test.go`: a hexokit visible only under the legacy `rk` binary
 The `shll` row's version comes from the package-level `version = "dev"` declared in `src/cmd/shll/main.go:19`, then passed through `normalizeVersion`. Build behavior:
 
 - Default (uninjected): raw `dev` → normalized `dev`. Covers `go run` and unstamped local builds.
-- `scripts/build.sh` stamps `main.version` through ldflags using `git describe --tags --match 'v*' --always` with `dev` as fallback. The glob limits shll's version source to shll tags and excludes the sender's `src/telemetry/vX.Y.Z` tags. The display keeps `v0.0.1` as is and normalizes bare `0.0.1` to `v0.0.1`.
+- `scripts/build.sh` stamps `main.version` through ldflags using `git describe --tags --match 'v*' --always --dirty` with `dev` as fallback. The glob selects shll's release tags and excludes telemetry module tags. On a release tag, `--dirty` marks a build with uncommitted changes to tracked files as a development build for telemetry. The display keeps `v0.0.1` as is and normalizes bare `0.0.1` to `v0.0.1`.
 
 Tests override the variable directly (`TestVersion_LdflagsInjection`) — no special build hook needed for testing.
 

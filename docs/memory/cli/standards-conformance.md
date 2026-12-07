@@ -108,9 +108,9 @@ The **seven roster tools'** conformance to `install-composition` — removing th
 
 ## The `config-home` standard
 
-shll conforms for its telemetry config. `ConfigPath` derives `$HOME/.config/shll/telemetry.json` directly from `$HOME`. `TestPaths` pins the fixed path against `XDG_CONFIG_HOME`. The separate send state honors an absolute `XDG_STATE_HOME`. This configuration is the telemetry carve-out in Constitution 1.4.0, Principle II. See [telemetry state and locking](/telemetry/sender.md#config-state-and-locking).
+shll conforms for its telemetry config. `ConfigPath` derives `$HOME/.config/shll/telemetry.json` directly from `$HOME`. `TestPaths` pins the fixed path against `XDG_CONFIG_HOME`. Recorded uses and send markers are droppable and live under `$XDG_STATE_HOME/shll/telemetry/` when that base is absolute. These files fall under the telemetry carve-out in Constitution 1.5.0, Principle II. See [telemetry state and locking](/telemetry/sender.md#config-state-and-locking).
 
-The documented departure from the environment rule is that `DO_NOT_TRACK` and `CI` can suppress sending in the caller's environment. `shll telemetry status` names the active suppressor. See [the config-home conformance receipts](/cli/standards-content.md#the-config-home-standard).
+The documented environment exception allows `DO_NOT_TRACK` and `CI` to suppress recording and sending. Each process applies the variables in its own environment. `shll telemetry status` names the active suppressor. See [the config-home conformance receipts](/cli/standards-content.md#the-config-home-standard).
 
 ## The `pr-evidence` standard
 

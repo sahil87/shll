@@ -97,13 +97,18 @@ func newRig(t *testing.T) *rig {
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("DO_NOT_TRACK", "")
 	t.Setenv("CI", "")
-	prevEndpoint, prevNow, prevOut, prevTerminal := hook.Endpoint, hook.Now, noticeOut, stderrIsTerminal
+	prevEndpoint, prevNow, prevOut, prevTerminal, prevKick := hook.Endpoint, hook.Now, noticeOut, stderrIsTerminal, hook.Kick
+	ctx, cancelUploads := context.WithCancel(context.Background())
+	var uploads sync.WaitGroup
 	hook.Endpoint = r.collector.URL + "/v1/ping"
+	hook.Kick = func() (<-chan struct{}, func()) { return kickInProcess(ctx, &uploads) }
 	hook.Now = func() time.Time { return r.now }
 	noticeOut = r.notice
 	stderrIsTerminal = func() bool { return false }
 	t.Cleanup(func() {
-		hook.Endpoint, hook.Now, noticeOut, stderrIsTerminal = prevEndpoint, prevNow, prevOut, prevTerminal
+		cancelUploads()
+		uploads.Wait()
+		hook.Endpoint, hook.Now, noticeOut, stderrIsTerminal, hook.Kick = prevEndpoint, prevNow, prevOut, prevTerminal, prevKick
 	})
 	if err := MarkNoticeShown(r.now.Add(-2 * NoticeGrace)); err != nil {
 		t.Fatal(err)
@@ -130,18 +135,6 @@ func (r *rig) state(tool string) toolState {
 		r.t.Fatal(err)
 	}
 	return readToolState(path)
-}
-
-func (r *rig) start(tool, version string, args []string) *Run {
-	r.t.Helper()
-	run := Start(tool, version, args)
-	if run != nil && run.worker != nil {
-		r.t.Cleanup(func() {
-			run.worker.cancel()
-			<-run.worker.done
-		})
-	}
-	return run
 }
 
 func machineConfig() (config, error) {
@@ -261,7 +254,7 @@ func TestNothingIsSent(t *testing.T) {
 			outcome, reason := r.send(tc.tool, tc.version)
 			r.expect(outcome, reason, Skipped, tc.want)
 
-			ping := r.start(tc.tool, tc.version, nil)
+			ping := Start(tc.tool, tc.version, nil)
 			ping.Wait()
 			if r.collector.count() != 0 {
 				t.Errorf("%d requests were made", r.collector.count())
@@ -388,7 +381,7 @@ func TestStartNeverHoldsTheToolPastTheExitWait(t *testing.T) {
 	r.collector.delay = 2 * time.Second
 	r.collector.mu.Unlock()
 
-	ping := r.start("wt", "0.1.8", []string{"create"})
+	ping := Start("wt", "0.1.8", []string{"create"})
 	began := time.Now()
 	ping.Wait()
 	if waited := time.Since(began); waited > exitWait+200*time.Millisecond {
@@ -400,7 +393,7 @@ func TestStartNeverHoldsTheToolPastTheExitWait(t *testing.T) {
 
 	// The abandoned attempt keeps the next run from waiting again.
 	began = time.Now()
-	r.start("wt", "0.1.8", []string{"list"}).Wait()
+	Start("wt", "0.1.8", []string{"list"}).Wait()
 	if waited := time.Since(began); waited > 100*time.Millisecond {
 		t.Errorf("the run after an abandoned ping waited %v", waited)
 	}
@@ -408,7 +401,7 @@ func TestStartNeverHoldsTheToolPastTheExitWait(t *testing.T) {
 
 func TestStartSendsAlongsideTheCommand(t *testing.T) {
 	r := newRig(t)
-	ping := r.start("wt", "0.1.8", []string{"create", "feature"})
+	ping := Start("wt", "0.1.8", []string{"create", "feature"})
 	ping.Wait()
 	if r.collector.count() != 1 {
 		t.Fatalf("%d requests, want 1", r.collector.count())
@@ -420,7 +413,7 @@ func TestStartSendsAlongsideTheCommand(t *testing.T) {
 	if _, ok := fields["clients"]; ok {
 		t.Error("a command-line tool sent clients")
 	}
-	r.start("wt", "0.1.8", []string{"list"}).Wait()
+	Start("wt", "0.1.8", []string{"list"}).Wait()
 	if r.collector.count() != 1 {
 		t.Errorf("%d requests on one day, want 1", r.collector.count())
 	}
@@ -436,6 +429,7 @@ func TestHousekeeping(t *testing.T) {
 	notUse := [][]string{
 		{"shell-init", "zsh"}, {"completion", "bash"}, {"__complete", "cre"}, {"__completeNoDesc", ""},
 		{"help-dump"}, {"help"}, {"help", "create"}, {"version"}, {"--version"}, {"update"},
+		{"skill"}, {"skill", "topics"}, {"-v"},
 		{"update", "--skip-brew-update"}, {"create", "--help"}, {"-h"}, {"list", "-h"},
 	}
 	for _, args := range notUse {
@@ -444,7 +438,8 @@ func TestHousekeeping(t *testing.T) {
 		}
 	}
 	use := [][]string{
-		nil, {}, {"create"}, {"list", "--json"}, {"run", "--", "--help"}, {"status"}, {"updates"}, {"-v"},
+		nil, {}, {"create"}, {"list", "--json"}, {"run", "--", "--help"}, {"status"}, {"updates"},
+		{"list", "-v"}, {"skills"},
 	}
 	for _, args := range use {
 		if Housekeeping(args) {
@@ -453,7 +448,7 @@ func TestHousekeeping(t *testing.T) {
 	}
 
 	r := newRig(t)
-	r.start("hop", "0.2.6", []string{"shell-init", "zsh"}).Wait()
+	Start("hop", "0.2.6", []string{"shell-init", "zsh"}).Wait()
 	if r.collector.count() != 0 {
 		t.Error("a shell-init run sent a ping")
 	}
@@ -530,7 +525,7 @@ func TestNotice(t *testing.T) {
 	t.Run("shown once on a terminal, and that run sends nothing", func(t *testing.T) {
 		r := fresh(t)
 		stderrIsTerminal = func() bool { return true }
-		r.start("wt", "0.1.8", []string{"create"}).Wait()
+		Start("wt", "0.1.8", []string{"create"}).Wait()
 		if r.notice.String() != Notice {
 			t.Fatalf("first run printed %q, want the notice", r.notice.String())
 		}
@@ -539,8 +534,8 @@ func TestNotice(t *testing.T) {
 		}
 
 		r.notice.Reset()
-		r.start("wt", "0.1.8", []string{"list"}).Wait()
-		r.start("hop", "0.2.6", nil).Wait()
+		Start("wt", "0.1.8", []string{"list"}).Wait()
+		Start("hop", "0.2.6", nil).Wait()
 		if r.notice.Len() != 0 {
 			t.Errorf("the notice was printed again: %q", r.notice.String())
 		}
@@ -552,7 +547,7 @@ func TestNotice(t *testing.T) {
 		}
 
 		r.now = r.now.Add(NoticeGrace)
-		r.start("wt", "0.1.8", []string{"list"}).Wait()
+		Start("wt", "0.1.8", []string{"list"}).Wait()
 		if r.collector.count() != 1 {
 			t.Errorf("%d pings after the grace period, want 1", r.collector.count())
 		}
@@ -560,7 +555,7 @@ func TestNotice(t *testing.T) {
 
 	t.Run("not shown, and nothing sent, when stderr is not a terminal", func(t *testing.T) {
 		r := fresh(t)
-		r.start("fab-kit", "2.31.1", []string{"status"}).Wait()
+		Start("fab-kit", "2.31.1", []string{"status"}).Wait()
 		if r.notice.Len() != 0 || r.collector.count() != 0 {
 			t.Errorf("printed %q, sent %d", r.notice.String(), r.collector.count())
 		}
@@ -573,13 +568,13 @@ func TestNotice(t *testing.T) {
 		r := fresh(t)
 		stderrIsTerminal = func() bool { return true }
 		t.Setenv("DO_NOT_TRACK", "1")
-		r.start("wt", "0.1.8", nil).Wait()
+		Start("wt", "0.1.8", nil).Wait()
 		t.Setenv("DO_NOT_TRACK", "")
-		r.start("wt", "dev", nil).Wait()
+		Start("wt", "dev", nil).Wait()
 		if err := Disable(); err != nil {
 			t.Fatal(err)
 		}
-		r.start("wt", "0.1.8", nil).Wait()
+		Start("wt", "0.1.8", nil).Wait()
 		if r.notice.Len() != 0 {
 			t.Errorf("printed %q", r.notice.String())
 		}

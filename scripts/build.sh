@@ -2,7 +2,9 @@
 set -euo pipefail
 
 # --match: the sender module's own tags (src/telemetry/v*) are not shll releases.
-VERSION="$(git describe --tags --match 'v*' --always 2>/dev/null || echo dev)"
+# --dirty: a build with uncommitted changes on a release tag is not that release,
+# so it must not carry the release's version (the telemetry sender would count it).
+VERSION="$(git describe --tags --match 'v*' --always --dirty 2>/dev/null || echo dev)"
 
 # Refresh the embedded standards copies from their canonical docs/site sources
 # before building (Constitution VI: thin justfile, logic in scripts/). The copies

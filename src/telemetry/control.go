@@ -109,6 +109,9 @@ type Report struct {
 	Body []byte
 	// LastDay is the last UTC day the collector answered for, if any.
 	LastDay string
+	// RecordedDay is the UTC day of a use the tool recorded that has not
+	// been sent yet, if any.
+	RecordedDay string
 }
 
 // Inspect reports what tool would send, without sending or changing
@@ -126,6 +129,9 @@ func Inspect(tool, version, exe string, clients []Client) Report {
 	statePath, _ := toolStatePath(tool)
 	state := readToolState(statePath)
 	report.LastDay = state.Day
+	if state.Pending != nil {
+		report.RecordedDay = state.Pending.Day
+	}
 	configPath, _ := ConfigPath()
 	cfg, _, err := readConfig(configPath)
 	report.Body, _ = newPayload(tool, release, cfg.InstallID, Channel(exe), normalizeClients(clients)).body()
