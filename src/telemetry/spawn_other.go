@@ -2,18 +2,7 @@
 
 package telemetry
 
-import "os/exec"
+import "syscall"
 
-// startUploader starts the uploader in the background with the null device
-// for its input and output.
-func startUploader() {
-	path, err := exec.LookPath(uploader[0])
-	if err != nil {
-		return
-	}
-	cmd := exec.Command(path, uploader[1:]...)
-	if cmd.Start() != nil {
-		return
-	}
-	go func() { _ = cmd.Wait() }()
-}
+// ownSession has no equivalent here; the child is started as it is.
+func ownSession() *syscall.SysProcAttr { return nil }

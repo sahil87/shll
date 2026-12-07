@@ -10,7 +10,7 @@ shll is stateless. Every invocation re-derives information at request time — i
 
 One carve-out: anonymous usage telemetry. The shared sender (`src/telemetry`, a Go module of its own that every toolkit tool imports) keeps the machine's install ID and opt-out in `$HOME/.config/shll/telemetry.json`, and the uses the tools record and its send markers under `$XDG_STATE_HOME/shll/telemetry/`. No shll command reads these files to decide what it does; only `shll telemetry` shows, changes and uploads them. The carve-out covers telemetry alone and SHALL NOT be widened to cache anything a command can re-derive.
 
-The sender starts `shll telemetry flush` in the background after a tool records a use. That child is the one process this repo starts without a deadline of the caller's (Principle I): it is started detached from an explicit argument slice, with no shell and no output, and it bounds itself.
+The sender starts `shll telemetry flush` in the background after a tool records a use, by way of `shll telemetry flush --detach`, which restarts shll detached through `proc.StartDetached`. That upload is the one process this repo starts without a deadline of the caller's (Principle I): it is started detached from an explicit argument slice, with no shell and no output, and it bounds itself.
 
 ### III. Wrap, Don't Reinvent
 - For Homebrew operations, shell out to `brew` — do not parse formula files or query the Homebrew API directly.
@@ -48,4 +48,4 @@ This repo publishes and MUST itself conform to the HexoKit toolkit's binding, pr
 
 ## Governance
 
-**Version**: 1.5.0 | **Ratified**: 2026-05-09 | **Last Amended**: 2026-12-07
+**Version**: 1.5.1 | **Ratified**: 2026-05-09 | **Last Amended**: 2026-12-07
