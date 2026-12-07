@@ -9,19 +9,23 @@
 //	ping.Wait()
 //	os.Exit(code)
 //
-// HexoKit's daemon calls Send when a UI client connects.
+// Start does not talk to the network. It records the use in a small local
+// file and starts `shll telemetry flush` in the background, which sends the
+// ping. The HexoKit daemon sends recorded uses too, and its own ping, through
+// the upload package. Only upload links network code, so a tool that imports
+// this package alone stays small.
 //
 // The package never prints, except for the one-time notice, and never
 // returns an error to the caller: a tool behaves the same whether or not its
-// ping went out.
+// use was recorded or sent.
 package telemetry
 
 import (
-	"bytes"
 	"context"
-	"net/http"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/sahil87/shll/src/telemetry/internal/hook"
@@ -35,14 +39,16 @@ const (
 	// Dashboard is the public page built from the pings.
 	Dashboard = "https://telemetry.hexokit.com"
 
-	// exitWait is the longest Wait holds a tool open for its ping.
+	// exitWait is the longest Wait holds a tool open. A tool's own upload
+	// runs in another process, so outside tests Wait returns at once.
 	exitWait = 300 * time.Millisecond
 
 	// requestTimeout bounds one request when the caller's context does not.
 	requestTimeout = 5 * time.Second
 
 	// retryAfter is how long a request with no answer keeps the next one
-	// away, so an unreachable collector costs a tool one wait, not one per run.
+	// away, and how long a tool waits before starting the uploader again for
+	// a use that has not been sent.
 	retryAfter = 15 * time.Minute
 
 	// NoticeGrace is the time between the notice first appearing on a machine
@@ -68,6 +74,7 @@ const (
 	ReasonGrace       Reason = "the notice was shown less than 24 hours ago"
 	ReasonSentToday   Reason = "already sent today"
 	ReasonRetryLater  Reason = "the last attempt was less than 15 minutes ago"
+	ReasonStale       Reason = "recorded on an earlier day"
 )
 
 // Outcome is what one attempt came to.
@@ -88,14 +95,24 @@ const (
 	Failed
 )
 
+// The collector's answers (contract-v1.md). They are spelled out here so this
+// package does not link the HTTP client.
+const (
+	statusAccepted         = 204
+	statusBadRequest       = 400
+	statusNotFound         = 404
+	statusMethodNotAllowed = 405
+	statusRetired          = 410
+	statusTooLarge         = 413
+)
+
 func outcomeFor(status int) Outcome {
 	switch status {
-	case http.StatusNoContent:
+	case statusAccepted:
 		return Sent
-	case http.StatusBadRequest, http.StatusNotFound, http.StatusMethodNotAllowed,
-		http.StatusRequestEntityTooLarge:
+	case statusBadRequest, statusNotFound, statusMethodNotAllowed, statusTooLarge:
 		return Rejected
-	case http.StatusGone:
+	case statusRetired:
 		return Retired
 	default:
 		return Failed
@@ -108,15 +125,21 @@ func outcomeFor(status int) Outcome {
 // and update.
 var housekeepingVerbs = []string{
 	"shell-init", "completion", "__complete", "__completeNoDesc",
-	"help-dump", "help", "version", "update",
+	"help-dump", "help", "version", "update", "skill",
 }
 
 var housekeepingFlags = []string{"--help", "-h", "--version"}
 
+// versionShorthand is the short form of --version the toolkit's tools give
+// their root command. It counts only as the first argument: after a verb, -v
+// can be that verb's own flag.
+const versionShorthand = "-v"
+
 // Housekeeping reports whether args (os.Args[1:]) is an invocation that does
-// not count as use.
+// not count as use: a tool describing itself (help, version, its skill
+// bundle, its help tree), shell plumbing, or an update.
 func Housekeeping(args []string) bool {
-	if len(args) > 0 && contains(housekeepingVerbs, args[0]) {
+	if len(args) > 0 && (contains(housekeepingVerbs, args[0]) || args[0] == versionShorthand) {
 		return true
 	}
 	for _, arg := range args {
@@ -130,23 +153,34 @@ func Housekeeping(args []string) bool {
 	return false
 }
 
-// Run is a ping in flight for a command-line tool.
+// Run is one invocation's telemetry. It exists so a tool has one thing to
+// wait on before it exits.
 type Run struct {
 	worker *runWorker
 }
 
 type runWorker struct {
-	done   chan struct{}
-	cancel context.CancelFunc
+	done   <-chan struct{}
+	cancel func()
 }
 
-// Start begins this tool's ping for the day, if one is due, and returns at
-// once. args is os.Args[1:]; a Housekeeping invocation sends nothing. Pass nil
-// when the caller has already decided the invocation counts.
+// Start records that tool was used today, if that is not recorded yet, and
+// starts the uploader in the background. It returns at once and makes no
+// network request. args is os.Args[1:]; a Housekeeping invocation records
+// nothing. Pass nil when the caller has already decided the invocation counts.
 //
 // The first eligible run on a machine prints the notice to stderr instead of
-// sending, and only when stderr is a terminal.
+// recording, and only when stderr is a terminal.
 func Start(tool, version string, args []string) *Run {
+	return StartFrom(tool, version, "", args)
+}
+
+// StartFrom is Start for a tool whose running binary is not the one that was
+// installed: exe is the installed entry point, and the install channel is
+// read from its path. fab-kit's runtime lives in a cache and is started by a
+// router Homebrew installed; it passes the router's path. An empty exe means
+// the running binary.
+func StartFrom(tool, version, exe string, args []string) *Run {
 	run := &Run{}
 	defer func() { _ = recover() }()
 	if Housekeeping(args) {
@@ -157,23 +191,20 @@ func Start(tool, version string, args []string) *Run {
 		showNotice(job.noticePath)
 		return run
 	}
-	if reason != ReasonNone {
+	if reason != ReasonNone && reason != ReasonRetryLater {
 		return run
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	worker := &runWorker{done: make(chan struct{}), cancel: cancel}
-	run.worker = worker
-	go func() {
-		defer close(worker.done)
-		defer cancel()
-		defer func() { _ = recover() }()
-		job.run(ctx)
-	}()
+	job.channel = Channel(exe)
+	if job.record() {
+		run.worker = kick()
+	}
 	return run
 }
 
-// Wait gives the ping up to 300 ms to finish. A ping that has not finished is
-// abandoned, and the day stays unsent. Wait on a nil Run returns at once.
+// Wait returns once the tool may exit. The upload runs in another process, so
+// outside tests there is nothing to wait for. Under telemetrytest the upload
+// runs in this process and Wait gives it up to 300 ms. Wait on a nil Run
+// returns at once.
 func (r *Run) Wait() {
 	if r == nil || r.worker == nil {
 		return
@@ -187,12 +218,26 @@ func (r *Run) Wait() {
 	}
 }
 
+// kick starts an upload of what was just recorded.
+func kick() *runWorker {
+	if hook.Kick != nil {
+		done, cancel := hook.Kick()
+		return &runWorker{done: done, cancel: cancel}
+	}
+	startUploader()
+	return nil
+}
+
+// engine is what the upload package drives. It is handed over through
+// internal/hook, so only this module can reach it, and it never names an HTTP
+// client: the caller supplies the function that posts.
+type engine struct{}
+
+func init() { hook.Engine = engine{} }
+
 // Send reports clients for a long-running tool and blocks until the collector
-// answers or ctx ends. It sends when the tool has not been answered for today,
-// or when clients holds a kind today's pings have not carried; each ping
-// carries every kind reported so far today. Send never prints the notice: the
-// caller shows its own and records it with MarkNoticeShown.
-func Send(ctx context.Context, tool, version string, clients []Client) (outcome Outcome, reason Reason) {
+// answers or ctx ends. See upload.Send.
+func (engine) Send(ctx context.Context, post hook.Post, tool, version string, clients []Client) (outcome Outcome, reason Reason) {
 	defer func() {
 		if recover() != nil {
 			outcome, reason = Skipped, ReasonNone
@@ -202,7 +247,60 @@ func Send(ctx context.Context, tool, version string, clients []Client) (outcome 
 	if reason != ReasonNone {
 		return Skipped, reason
 	}
-	return job.run(ctx)
+	outcome, reason, _ = job.run(ctx, post)
+	return outcome, reason
+}
+
+// Flushed is what Flush did for one tool with a recorded use.
+type Flushed struct {
+	Tool    string
+	Outcome Outcome
+	// Reason says why nothing was sent when Outcome is Skipped.
+	Reason Reason
+}
+
+// Flush sends the ping for every tool that recorded a use today and has not
+// been answered. See upload.Flush.
+func (engine) Flush(ctx context.Context, post hook.Post) (flushed []Flushed) {
+	defer func() { _ = recover() }()
+	dir, err := StateDir()
+	if err != nil {
+		return nil
+	}
+	for _, tool := range toolNames {
+		path := filepath.Join(dir, tool+stateFileSuffix)
+		use := readToolState(path).Pending
+		if use == nil {
+			continue
+		}
+		outcome, reason, err := flushUse(ctx, post, tool, use)
+		if err == errPendingChanged {
+			current := readToolState(path).Pending
+			if current != nil && current.Day == use.Day && *current != *use {
+				outcome, reason, _ = flushUse(ctx, post, tool, current)
+			}
+		}
+		flushed = append(flushed, Flushed{Tool: tool, Outcome: outcome, Reason: reason})
+	}
+	return flushed
+}
+
+func flushUse(ctx context.Context, post hook.Post, tool string, use *pendingUse) (Outcome, Reason, error) {
+	job, reason := plan(tool, use.Version, nil)
+	if job != nil && use.Day != job.day {
+		job.dropPending(ctx, use)
+		return Skipped, ReasonStale, nil
+	}
+	outcome := Skipped
+	var err error
+	if reason == ReasonNone {
+		job.channel, job.recorded = use.Channel, use
+		outcome, reason, err = job.run(ctx, post)
+	}
+	if reason == ReasonSentToday || reason == ReasonRetired {
+		job.dropPending(ctx, use)
+	}
+	return outcome, reason, err
 }
 
 type job struct {
@@ -216,6 +314,11 @@ type job struct {
 	noticePath     string
 	endpoint       string
 	plannedAttempt string
+	// channel is the install channel the ping carries. Empty means the
+	// running binary's; an upload on a tool's behalf sets the recorded one.
+	channel string
+	// recorded is the pending use a flush planned to send.
+	recorded *pendingUse
 }
 
 // plan decides, from local files only, whether a request is due.
@@ -241,11 +344,11 @@ func plan(tool, version string, clients []Client) (*job, Reason) {
 	cfg, _, err := readConfig(j.configPath)
 	state := readToolState(j.statePath)
 	j.plannedAttempt = state.AttemptID
-	_, reason = j.due(cfg, err, state)
+	_, reason = j.due(cfg, err, state, now)
 	return j, reason
 }
 
-func (j *job) due(cfg config, configErr error, state toolState) ([]Client, Reason) {
+func (j *job) due(cfg config, configErr error, state toolState, now time.Time) ([]Client, Reason) {
 	want := j.clients
 	if state.Day == j.day {
 		acked := normalizeClients(state.Clients)
@@ -254,12 +357,12 @@ func (j *job) due(cfg config, configErr error, state toolState) ([]Client, Reaso
 			return nil, ReasonSentToday
 		}
 	}
-	if reason := standingReason(cfg, configErr, j.version, state, j.started, j.noticePath); reason != ReasonNone {
+	if reason := standingReason(cfg, configErr, j.version, state, now, j.noticePath); reason != ReasonNone {
 		return nil, reason
 	}
 	if attempt, err := time.Parse(time.RFC3339, state.Attempt); err == nil {
 		// A different reservation may have started after this job was planned.
-		since := j.started.Sub(attempt)
+		since := now.Sub(attempt)
 		if (since >= 0 && since < retryAfter) || (since < 0 && state.AttemptID != j.plannedAttempt) {
 			return nil, ReasonRetryLater
 		}
@@ -330,6 +433,11 @@ func (j *job) lockState(ctx context.Context, wait time.Duration) (func(), error)
 	}, nil
 }
 
+var (
+	errPendingChanged = errors.New("another use was recorded for the same day")
+	errPendingGone    = errors.New("the recorded use is gone")
+)
+
 // reserve rechecks eligibility before recording an attempt. An unanswered
 // attempt still holds the next run off, including when Wait cancels the job.
 func (j *job) reserve(ctx context.Context, channel string) (payload, string, Reason, error) {
@@ -340,7 +448,20 @@ func (j *job) reserve(ctx context.Context, channel string) (payload, string, Rea
 	defer unlock()
 	cfg, _, err := readConfig(j.configPath)
 	state := readToolState(j.statePath)
-	clients, reason := j.due(cfg, err, state)
+	attemptAt := j.started
+	if j.recorded != nil {
+		if state.Pending == nil || state.Pending.Day != j.recorded.Day {
+			return payload{}, "", ReasonNone, errPendingGone
+		}
+		attemptAt = hook.Now().UTC()
+		if attemptAt.Format(dayLayout) != j.recorded.Day {
+			return payload{}, "", ReasonStale, nil
+		}
+		if *state.Pending != *j.recorded {
+			return payload{}, "", ReasonNone, errPendingChanged
+		}
+	}
+	clients, reason := j.due(cfg, err, state, attemptAt)
 	if reason != ReasonNone {
 		return payload{}, "", reason, nil
 	}
@@ -358,7 +479,7 @@ func (j *job) reserve(ctx context.Context, channel string) (payload, string, Rea
 			return payload{}, "", ReasonDisabled, writeJSON(ctx, j.configPath, config{Disabled: true}, sharedDir)
 		}
 	}
-	state.Attempt = j.started.Format(time.RFC3339Nano)
+	state.Attempt = attemptAt.Format(time.RFC3339Nano)
 	state.AttemptID, err = newInstallID()
 	if err != nil {
 		return payload{}, "", ReasonNone, err
@@ -367,20 +488,30 @@ func (j *job) reserve(ctx context.Context, channel string) (payload, string, Rea
 	return newPayload(j.tool, j.version, cfg.InstallID, channel, clients), state.AttemptID, ReasonNone, err
 }
 
-func (j *job) run(ctx context.Context) (Outcome, Reason) {
-	p, attemptID, reason, err := j.reserve(ctx, Channel(""))
+func (j *job) run(ctx context.Context, post hook.Post) (Outcome, Reason, error) {
+	channel := j.channel
+	if channel == "" {
+		channel = Channel("")
+	}
+	p, attemptID, reason, err := j.reserve(ctx, channel)
 	if err != nil || reason != ReasonNone {
-		return Skipped, reason
+		return Skipped, reason, err
 	}
 	body, err := p.body()
-	if err != nil || len(body) > maxBodyBytes || !j.currentInstall(p.InstallID) {
-		return Skipped, ReasonNone
+	if err != nil || len(body) > maxBodyBytes {
+		return Skipped, ReasonNone, nil
 	}
-	outcome := post(ctx, j.endpoint, j.tool+"/"+j.version, body)
+	if j.recorded != nil && hook.Now().UTC().Format(dayLayout) != j.recorded.Day {
+		return Skipped, ReasonStale, nil
+	}
+	if !j.currentInstall(p.InstallID) {
+		return Skipped, ReasonNone, nil
+	}
+	outcome := request(ctx, post, j.endpoint, j.tool+"/"+j.version, body)
 	if outcome != Failed {
 		j.complete(ctx, p, attemptID, outcome)
 	}
-	return outcome, ReasonNone
+	return outcome, ReasonNone, nil
 }
 
 func (j *job) currentInstall(id string) bool {
@@ -401,9 +532,15 @@ func (j *job) complete(ctx context.Context, p payload, attemptID string, outcome
 	switch outcome {
 	case Sent, Rejected:
 		state.Day, state.Clients = j.day, p.Clients
+		if state.Pending != nil && state.Pending.Day == j.day {
+			state.Pending = nil
+		}
 	case Retired:
 		if state.Retired == "" || versionAfter(j.version, state.Retired) {
 			state.Retired = j.version
+		}
+		if state.Pending != nil && !versionAfter(state.Pending.Version, j.version) {
+			state.Pending = nil
 		}
 	default:
 		return
@@ -412,24 +549,99 @@ func (j *job) complete(ctx context.Context, p payload, attemptID string, outcome
 	_ = writeJSON(ctx, j.statePath, state, privateDir)
 }
 
-var httpClient = &http.Client{
-	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-}
-
-func post(ctx context.Context, endpoint, userAgent string, body []byte) Outcome {
+// request makes one bounded request through post and maps the answer.
+func request(ctx context.Context, post hook.Post, endpoint, userAgent string, body []byte) Outcome {
+	if post == nil {
+		return Failed
+	}
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
-	if err != nil {
+	status, ok := post(ctx, endpoint, userAgent, body)
+	if !ok {
 		return Failed
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", userAgent)
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return Failed
-	}
-	defer resp.Body.Close()
-	// The collector's answer is entirely in the status code.
-	return outcomeFor(resp.StatusCode)
+	return outcomeFor(status)
 }
+
+// kickedLately checks the recorded kick for today within retryAfter.
+// A small backwards clock change still holds the kick.
+func kickedLately(stamp string, now time.Time) bool {
+	kicked, err := time.Parse(time.RFC3339, stamp)
+	if err != nil {
+		return false
+	}
+	since := now.Sub(kicked)
+	return since > -retryAfter && since < retryAfter
+}
+
+// record writes today's use into the tool's state file and reports whether
+// the uploader should be started. The file is the whole record: the tool's
+// name is the file's, and the uploader adds the machine's ID.
+func (j *job) record() bool {
+	ctx := context.Background()
+	unlock, err := j.lockState(ctx, shortLockWait)
+	if err != nil {
+		return false
+	}
+	defer unlock()
+	cfg, _, err := readConfig(j.configPath)
+	state := readToolState(j.statePath)
+	now := hook.Now().UTC()
+	if now.Format(dayLayout) != j.day {
+		return false
+	}
+	_, reason := j.due(cfg, err, state, now)
+	if reason != ReasonNone && reason != ReasonRetryLater {
+		return false
+	}
+	previous := state.Pending
+	use := pendingUse{Day: j.day, Version: j.version, Channel: j.channel}
+	if previous != nil && previous.Day == j.day {
+		use.Kicked = previous.Kicked
+	}
+	shouldKick := reason == ReasonNone && !kickedLately(use.Kicked, now)
+	if shouldKick {
+		use.Kicked = now.Format(time.RFC3339)
+	}
+	if previous != nil && *previous == use {
+		return false
+	}
+	state.Pending = &use
+	if err := writeJSON(ctx, j.statePath, state, privateDir); err != nil {
+		return false
+	}
+	return shouldKick
+}
+
+// dropPending removes a recorded use that will never be sent: it is from an
+// earlier day, the day was answered already, or the version is retired.
+func (j *job) dropPending(ctx context.Context, use *pendingUse) {
+	unlock, err := lockFile(ctx, j.statePath, privateDir, shortLockWait)
+	if err != nil {
+		return
+	}
+	defer unlock()
+	state := readToolState(j.statePath)
+	if state.Pending == nil || *state.Pending != *use {
+		return
+	}
+	now := hook.Now().UTC()
+	if use.Day == now.Format(dayLayout) {
+		if use.Day != j.day {
+			return
+		}
+		cfg, _, err := readConfig(j.configPath)
+		if _, reason := j.due(cfg, err, state, now); reason != ReasonSentToday && reason != ReasonRetired {
+			return
+		}
+	}
+	state.Pending = nil
+	_ = writeJSON(ctx, j.statePath, state, privateDir)
+}
+
+// uploader is the command a tool starts to have its recorded use sent.
+var uploader = []string{"shll", "telemetry", "flush"}
+
+// UploaderCommand is the command line tools start in the background after
+// recording a use, for documentation and status output.
+func UploaderCommand() string { return strings.Join(uploader, " ") }

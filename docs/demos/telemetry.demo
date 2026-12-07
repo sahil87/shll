@@ -8,3 +8,4 @@ DO_NOT_TRACK=1 shll telemetry status | head -n 1
 shll telemetry status --json | head -n 12
 shll telemetry --help | sed -n '1,12p'
 shll telemetry nope
+shll telemetry flush

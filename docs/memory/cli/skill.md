@@ -145,7 +145,7 @@ shll's own bundle is authored canonically at **`docs/site/skill.md`** (the [stan
 
 The bundle's `shll setup agent` capability line describes **skills placement** (place the `shll-toolkit` skill at the two global skill paths, then delegate hexokit hooks), NEVER stanza injection — a wording correctness requirement of the current design (the rejected stanza mechanism, see [cli/setup](/cli/setup.md)).
 
-The capability list includes `shll telemetry status|enable|disable`. It describes the read-only status and `--json` preview of the install ID and payload, the machine-wide controls, and the `DO_NOT_TRACK=1` suppressor. See [cli/telemetry](/cli/telemetry.md).
+The capability list includes `shll telemetry status|enable|disable|flush`. It describes read-only status with the install ID and JSON payload preview, machine-wide controls, and the background flush that sends uses recorded today. `DO_NOT_TRACK=1` suppresses recording and sending. See [cli/telemetry](/cli/telemetry.md).
 
 ## Named constants (code-quality.md — no magic strings)
 

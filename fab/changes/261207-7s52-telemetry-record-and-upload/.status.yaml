@@ -1,0 +1,57 @@
+id: 7s52
+name: 261207-7s52-telemetry-record-and-upload
+created: 2026-12-07T07:59:18Z
+created_by: sahil-noon
+change_type: refactor
+issues: []
+progress:
+    intake: done
+    apply: done
+    review: done
+    hydrate: done
+    ship: done
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 1
+    acceptance_count: 1
+    acceptance_completed: 1
+confidence:
+    certain: 10
+    confident: 1
+    tentative: 0
+    unresolved: 0
+    score: 5.0
+    fuzzy: true
+    dimensions:
+        signal: 90.0
+        reversibility: 77.3
+        competence: 90.9
+        disambiguation: 90.0
+stage_metrics:
+    intake: {started_at: "2026-12-07T07:59:18Z", driver: fab-adopt, iterations: 1, completed_at: "2026-12-07T08:00:26Z", first_started_at: "2026-12-07T07:59:18Z", active_s: 68}
+    apply: {started_at: "2026-12-07T08:18:33Z", driver: fab-adopt, iterations: 3, completed_at: "2026-12-07T08:26:43Z", first_started_at: "2026-12-07T08:00:26Z", active_s: 1159}
+    review: {started_at: "2026-12-07T08:26:43Z", driver: fab-adopt, iterations: 3, completed_at: "2026-12-07T08:27:55Z", first_started_at: "2026-12-07T08:01:08Z", active_s: 490}
+    hydrate: {started_at: "2026-12-07T08:27:55Z", driver: fab-adopt, iterations: 1, completed_at: "2026-12-07T08:37:08Z", first_started_at: "2026-12-07T08:27:55Z", active_s: 553}
+    ship: {started_at: "2026-12-07T08:37:08Z", driver: fab-adopt, iterations: 1, completed_at: "2026-12-07T08:42:31Z", first_started_at: "2026-12-07T08:37:08Z", active_s: 323}
+prs:
+    - https://github.com/sahil87/shll/pull/131
+base_branch: main
+summary: Toolkit commands record daily use locally for upload by shll or the HexoKit daemon
+true_impact:
+    added: 2463
+    deleted: 331
+    net: 2132
+    excluding:
+        added: 1930
+        deleted: 221
+        net: 1709
+    tests:
+        added: 1288
+        deleted: 97
+        net: 1191
+    computed_at: "2026-12-07T08:42:31Z"
+    computed_at_stage: ship
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2026-12-07T08:42:31Z

@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "Root and subcommand wiring, exit-code sentinels, version injection, telemetry at startup and exit, and the hardcoded roster with its suite formula, delegated desktop entry, and HexoKit aliases."
+description: "Root and subcommand wiring, exit-code sentinels, version injection, telemetry recording and upload, and the hardcoded roster with its suite formula, delegated desktop entry, and HexoKit aliases."
 ---
 # cli/commands
 
@@ -12,7 +12,7 @@ Top-level command surface for the `shll` binary — the cobra root, the subcomma
 
 - The package-level `version = "dev"` (`src/cmd/shll/main.go:18`) is overridden via `-ldflags "-X main.version=<v>"` at build time. The literal default is `dev` (covers `go run` and unstamped local builds).
 - `main()` builds the Cobra root, sets `rootCmd.Version = version`, and calls `startTelemetry(os.Args[1:])` before `rootCmd.Execute()`. It calls `Wait()` before translating any command error through `translateExit`. See [cli/telemetry](/cli/telemetry.md#shll-invocation-policy).
-- `src/go.mod` requires `github.com/sahil87/shll/src/telemetry v0.0.0` and replaces it with `./telemetry`. The binary builds the sender from this tree.
+- `src/go.mod` requires `github.com/sahil87/shll/src/telemetry v0.0.0` and replaces it with `./telemetry`. The binary builds the recorder and uploader from this tree.
 
 ## Cobra root
 
@@ -41,7 +41,7 @@ Every user-facing subcommand carries its own Constitution VII justification, rep
 - **`check-updates`** (puxw) — solves the update-check-policy-is-mis-homed gap: a machine primitive for an external consumer (HexoKit's daemon, which runs `shll check-updates --json --released`) plus an internal consumer (`shll changelog`), making shll the single policy authority so consumers never compile in `versions.json` parsing, version comparison, or notify-threshold policy. Cannot be a flag on `update` — `update`'s contract is to *perform writes* (even `--dry-run` previews brew commands rather than resolving latest versions), whereas `check-updates` resolves latest versions and writes nothing. Not a per-tool concern — whole-roster version resolution against the toolkit manifest is inherently the meta-tool's job (Constitution IV). `changelog` is the nearest neighbor but answers a different question (release *notes* vs. "is anything outdated, and does it cross the notify threshold?" as data). See [cli/check-updates](/cli/check-updates.md).
 - **`shell-init`** — solves the cold-start cost and N-eval-line burden when multiple shell-integrating tools are installed. Per-tool `shell-init` keeps working standalone (Constitution IV).
 - **`version`** — solves the bug-report triage pain. Cannot live on a per-tool CLI because the value is the cross-tool aggregation.
-- **`telemetry`** provides status and control for the shared machine opt-out and install ID. The controls have a distinct purpose from existing commands, and per-tool ownership would fragment the shared settings. See [cli/telemetry](/cli/telemetry.md#constitution-vii-justification).
+- **`telemetry`** provides status, controls, and upload for the toolkit's shared machine state. See [cli/telemetry](/cli/telemetry.md#constitution-vii-justification).
 - **`list`** (lst7) — solves the toolkit-discovery gap (the hexokit.com toolkit page advertises `shll list`). Cannot fold into `version`: `version` is deliberately frozen as plain-text-only, no-JSON, versions-only output for bug reports (version Design Decision #4), whereas `list` aggregates roster *metadata* (one-line descriptions + repo links) and needs structured `--json` — bolting that on would either break version's contract or be `list` in disguise. Not a per-tool concern (Constitution IV) — the value is the cross-tool aggregation. The roster it iterates is single-sourced with what `install`/`update`/`version`/`shell-init` consume, so it cannot drift from what's actually managed. See [cli/list](/cli/list.md#constitution-vii-justification) for the full justification and behavior.
 
 ## Exit-code translation
@@ -192,9 +192,9 @@ Every command that meaningfully shows the toolkit renders **shll FIRST, then the
 
 | File | Role |
 |------|------|
-| `main.go` | Entry point, version variable, telemetry startup and exit wait, and `0/1/2` error classification through `translateExit`. See [exit-code translation](#exit-code-translation). |
+| `main.go` | Entry point, version variable, telemetry startup and `Run.Wait`, and `0/1/2` error classification through `translateExit`. See [exit-code translation](#exit-code-translation). |
 | `root.go` | `newRootCmd()` and `rootLong`. Registers 16 command factories and lists the 13 visible commands in root help. The inherited `SetFlagErrorFunc` wraps flag-parse errors for usage exit 2. See [the root `SetFlagErrorFunc`](#the-root-setflagerrorfunc). |
-| `telemetry.go` | `newTelemetryCmd()` and its status, enable, and disable verbs, plus `startTelemetry` for shll's own ping. See [cli/telemetry](/cli/telemetry.md). |
+| `telemetry.go` | `newTelemetryCmd()` and its status, enable, disable, and flush verbs. `startTelemetry` records shll's own use. See [cli/telemetry](/cli/telemetry.md). |
 | `tools.go` | Defines `Tool`, `Roster`, `ToolProbe`, `brewManaged()`, the delegated desktop probe and argv, `shllSelf`, and the canonical name and alias resolver. See [the roster](#hardcoded-tool-roster) and [aliases](#the-legacy-target-aliases). |
 | `brew.go` | Homebrew presence and version probes, `suiteFormulae`, the tri-state inventory used by uninstall, the trust capability and state probes, per-formula trust writes, direct tap dependency discovery, and the shared streamed child helpers. See [install](/cli/install.md#per-formula-trust-before-install), [uninstall](/cli/uninstall.md#inventory-and-removal-order), and [update](/cli/update.md#trust-posture-and-the-homebrew-604-floor). |
 | `doctor.go` | `newDoctorCmd()` (registers the `--json` bool flag) + `runDoctor` + `evaluateTool(ctx, tool, fact, trust)` + `probeVersion` (three-way version state — delegates to `version.go`'s `probeToolVersion`, inheriting the legacy-name fallback rather than re-implementing it) + `resolveWiringFact` (read-only rc-block check) + `resolveTrustFact`/`trustFact` (read-only `brew trust --json=v1` trust set, 0854 — the per-installed-tool "formula trusted?" sub-check, WARN on installed-but-untrusted) + the typed `doctorResult` struct (text + JSON render from one source) + marker/suggestion named constants (incl. `suggestNotTrustedFmt` (0854)) + `shllDoctorResult()` — the always-OK shll-first row built directly (not via `evaluateTool`, no self-subprocess), prepended in `runDoctor` and excluded from the problem-count denominator (bb7r). Read-only diagnostic; the four checks are binary-on-PATH, reports-a-version, formula-trusted, and shell-wired. See [doctor](/cli/doctor.md). |
@@ -248,8 +248,8 @@ Two presentation-only behaviors in `ui.go`, both TTY-gated via the existing thre
 
 ## Cross-references
 
-- Constitution I (Security First) routes subprocesses through [`internal/proc`](/internal/proc.md). HTTP lives in [`internal/changelog`](/internal/changelog.md), [`internal/versions`](/internal/versions.md), and the [telemetry module](/telemetry/sender.md). `TestCmdShllNoNetHTTP` guards the command package.
-- Constitution II (No Database, No State) in [constitution 1.4.0](../../../fab/project/constitution.md) makes one exception for the shared telemetry install ID and opt-out in `$HOME/.config/shll/telemetry.json` and send state under `$XDG_STATE_HOME/shll/telemetry/`. Telemetry status and controls expose this state. Other command behavior continues to derive its inputs at invocation time.
+- Constitution I (Security First) routes subprocesses through `internal/proc`. HTTP lives in `internal/changelog`, `internal/versions`, and `telemetry/upload`. `TestCmdShllNoNetHTTP` guards the command package. See [process execution](/internal/proc.md), [changelog](/internal/changelog.md), [versions](/internal/versions.md), and [telemetry](/telemetry/sender.md).
+- Constitution II (No Database, No State) carves out the shared install ID and opt-out in `$HOME/.config/shll/telemetry.json` and the recorded uses and send markers under `$XDG_STATE_HOME/shll/telemetry/`. The telemetry command shows, changes, and uploads this state. The recorder starts a detached `shll telemetry flush` child with explicit arguments, silent I/O, and a deadline owned by the child. Other command behavior derives its inputs at invocation time. See [constitution 1.5.0](../../../fab/project/constitution.md).
 - Constitution III (Wrap, Don't Reinvent) and IV (Composition, Not Replacement) require shll to delegate brew and per-tool operations to the respective CLIs.
 - Constitution V (Graceful Degradation) → uninstalled tools never produce errors; missing tools are skipped silently. Eval-safety drives `shell-init`'s comment-separator exception (see [cli/shell-init](/cli/shell-init.md#the-deliberate-exception--do-not-unify-onto-the--header)).
 - Constitution VII (Minimal Surface Area) applies to the 13 user-facing subcommands. See the [per-subcommand justification](#constitution-vii-justification-per-subcommand).

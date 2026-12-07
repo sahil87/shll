@@ -258,20 +258,23 @@ shll telemetry status           # is it on, the install ID, and the exact body e
 shll telemetry status --json    # the same as one JSON object
 shll telemetry disable          # off for every shll tool on this machine; forgets the install ID
 shll telemetry enable           # back on; a new ID is made when the next ping is due
+shll telemetry flush            # send what the tools recorded today (they start this themselves)
 ```
 
-Every tool in the toolkit sends one small ping on a UTC day it is used: its name and version, the machine's operating system and CPU type, how it was installed, and a random ID shared by the tools on that machine. HexoKit also sends the kinds of client connected to it. No names, paths, commands or content are sent, and no time finer than the day. The numbers are public at [telemetry.hexokit.com](https://telemetry.hexokit.com), which also says what is stored and for how long.
+On a UTC day a tool in the toolkit is used, one small ping is sent for it: its name and version, the machine's operating system and CPU type, how it was installed, and a random ID shared by the tools on that machine. HexoKit also sends the kinds of client connected to it. No names, paths, commands or content are sent, and no time finer than the day. The numbers are public at [telemetry.hexokit.com](https://telemetry.hexokit.com), which also says what is stored and for how long.
 
-Nothing is sent:
+The command-line tools make no network request. A tool records its use in a small file under `~/.local/state/shll/telemetry/` and starts `shll telemetry flush` in the background, which sends the ping; the HexoKit daemon sends recorded uses too. So a tool waits for nothing at exit and carries no network code. A tool on a machine that has neither shll nor a running HexoKit daemon is not counted, and a use that could not be sent on its own UTC day is dropped.
+
+Nothing is recorded or sent:
 
 - from a development build (a version that is not `x.y.z`), or when `CI` is set;
 - when `DO_NOT_TRACK` is set to anything but `0`, or after `shll telemetry disable`;
-- for housekeeping runs that are not use: `shell-init`, completion, `--version`, `--help`, `help-dump`, and a tool's `update` (except `shll update`, which is the command you typed);
+- for housekeeping runs that are not use: `shell-init`, completion, `--version`, `--help`, `help-dump`, `skill`, and a tool's `update` (except `shll update`, which is the command you typed);
 - until 24 hours after the one-time notice. The first tool to run in a terminal prints it to stderr; HexoKit shows it in its UI.
 
-The opt-out and the ID are in `~/.config/shll/telemetry.json`, a file you can also edit by hand (`{"disabled": true}`). A tool waits at most 300 ms at exit for its ping and otherwise behaves the same whether or not it went out.
+The opt-out and the ID are in `~/.config/shll/telemetry.json`, a file you can also edit by hand (`{"disabled": true}`).
 
-The payload and the collector's answers are fixed by [the contract](src/telemetry/contract-v1.md). The sending code is the Go module in [`src/telemetry`](src/telemetry/), which every tool imports, so the rules exist once.
+The payload and the collector's answers are fixed by [the contract](src/telemetry/contract-v1.md). The code is the Go module in [`src/telemetry`](src/telemetry/), which every tool imports, so the rules exist once.
 
 ### `shll setup agent` — wire agent harnesses
 
@@ -303,7 +306,7 @@ shll has no database and no special knowledge of the tools it wraps, and it keep
 | `shll doctor` | probes `<tool> --version` + reads your rc file, reports install + wiring health |
 | `shll standards` | prints build-time-embedded copies of the canonical `docs/site/` standards (no subprocess, no network) |
 | `shll skill <tool>` | passes through the tool's own `<tool> skill` output byte-for-byte (`shll skill shll` serves an embedded copy) |
-| `shll telemetry` | reads and writes `~/.config/shll/telemetry.json`; `status` also probes `<tool> --version` per tool (no network) |
+| `shll telemetry` | reads and writes `~/.config/shll/telemetry.json`; `status` also probes `<tool> --version` per tool (no network); `flush` posts the recorded uses to the collector |
 | `shll setup agent` | places the `shll-toolkit` skill at the global skill paths (`~/.claude/skills/` only when `claude` is on PATH), then delegates `hexokit agent setup` for HexoKit's hooks |
 
 Per Constitution Principle IV (Composition, Not Replacement): `hop update`, `wt shell-init`, etc. continue to work standalone. shll's only job is to fan-out, collect output, and degrade gracefully when a tool is missing.
@@ -319,7 +322,7 @@ Per Constitution Principle IV (Composition, Not Replacement): `hop update`, `wt 
 - [docs/site/standards/update.md](docs/site/standards/update.md) — producer standard for the in-place `update` subcommand (`--skip-brew-update` probe, exit-code semantics, brew-handling safety, naming/release alignment)
 - [docs/site/standards/version.md](docs/site/standards/version.md) — producer standard for the `--version` surface shll probes (2s budget, first-non-empty-line token, binary-name-equals-tool install probe)
 - [docs/site/standards/shell-init.md](docs/site/standards/shell-init.md) — producer standard for the eval-safe `shell-init` output shll concatenates (stdout-only shell source, diagnostics to stderr, fail-non-zero)
-- [src/telemetry/contract-v1.md](src/telemetry/contract-v1.md) — the telemetry payload contract: every field a ping carries and how a tool reacts to each answer
+- [src/telemetry/contract-v1.md](src/telemetry/contract-v1.md) — the telemetry payload contract: every field a ping carries and how the sender reacts to each answer
 - `shll --help` — full subcommand listing
 - **Command reference at [hexokit.com/shll/commands](https://hexokit.com/shll/commands/)** — a browsable, always-current command tree. [hexokit.com](https://hexokit.com) pulls shll's CLI help tree daily as a machine-readable `help/shll.json` and renders it at that page. The export is produced by a hidden `help-dump` subcommand (internal build tooling, not a user command).
 - Per-tool repos for the wrapped CLIs:

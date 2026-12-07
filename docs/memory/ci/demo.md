@@ -11,7 +11,7 @@ description: "`just demo` produces text PR evidence from committed command lists
 `just demo <name> [--before [<ref>]]` delegates to `scripts/demo.sh`. It requires `just`, Bash, `git`, and `go`. Each `docs/demos/<name>.demo` file supplies one shell command per line. The runner skips blank lines and lines whose first non-whitespace character is `#`.
 
 - `just demo standards` runs the standards list, excerpts the `pr-evidence` document and its Conformance section, and records an unknown-name error.
-- `just demo telemetry` shows fresh status, disables telemetry and reads the config, enables it, and exercises `DO_NOT_TRACK`, JSON status, help, and an unknown verb.
+- `just demo telemetry` shows fresh status, disables telemetry and reads the config, enables it, and exercises `DO_NOT_TRACK`, JSON status, help, an unknown verb, and `shll telemetry flush`.
 
 The runner accepts one name matching `^[A-Za-z0-9][A-Za-z0-9._-]*$` and an optional `--before` with at most one ref. A ref starting with `-` is a usage error. Usage errors exit `2` with a diagnostic and `Usage: just demo <name> [--before [<ref>]]` on stderr and empty stdout. An unknown name also prints `Available demos:` with the names of the `.demo` files in `docs/demos/`.
 
@@ -25,7 +25,7 @@ After builds the working tree. Before runs the same command list against a separ
 
 The runner creates `shll-demo.XXXXXXXX` scratch space under `${TMPDIR:-/tmp}`. Before checks out the selected commit in a temporary detached worktree under `base/` with checkout hooks disabled. An exit trap force-removes the temporary worktree and deletes scratch. Signal traps exit with `130`, `143`, and `129` for INT, TERM, and HUP respectively and run the same cleanup.
 
-Each pass runs `go build -ldflags "-X main.version=<version>" -o <rig>/bin/shll ./cmd/shll` from that tree's `src/`. The version comes from `git describe --tags --match 'v*' --always` with `dev` as the fallback. `TEST_TELEMETRY_DIR` points into scratch. Builds reuse the caller's Go build and module caches.
+Each pass runs `go build -ldflags "-X main.version=<version>" -o <rig>/bin/shll ./cmd/shll` from that tree's `src/`. `scripts/demo.sh` stamps the version with `git describe --tags --match 'v*' --always` and falls back to `dev`. `TEST_TELEMETRY_DIR` points into scratch. Builds reuse the caller's Go build and module caches.
 
 ## Command isolation
 

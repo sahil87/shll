@@ -51,7 +51,7 @@ Intra-family relative links (principles ↔ help-dump ↔ readme-extraction ↔ 
 
 ## The principles standard
 
-Principle 6 sets the statelessness rule. Its shll enforcement clause reserves one carve-out for the sender's install ID, opt-out, and send markers. These files control telemetry, and other command behavior derives its inputs at invocation time. This matches Constitution 1.4.0, Principle II. See [the sender's files](/telemetry/sender.md#config-state-and-locking).
+Principle 6 sets the statelessness rule. Its shll enforcement clause reserves one carve-out for the install ID, opt-out, recorded uses, and send markers. Other command behavior derives its inputs at invocation time. This matches Constitution 1.5.0, Principle II. See [telemetry files](/telemetry/sender.md#config-state-and-locking).
 
 ## The `help-dump` standard defines the optional `aliases` field
 
@@ -236,7 +236,7 @@ The page follows the house register (single `#` H1 `Standard: install-compositio
 - **Env is deployment bootstrap only (MUST)**: env forms exist only for keys needed at/before process start, per-deployment (e.g. hexokit's `RK_PORT`/`RK_HOST`); env is never an override channel for preference keys (the page names hexokit's RK_AUTO_NAME misstep as the banned failure mode).
 - **State is not config (MAY, bounded)**: XDG-honoring state dirs (`$XDG_STATE_HOME/<tool-name>/`) are allowed only for droppable, never-authoritative files — the asymmetry is deliberate (an env mismatch on a droppable cache cannot fork behavior).
 - **The fab-kit exception**: `~/.fab-kit/` is the documented, closed exception (config co-located with its version cache, per fab-kit's own decision record). New tools get no exception.
-- **Conformance receipts** list `hop` as the reference implementation, `idea` and shll as conforming, and `hexokit` as adopting the standard. `wt` and `tu` fall under the rule when they gain a config file. shll's receipt covers the fixed `$HOME/.config/shll/telemetry.json` and its path test, with separately located XDG send state. The page documents `DO_NOT_TRACK` and `CI` as shll's departure from the environment rule. Both can only suppress telemetry. See [shll's config-home conformance](/cli/standards-conformance.md#the-config-home-standard).
+- **Conformance receipts** list `hop` as the reference implementation, `idea` and shll as conforming, and `hexokit` as adopting the standard. `wt` and `tu` fall under the rule when they gain a config file. shll's receipt covers the fixed `$HOME/.config/shll/telemetry.json` and its path test, with droppable recorded uses and send markers under `$XDG_STATE_HOME/shll/telemetry/`. The documented environment exception lets `DO_NOT_TRACK` and `CI` suppress recording and sending. See [shll's config-home conformance](/cli/standards-conformance.md#the-config-home-standard).
 
 The page follows the house register (single `#` H1 `Standard: config-home`, implements-principle line, MUST/SHOULD sections, closing `## Verifying conformance` checklist).
 

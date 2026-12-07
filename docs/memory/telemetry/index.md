@@ -11,4 +11,4 @@ description: "Shared usage telemetry sender, payload contract, and local sending
 
 | File | Description |
 |------|-------------|
-| [sender](sender.md) | Shared Go telemetry sender. Covers the public API, send eligibility and timing, notice and opt-out, state files and locking, the pinned payload contract, and test isolation. |
+| [sender](sender.md) | Shared Go telemetry recorder and uploader. Covers CLI and daemon APIs, pending state, eligibility and locking, response handling, the payload contract, and test isolation. |

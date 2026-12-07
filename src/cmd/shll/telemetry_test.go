@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/sahil87/shll/internal/proc"
 	"github.com/sahil87/shll/src/telemetry"
@@ -204,6 +205,9 @@ func TestStartTelemetry_CountsUseOnly(t *testing.T) {
 		{[]string{"version"}, 0},
 		{[]string{"--version"}, 0},
 		{[]string{"-v"}, 0},
+		{[]string{"skill"}, 0},
+		{[]string{"skill", "wt"}, 0},
+		{[]string{"telemetry", "flush"}, 0},
 		{[]string{"update", "--", "-v"}, 1},
 		{[]string{"help-dump"}, 0},
 		{[]string{"telemetry", "status"}, 0},
@@ -235,5 +239,77 @@ func TestStartTelemetry_DevBuildSendsNothing(t *testing.T) {
 func TestTelemetry_RootHelpListsIt(t *testing.T) {
 	if !strings.Contains(rootLong, "shll telemetry") {
 		t.Error("rootLong must list shll telemetry")
+	}
+}
+
+// recordUse writes the file a tool leaves behind after a counted run, as if
+// the uploader it started had not run yet.
+func recordUse(t *testing.T, tool, version string) {
+	t.Helper()
+	dir, err := telemetry.StateDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	day := time.Now().UTC().Format("2006-01-02")
+	body := `{"pending":{"day":"` + day + `","version":"` + version + `","channel":"other"}}`
+	if err := os.WriteFile(filepath.Join(dir, tool+".json"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTelemetryFlush_SendsWhatTheToolsRecorded(t *testing.T) {
+	pings := telemetryRig(t, allInstalled())
+
+	var stdout bytes.Buffer
+	if err := runTelemetryFlush(context.Background(), &stdout); err != nil {
+		t.Fatalf("flush err = %v", err)
+	}
+	if got := stdout.String(); got != "Nothing recorded today is waiting to be sent.\n" || pings.Load() != 0 {
+		t.Errorf("flush with nothing recorded printed %q and sent %d pings", got, pings.Load())
+	}
+
+	recordUse(t, "wt", "0.1.9")
+	recordUse(t, "hop", "0.2.9")
+	if out := telemetryStatusText(t); !strings.Contains(out, "not sent yet") {
+		t.Errorf("status does not show the recorded uses:\n%s", out)
+	}
+
+	stdout.Reset()
+	if err := runTelemetryFlush(context.Background(), &stdout); err != nil {
+		t.Fatalf("flush err = %v", err)
+	}
+	if got := stdout.String(); got != "wt: sent\nhop: sent\n" {
+		t.Errorf("flush printed %q", got)
+	}
+	if pings.Load() != 2 {
+		t.Errorf("flush sent %d pings, want 2", pings.Load())
+	}
+	if out := telemetryStatusText(t); strings.Contains(out, "not sent yet") {
+		t.Errorf("status still shows recorded uses after the flush:\n%s", out)
+	}
+
+	// The switches that stop a tool stop the uploader as well.
+	recordUse(t, "idea", "0.1.5")
+	t.Setenv("DO_NOT_TRACK", "1")
+	stdout.Reset()
+	_ = runTelemetryFlush(context.Background(), &stdout)
+	if got := stdout.String(); got != "idea: not sent — DO_NOT_TRACK is set\n" || pings.Load() != 2 {
+		t.Errorf("flush under DO_NOT_TRACK printed %q and has sent %d pings", got, pings.Load())
+	}
+}
+
+// `shll telemetry flush` is what the tools start in the background, so it
+// must never record a use and start itself again.
+func TestTelemetryFlush_IsNotAUseOfShll(t *testing.T) {
+	pings := telemetryRig(t, allInstalled())
+	startTelemetry([]string{"telemetry", "flush"}).Wait()
+	if pings.Load() != 0 {
+		t.Errorf("shll telemetry flush counted as use: %d pings", pings.Load())
+	}
+	if got := telemetry.UploaderCommand(); got != "shll telemetry flush" {
+		t.Errorf("the tools start %q, but the command here is `shll telemetry flush`", got)
 	}
 }

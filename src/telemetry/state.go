@@ -2,7 +2,6 @@ package telemetry
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/sahil87/shll/src/telemetry/internal/hook"
 )
 
 const (
@@ -45,6 +46,20 @@ type toolState struct {
 	Attempt   string   `json:"attempt,omitempty"`    // RFC 3339 start of a request with no answer yet
 	AttemptID string   `json:"attempt_id,omitempty"` // identifies the run that reserved the attempt
 	Retired   string   `json:"retired,omitempty"`    // release the collector answered 410 to
+	// Pending is a use a command-line tool recorded and the uploader has not
+	// been answered for yet.
+	Pending *pendingUse `json:"pending,omitempty"`
+}
+
+// pendingUse is what a tool writes instead of sending. It holds nothing the
+// ping would not: the version and the install channel of the tool that ran,
+// and the UTC day, which is never sent and only decides whether the use is
+// still today's.
+type pendingUse struct {
+	Day     string `json:"day"`
+	Version string `json:"version"`
+	Channel string `json:"channel"`
+	Kicked  string `json:"kicked,omitempty"` // RFC 3339 time the uploader was last started for it
 }
 
 type noticeState struct {
@@ -133,14 +148,14 @@ func hasOptOutMarker(path string) (bool, error) {
 	return err == nil, err
 }
 
+// newInstallID asks the uploading side for a random ID. Only an upload needs
+// one, and keeping the random source out of this package keeps it out of
+// every tool's binary.
 func newInstallID() (string, error) {
-	var id [16]byte
-	if _, err := rand.Read(id[:]); err != nil {
-		return "", err
+	if hook.NewID == nil {
+		return "", errors.New("no source of random IDs: the upload package is not linked")
 	}
-	id[6] = (id[6] & 0x0f) | 0x40
-	id[8] = (id[8] & 0x3f) | 0x80
-	return fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:]), nil
+	return hook.NewID()
 }
 
 // readToolState returns the zero state for a missing or unreadable file.

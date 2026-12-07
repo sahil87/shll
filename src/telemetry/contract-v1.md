@@ -5,8 +5,10 @@
 > the sender to this file. The collector is built and tested against its own copy. The two must match:
 > change both in one piece of work.
 
-**Request.** `POST https://telemetry.shll.ai/v1/ping`, body is JSON, at most 2048 bytes. Each shll tool
-sends its own ping. The example is HexoKit's; other tools send the same fields without `clients`.
+**Request.** `POST https://telemetry.shll.ai/v1/ping`, body is JSON, at most 2048 bytes. One ping is sent
+per tool. The HexoKit daemon sends its own. A command-line tool makes no request: it records its use in a
+local file, and `shll` or the HexoKit daemon sends the ping for it. The example is HexoKit's; the other
+tools' pings carry the same fields without `clients`.
 
 ```json
 {
@@ -48,10 +50,10 @@ tool that knows a bucket the collector doesn't still gets counted, and no free t
 **The day is stamped by the collector**: the UTC date at receipt. The client sends no date or time.
 
 **Repeats are fine.** Several pings for the same `(day, tool, install_id)` update that one row (last
-write wins for `version`/`os`/`arch`/`channel`) and union the client kinds. The intended behaviour: a CLI
-pings on its first invocation of a UTC day; the HexoKit daemon pings at the first client connect of a UTC
-day, and again only when a client kind appears that it hasn't reported that day, each carrying the
-cumulative set.
+write wins for `version`/`os`/`arch`/`channel`) and union the client kinds. The intended behaviour: a ping
+is sent for a CLI after its first invocation of a UTC day; the HexoKit daemon pings at the first client
+connect of a UTC day, and again only when a client kind appears that it hasn't reported that day, each
+carrying the cumulative set. A use that could not be sent on its own UTC day is dropped, never sent late.
 
 **Responses.**
 
@@ -66,7 +68,7 @@ cumulative set.
 | 5xx | collector fault | try again at the next natural trigger |
 
 The collector sends **no CORS headers** and answers `OPTIONS` with 405: this endpoint is called by
-daemons, and browsers must not be able to post to it. `GET /` returns a short plain-text description
-(add a link to the hexokit.com telemetry page once that page exists; never link this private repo);
-`GET /health` returns `200 ok`.
+`shll` and the HexoKit daemon, and browsers must not be able to post to it. `GET /` returns a short
+plain-text description; `GET /health` returns `200 ok`. The public numbers and the statement of what is
+stored are at https://telemetry.hexokit.com.
 

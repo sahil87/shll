@@ -166,7 +166,7 @@ func TestConcurrentFirstReservations(t *testing.T) {
 		go func(j *job) {
 			defer group.Done()
 			<-start
-			j.run(ctx)
+			j.run(ctx, testPost)
 		}(j)
 	}
 	close(start)
@@ -226,7 +226,7 @@ func TestConcurrentToolsDeliverNoticeOnce(t *testing.T) {
 	if _, ok := NoticeShownAt(); ok {
 		t.Error("notice marker became readable before delivery")
 	}
-	r.start("hop", "1.2.3", nil).Wait()
+	Start("hop", "1.2.3", nil).Wait()
 	release()
 	await(t, done)
 	if shown, ok := NoticeShownAt(); !ok || !shown.Equal(r.now) {

@@ -13,13 +13,16 @@ import (
 
 	"github.com/sahil87/shll/internal/proc"
 	"github.com/sahil87/shll/src/telemetry"
+	"github.com/sahil87/shll/src/telemetry/upload"
 )
 
 // telemetryTool is the name shll reports itself under.
 const telemetryTool = "shll"
 
-// telemetryVerb is the subcommand that shows and changes telemetry. Running it
-// is not use of shll, so it never sends a ping of its own.
+// telemetryVerb is the subcommand that shows, changes and uploads telemetry.
+// Running it is not use of shll, so it never records a use of its own. That
+// also keeps `shll telemetry flush`, which the tools start, from starting
+// itself again.
 const telemetryVerb = "telemetry"
 
 // updateVerb is shll's own update command. The shared sender treats `update`
@@ -29,18 +32,25 @@ const updateVerb = "update"
 
 const telemetryLong = `Show or change the anonymous usage telemetry of every tool in the toolkit.
 
-Each tool sends one small ping on a UTC day it is used: its name and version,
-this machine's operating system and CPU type, how it was installed, and a
-random ID shared by the tools on this machine. HexoKit also sends the kinds of
-client connected to it. The numbers are public at ` + telemetry.Dashboard + `.
+On a UTC day a tool is used, one small ping is sent for it: its name and
+version, this machine's operating system and CPU type, how it was installed,
+and a random ID shared by the tools on this machine. HexoKit also sends the
+kinds of client connected to it. The numbers are public at ` + telemetry.Dashboard + `.
 
-Nothing is sent from development builds, when CI or DO_NOT_TRACK is set, or
-until 24 hours after the one-time notice has been shown on this machine.
+A command-line tool does not talk to the network. It records the use in a
+small file under ~/.local/state/shll/telemetry and starts
+` + "`shll telemetry flush`" + ` in the background, which sends it. The HexoKit
+daemon sends recorded uses too. A tool on a machine with neither is not
+counted.
+
+Nothing is recorded or sent from development builds, when CI or DO_NOT_TRACK
+is set, or until 24 hours after the one-time notice has been shown on this
+machine.
 
 The opt-out and the ID live in ~/.config/shll/telemetry.json, which every tool
 reads. Setting DO_NOT_TRACK=1 turns sending off without this command.`
 
-// startTelemetry begins shll's ping for the day when args is a use of shll.
+// startTelemetry records shll's use for the day when args is a use of shll.
 func startTelemetry(args []string) *telemetry.Run {
 	if len(args) > 0 {
 		switch args[0] {
@@ -69,7 +79,8 @@ func newTelemetryCmd() *cobra.Command {
 		Example: `  shll telemetry status
   shll telemetry status --json
   shll telemetry disable
-  shll telemetry enable`,
+  shll telemetry enable
+  shll telemetry flush`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
@@ -100,8 +111,65 @@ and creates nothing.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runTelemetryDisable(cmd.OutOrStdout())
 		},
+	}, &cobra.Command{
+		Use:   "flush",
+		Short: "send the uses the tools recorded today (the tools start this in the background)",
+		Long: `Send one ping for every tool that recorded a use today and has not been
+answered yet, and print what happened to each.
+
+The tools start this command themselves, in the background, right after they
+record a use, so there is normally no reason to run it by hand. It sends
+nothing that the tools' own rules would not: development builds, CI,
+DO_NOT_TRACK, the opt-out and the 24 hours after the notice all still apply. A
+use recorded on an earlier day is dropped, not sent late.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return runTelemetryFlush(cmd.Context(), cmd.OutOrStdout())
+		},
 	})
 	return cmd
+}
+
+// flushTimeout bounds one `shll telemetry flush` run: a request has its own
+// 5 s limit in the sender, and there are at most eight tools.
+const flushTimeout = 45 * time.Second
+
+// runTelemetryFlush uploads the recorded uses and prints one line per tool.
+// It exits 0 whatever the collector answered: its usual caller is a tool that
+// started it in the background and reads neither its output nor its status,
+// and an unanswered ping is retried by the sender's own rules.
+func runTelemetryFlush(ctx context.Context, stdout io.Writer) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(ctx, flushTimeout)
+	defer cancel()
+	flushed := upload.Flush(ctx)
+	if len(flushed) == 0 {
+		fmt.Fprintln(stdout, "Nothing recorded today is waiting to be sent.")
+		return nil
+	}
+	for _, f := range flushed {
+		fmt.Fprintf(stdout, "%s: %s\n", f.Tool, flushOutcome(f))
+	}
+	return nil
+}
+
+func flushOutcome(f telemetry.Flushed) string {
+	switch f.Outcome {
+	case telemetry.Sent:
+		return "sent"
+	case telemetry.Rejected:
+		return "the collector did not accept it; it is not retried today"
+	case telemetry.Retired:
+		return "the collector asked this version to stop"
+	case telemetry.Failed:
+		return "no answer from the collector; it is tried again later"
+	}
+	if f.Reason == telemetry.ReasonNone {
+		return "not sent"
+	}
+	return "not sent — " + string(f.Reason)
 }
 
 func runTelemetryEnable(stdout, stderr io.Writer) error {
@@ -144,6 +212,7 @@ type telemetryToolStatus struct {
 	Sends     bool            `json:"sends"`
 	Reason    string          `json:"reason,omitempty"`
 	LastSent  string          `json:"last_sent_day,omitempty"`
+	Recorded  string          `json:"recorded_day,omitempty"`
 	Payload   json.RawMessage `json:"payload,omitempty"`
 }
 
@@ -229,6 +298,7 @@ func toolTelemetryStatus(report telemetry.Report) telemetryToolStatus {
 		Sends:     report.Off == telemetry.ReasonNone,
 		Reason:    string(report.Off),
 		LastSent:  report.LastDay,
+		Recorded:  report.RecordedDay,
 		Payload:   json.RawMessage(report.Body),
 	}
 }
@@ -265,6 +335,9 @@ func writeTelemetryStatus(stdout io.Writer, status telemetryStatus) {
 		if last == "" {
 			last = "never"
 		}
+		if tool.Recorded != "" {
+			last += " (use recorded " + tool.Recorded + ", not sent yet)"
+		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", tool.Name, version, sends, last)
 	}
 	_ = w.Flush()
@@ -279,7 +352,7 @@ func writeTelemetryStatus(stdout io.Writer, status telemetryStatus) {
 		return
 	}
 	fmt.Fprintln(stdout)
-	fmt.Fprintln(stdout, "The request body each tool sends, at most once per UTC day:")
+	fmt.Fprintln(stdout, "The request body sent for each tool, at most once per UTC day:")
 	for _, tool := range payloads {
 		fmt.Fprintf(stdout, "  %s\n", tool.Payload)
 	}
