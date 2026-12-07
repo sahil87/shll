@@ -581,7 +581,12 @@ func TestTheUploaderIsStartedInTheBackground(t *testing.T) {
 	hook.Kick = nil
 	bin := t.TempDir()
 	out := filepath.Join(t.TempDir(), "argv")
-	script := "#!/bin/sh\n/bin/sleep 0.3\nprintf '%s ' \"$@\" > " + out + "\n"
+	// A stand-in for shll: asked to detach, it starts the upload as a
+	// process of its own and returns; the upload takes a moment and then
+	// leaves its arguments behind.
+	script := "#!/bin/sh\n" +
+		"case \"$*\" in *--detach) /bin/sh -c '\"$0\" telemetry flush &' \"$0\"; exit 0;; esac\n" +
+		"/bin/sleep 0.3\nprintf '%s ' \"$@\" > " + out + "\n"
 	if err := os.WriteFile(filepath.Join(bin, "shll"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -614,6 +619,37 @@ func TestTheUploaderIsStartedInTheBackground(t *testing.T) {
 	Start("hop", "0.2.8", nil).Wait()
 	if r.state("hop").Pending == nil {
 		t.Error("the use was not recorded when no uploader is installed")
+	}
+}
+
+// An shll released before --detach refuses the flag. The tool then starts the
+// upload itself, as it did before.
+func TestAnUploaderThatCannotDetachIsStartedDirectly(t *testing.T) {
+	newRig(t)
+	hook.Kick = nil
+	bin := t.TempDir()
+	out := filepath.Join(t.TempDir(), "argv")
+	script := "#!/bin/sh\n" +
+		"case \"$*\" in *--detach) echo 'unknown flag: --detach' >&2; exit 2;; esac\n" +
+		"printf '%s ' \"$@\" > " + out + "\n"
+	if err := os.WriteFile(filepath.Join(bin, "shll"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+
+	Start("wt", "0.1.8", []string{"list"}).Wait()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if data, err := os.ReadFile(out); err == nil && len(data) > 0 {
+			if got := strings.TrimSpace(string(data)); got != "telemetry flush" {
+				t.Errorf("the uploader was started with %q", got)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the uploader was never started")
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 

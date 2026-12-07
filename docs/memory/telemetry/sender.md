@@ -38,7 +38,7 @@ Command-line tools record one pending use per tool and UTC day. `shll telemetry 
 
 `record` rereads config and tool state under both locks. It skips a plan for a different UTC day or an answered day. The 15-minute launch hold is per tool and UTC day across versions. The locked clock reading governs the hold and stamps `kicked` when a run starts the uploader. A timestamp less than 15 minutes ahead also holds after clock rollback. During either the launch hold or the request retry hold, a run can record use or update version and channel while preserving that day's `kicked` timestamp.
 
-`spawn_unix.go` uses `Setsid` so the child outlives the tool and avoids its Ctrl-C. `spawn_other.go` starts the background child on other platforms. Both look up `shll` on `PATH`, pass `telemetry` and `flush` as arguments, use the null device for I/O, and reap the child in a goroutine. A missing uploader is silent.
+`spawn.go` looks up `shll` on `PATH` and runs `shll telemetry flush --detach`, waiting up to 250 ms for it to return. shll starts the upload as a process of its own (`proc.StartDetached`, `Setsid` on unix) and exits, so the tool has no child left to collect; a tool that replaces itself with another program right afterwards leaves nothing in the process table. A non-zero exit means the uploader predates `--detach`: the tool then starts `shll telemetry flush` itself in its own session (`spawn_unix.go`), with the null device for I/O, and reaps it in a goroutine. A missing uploader is silent. The process test binary stands in for shll only when started under the name `shll`.
 
 ## Upload and response handling
 

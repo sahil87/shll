@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -111,23 +112,52 @@ and creates nothing.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runTelemetryDisable(cmd.OutOrStdout())
 		},
-	}, &cobra.Command{
+	})
+	flush := &cobra.Command{
 		Use:   "flush",
 		Short: "send the uses the tools recorded today (the tools start this in the background)",
 		Long: `Send one ping for every tool that recorded a use today and has not been
 answered yet, and print what happened to each.
 
-The tools start this command themselves, in the background, right after they
+The tools start this command themselves, with --detach, right after they
 record a use, so there is normally no reason to run it by hand. It sends
 nothing that the tools' own rules would not: development builds, CI,
 DO_NOT_TRACK, the opt-out and the 24 hours after the notice all still apply. A
 use recorded on an earlier day is dropped, not sent late.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if detach, _ := cmd.Flags().GetBool(detachFlag); detach {
+				return runTelemetryFlushDetached()
+			}
 			return runTelemetryFlush(cmd.Context(), cmd.OutOrStdout())
 		},
-	})
+	}
+	flush.Flags().Bool(detachFlag, false, "start the upload in the background and return at once (what the tools pass)")
+	cmd.AddCommand(flush)
 	return cmd
+}
+
+// detachFlag is the `flush` flag the tools pass. With it shll starts the
+// upload as a process of its own and returns, so the tool that asked has
+// nothing left to collect.
+const detachFlag = "detach"
+
+// selfExecutable locates the running shll. A package-level seam: a test must
+// not start its own test binary as if it were shll.
+var selfExecutable = os.Executable
+
+// runTelemetryFlushDetached starts `shll telemetry flush` detached, from this
+// same binary, and returns without waiting for it. A failure to start is an
+// error, so the caller can fall back to starting the upload itself.
+func runTelemetryFlushDetached() error {
+	self, err := selfExecutable()
+	if err != nil {
+		return fmt.Errorf("could not locate shll to start the upload: %w", err)
+	}
+	if err := proc.StartDetached(self, telemetryVerb, "flush"); err != nil {
+		return fmt.Errorf("could not start the upload in the background: %w", err)
+	}
+	return nil
 }
 
 // flushTimeout bounds one `shll telemetry flush` run: a request has its own

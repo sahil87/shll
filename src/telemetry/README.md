@@ -38,7 +38,8 @@ file and fails when the code and the contract disagree.
 | How often | At most one ping per tool per UTC day. HexoKit sends again that day only for a client kind it has not reported. |
 | What counts | Not `shell-init`, completion, `--version`, a leading `-v`, `--help`, `help-dump`, `skill` or `update` (`Housekeeping`). |
 | Who sends | The tool records; `shll telemetry flush`, started by the tool in the background, sends. The HexoKit daemon sends recorded uses too. A tool on a machine with neither, or with an shll too old to know `flush`, is not counted. |
-| Never in the way | A tool makes no request and waits for nothing. The uploader is started at most once per tool per day, and again only after 15 minutes when a use is still unsent. |
+| Never in the way | A tool makes no request and does not wait for the upload. The uploader is started at most once per tool per day, and again only after 15 minutes when a use is still unsent. |
+| Nothing left behind | The tool runs `shll telemetry flush --detach` and waits the few milliseconds that takes: shll starts the upload as a process of its own and returns, so the tool has no child left to collect. That matters for a tool that replaces itself with another program straight away (`gig` starting an agent). An shll that predates `--detach` refuses it, and the tool then starts the upload itself as before. |
 | Never late | A use recorded on an earlier UTC day is dropped, because the collector stamps the day on receipt. |
 | Off | A development build (version not `x.y.z`), `CI` set, `DO_NOT_TRACK` set to anything but `0`, `"disabled": true` in the file, or a 410 for this version or a newer one. Each applies when the tool records and again when the uploader sends. |
 | Notice first | Nothing is recorded or sent until 24 hours after the notice was first shown on the machine. `Start` prints it once to stderr, only on a terminal; a tool with its own UI records it with `MarkNoticeShown`. |

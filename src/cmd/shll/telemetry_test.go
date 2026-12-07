@@ -313,3 +313,51 @@ func TestTelemetryFlush_IsNotAUseOfShll(t *testing.T) {
 		t.Errorf("the tools start %q, but the command here is `shll telemetry flush`", got)
 	}
 }
+
+// `shll telemetry flush --detach` is what the tools run: it starts the upload
+// as a process of its own and returns before that process has done anything.
+func TestTelemetryFlush_DetachStartsTheUploadAndReturns(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "argv")
+	fake := filepath.Join(t.TempDir(), "shll")
+	script := "#!/bin/sh\n/bin/sleep 0.3\nprintf '%s ' \"$@\" > " + out + "\n"
+	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	prev := selfExecutable
+	selfExecutable = func() (string, error) { return fake, nil }
+	t.Cleanup(func() { selfExecutable = prev })
+
+	began := time.Now()
+	if err := runTelemetryFlushDetached(); err != nil {
+		t.Fatalf("detach err = %v", err)
+	}
+	if waited := time.Since(began); waited > 150*time.Millisecond {
+		t.Errorf("--detach waited %v for the upload", waited)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if data, err := os.ReadFile(out); err == nil && len(data) > 0 {
+			if got := strings.TrimSpace(string(data)); got != "telemetry flush" {
+				t.Errorf("the upload was started with %q", got)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the upload was never started")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	// A shll that cannot start itself says so, and the tool falls back.
+	selfExecutable = func() (string, error) { return filepath.Join(t.TempDir(), "missing"), nil }
+	if err := runTelemetryFlushDetached(); err == nil {
+		t.Error("--detach reported success although nothing could be started")
+	}
+}
+
+func TestTelemetryFlush_HasTheDetachFlag(t *testing.T) {
+	cmd, _, err := newTelemetryCmd().Find([]string{"flush"})
+	if err != nil || cmd.Flags().Lookup(detachFlag) == nil {
+		t.Fatalf("`shll telemetry flush` has no --%s flag (find err %v)", detachFlag, err)
+	}
+}
