@@ -1598,3 +1598,18 @@ func TestInstall_ProgressSilentOnNonWritePaths(t *testing.T) {
 		}
 	})
 }
+
+// The post-install agent auto-run tears down hexokit's hooks before setting them up
+// again, both with --yes, when the installed hexokit has teardown (261211-m7y2).
+func TestInstall_AgentAutoRunTearsDownBeforeSetup(t *testing.T) {
+	f := teardownFake(hexokitHelpWithTeardown, 0, 0)
+	installFakeRunner(t, f)
+
+	var stdout, stderr bytes.Buffer
+	runPostInstallSetup(context.Background(), installWiredEnv(t), &stdout, &stderr, false, false, false)
+
+	want := []string{"agent --help", "agent teardown --yes", "agent setup --yes"}
+	if got := hexokitCalls(f); strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("hexokit calls = %q, want %q", got, want)
+	}
+}

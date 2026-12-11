@@ -827,3 +827,242 @@ func TestAgentSkillDescription_HexokitTokens(t *testing.T) {
 		t.Errorf("description must not route agents to the legacy `shll skill run-kit`, got: %s", desc)
 	}
 }
+
+// --- hexokit agent teardown before setup (261211-m7y2) -----------------------
+
+// hexokitHelpWithTeardown and hexokitHelpWithoutTeardown are `hexokit agent --help`
+// listings with and without the teardown subcommand (the latter as v3.34.0 prints it).
+const (
+	hexokitHelpWithTeardown    = "Available Commands:\n  hook        Report an agent's lifecycle state\n  setup       Install agent-harness hooks\n  teardown    Remove every agent hook hexokit installed, old and new\n"
+	hexokitHelpWithoutTeardown = "Available Commands:\n  hook        Report an agent's lifecycle state\n  setup       Install agent-harness hooks\n"
+)
+
+// teardownFake answers the `hexokit agent --help` probe with help, and exits
+// teardown and setup with the given codes. Every other call succeeds.
+func teardownFake(help string, teardownCode, setupCode int) *fakeRunner {
+	return &fakeRunner{respond: func(req proc.Request) proc.Result {
+		if req.Name != hexokitToolName || len(req.Args) < 2 {
+			return proc.Result{}
+		}
+		switch req.Args[1] {
+		case "--help":
+			return proc.Result{Stdout: []byte(help)}
+		case "teardown":
+			return proc.Result{ExitCode: teardownCode}
+		case "setup":
+			return proc.Result{ExitCode: setupCode}
+		}
+		return proc.Result{}
+	}}
+}
+
+// hexokitCalls renders each recorded hexokit call as its space-joined args.
+func hexokitCalls(f *fakeRunner) []string {
+	var out []string
+	for _, c := range f.recordedCalls() {
+		if c.Name == hexokitToolName {
+			out = append(out, strings.Join(c.Args, " "))
+		}
+	}
+	return out
+}
+
+func TestAgentSetup_TeardownRunsBeforeSetup(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		yes  bool
+		want []string
+	}{
+		{"yes", true, []string{"agent --help", "agent teardown --yes", "agent setup --yes"}},
+		{"no yes", false, []string{"agent --help", "agent teardown", "agent setup"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env, _ := agentHomeEnv(t)
+			f := teardownFake(hexokitHelpWithTeardown, 0, 0)
+			installFakeRunner(t, f)
+
+			var stdout, stderr bytes.Buffer
+			if err := runAgentSetup(context.Background(), env, &stdout, &stderr, false, false, tc.yes); err != nil {
+				t.Fatalf("run err = %v", err)
+			}
+			if got := hexokitCalls(f); strings.Join(got, "|") != strings.Join(tc.want, "|") {
+				t.Errorf("hexokit calls = %q, want %q", got, tc.want)
+			}
+			if stderr.Len() != 0 {
+				t.Errorf("stderr = %q, want empty", stderr.String())
+			}
+		})
+	}
+}
+
+func TestAgentSetup_TeardownProbeUsesCapturedParentHelp(t *testing.T) {
+	env, _ := agentHomeEnv(t)
+	f := teardownFake(hexokitHelpWithTeardown, 0, 0)
+	installFakeRunner(t, f)
+
+	var stdout, stderr bytes.Buffer
+	if err := runAgentSetup(context.Background(), env, &stdout, &stderr, false, false, true); err != nil {
+		t.Fatalf("run err = %v", err)
+	}
+	calls := f.recordedCalls()
+	for _, c := range calls {
+		if c.Name == hexokitToolName && strings.Join(c.Args, " ") == "agent --help" {
+			if c.Transport != proc.TransportCapture {
+				t.Errorf("probe transport = %v, want TransportCapture", c.Transport)
+			}
+			return
+		}
+	}
+	t.Errorf("no `hexokit agent --help` probe recorded, calls: %+v", calls)
+}
+
+func TestAgentSetup_TeardownUnsupportedSkipsSilently(t *testing.T) {
+	env, _ := agentHomeEnv(t)
+	f := teardownFake(hexokitHelpWithoutTeardown, 0, 0)
+	installFakeRunner(t, f)
+
+	var stdout, stderr bytes.Buffer
+	if err := runAgentSetup(context.Background(), env, &stdout, &stderr, false, false, true); err != nil {
+		t.Fatalf("run err = %v", err)
+	}
+	want := []string{"agent --help", "agent setup --yes"}
+	if got := hexokitCalls(f); strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("hexokit calls = %q, want %q", got, want)
+	}
+	if stderr.Len() != 0 {
+		t.Errorf("stderr = %q, want empty (unsupported teardown is a silent skip)", stderr.String())
+	}
+}
+
+func TestAgentSetup_TeardownFailureWarnsAndSetupStillRuns(t *testing.T) {
+	env, home := agentHomeEnv(t)
+	forceClaudeGate(t, true)
+	f := teardownFake(hexokitHelpWithTeardown, 1, 0)
+	installFakeRunner(t, f)
+
+	var stdout, stderr bytes.Buffer
+	if err := runAgentSetup(context.Background(), env, &stdout, &stderr, false, false, true); err != nil {
+		t.Fatalf("a failed teardown must not fail the placement, err = %v", err)
+	}
+	for _, p := range skillPaths(home) {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("placement must succeed despite the teardown exit: %s missing (%v)", p, err)
+		}
+	}
+	if want := "hexokit agent teardown exited 1 (continuing)"; !strings.Contains(stderr.String(), want) {
+		t.Errorf("stderr = %q, want it to contain %q", stderr.String(), want)
+	}
+	if !invocationsContain(f.recordedCalls(), hexokitToolName, "agent", "setup", "--yes") {
+		t.Errorf("setup must run after a failed teardown, calls: %q", hexokitCalls(f))
+	}
+	if strings.Contains(stderr.String(), "hooks are NOT installed") {
+		t.Errorf("a failed teardown removed nothing, so no hooks-removed warning: %q", stderr.String())
+	}
+}
+
+func TestAgentSetup_SetupFailureAfterTeardownSaysHooksRemoved(t *testing.T) {
+	env, _ := agentHomeEnv(t)
+	f := teardownFake(hexokitHelpWithTeardown, 0, 1)
+	installFakeRunner(t, f)
+
+	var stdout, stderr bytes.Buffer
+	if err := runAgentSetup(context.Background(), env, &stdout, &stderr, false, false, true); err != nil {
+		t.Fatalf("a failed setup must not fail the placement, err = %v", err)
+	}
+	for _, want := range []string{"hexokit agent setup exited 1", "hooks are NOT installed", "shll setup agent"} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Errorf("stderr = %q, want it to contain %q", stderr.String(), want)
+		}
+	}
+	if strings.Contains(stderr.String(), "(continuing)") {
+		t.Errorf("the hooks-removed case replaces the plain (continuing) warning: %q", stderr.String())
+	}
+}
+
+func TestAgentSetup_SetupFailureWithoutTeardownKeepsPlainWarning(t *testing.T) {
+	env, _ := agentHomeEnv(t)
+	f := teardownFake(hexokitHelpWithoutTeardown, 0, 1)
+	installFakeRunner(t, f)
+
+	var stdout, stderr bytes.Buffer
+	if err := runAgentSetup(context.Background(), env, &stdout, &stderr, false, false, true); err != nil {
+		t.Fatalf("run err = %v", err)
+	}
+	if want := "hexokit agent setup exited 1 (continuing)"; !strings.Contains(stderr.String(), want) {
+		t.Errorf("stderr = %q, want it to contain %q", stderr.String(), want)
+	}
+	if strings.Contains(stderr.String(), "hooks are NOT installed") {
+		t.Errorf("no teardown ran, so no hooks-removed warning: %q", stderr.String())
+	}
+}
+
+func TestAgentSetup_UninstallNeverProbesOrTearsDown(t *testing.T) {
+	env, _ := agentHomeEnv(t)
+	f := teardownFake(hexokitHelpWithTeardown, 0, 0)
+	installFakeRunner(t, f)
+
+	var stdout, stderr bytes.Buffer
+	if err := runAgentSetup(context.Background(), env, &stdout, &stderr, false, true /*uninstall*/, true); err != nil {
+		t.Fatalf("run err = %v", err)
+	}
+	want := []string{"agent setup --uninstall --yes"}
+	if got := hexokitCalls(f); strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("hexokit calls = %q, want %q", got, want)
+	}
+}
+
+func TestAgentSetup_PrintNeverProbesOrTearsDown(t *testing.T) {
+	env, _ := agentHomeEnv(t)
+	f := teardownFake(hexokitHelpWithTeardown, 0, 0)
+	installFakeRunner(t, f)
+
+	var stdout, stderr bytes.Buffer
+	if err := runAgentSetup(context.Background(), env, &stdout, &stderr, true /*print*/, false, true); err != nil {
+		t.Fatalf("run err = %v", err)
+	}
+	if got := hexokitCalls(f); len(got) != 0 {
+		t.Errorf("--print must make no hexokit calls, got %q", got)
+	}
+}
+
+func TestAgentSetup_HexokitAbsentSkipsProbeAndSetupSilently(t *testing.T) {
+	env, _ := agentHomeEnv(t)
+	f := hexokitAbsentFake()
+	installFakeRunner(t, f)
+
+	var stdout, stderr bytes.Buffer
+	if err := runAgentSetup(context.Background(), env, &stdout, &stderr, false, false, true); err != nil {
+		t.Fatalf("run err = %v", err)
+	}
+	want := []string{"agent --help", "agent setup --yes"}
+	if got := hexokitCalls(f); strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("hexokit calls = %q, want %q", got, want)
+	}
+	if stderr.Len() != 0 {
+		t.Errorf("stderr = %q, want empty", stderr.String())
+	}
+}
+
+func TestHexokitSupportsAgentTeardown_ProbeIsBounded(t *testing.T) {
+	var deadline bool
+	f := &fakeRunner{respond: func(req proc.Request) proc.Result { return proc.Result{} }}
+	prev := proc.Runner
+	t.Cleanup(func() { proc.Runner = prev })
+	proc.Runner = func(ctx context.Context, req proc.Request) proc.Result {
+		_, deadline = ctx.Deadline()
+		return f.Runner(ctx, req)
+	}
+	hexokitSupportsAgentTeardown(context.Background())
+	if !deadline {
+		t.Error("the `hexokit agent --help` probe must run under a deadline")
+	}
+}
+
+func TestAgentRefreshPurpose_SharedByHeaderAndPreview(t *testing.T) {
+	if !strings.Contains(agentSkillRefreshHeader, agentRefreshPurpose) {
+		t.Errorf("header %q must carry agentRefreshPurpose %q", agentSkillRefreshHeader, agentRefreshPurpose)
+	}
+	if !strings.Contains(updatePreviewSkillRefreshFmt, agentRefreshPurpose) {
+		t.Errorf("preview format %q must carry agentRefreshPurpose %q", updatePreviewSkillRefreshFmt, agentRefreshPurpose)
+	}
+}

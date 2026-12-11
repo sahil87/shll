@@ -47,8 +47,9 @@ const noToolsInstalledMsg = "No shll tools installed."
 // end-of-run agent-skill refresh (printed only when a placement exists, mirroring
 // the live run's guard). The %s carries the exact refresh argv from refreshArgv
 // (`shll setup agent --yes`), so the preview can never drift from the live run
-// (an inaccurate preview is worse than none). Named per code-quality.md.
-const updatePreviewSkillRefreshFmt = "Then: %s (refresh placed agent skills)"
+// (an inaccurate preview is worse than none); the purpose phrase is the same
+// agentRefreshPurpose the live header uses. Named per code-quality.md.
+const updatePreviewSkillRefreshFmt = "Then: %s (" + agentRefreshPurpose + ")"
 
 // updateYesUsage is the cobra usage string for --yes/-y on `shll update`. The flag
 // is registered but never read: the end-of-run `shll setup agent` refresh always

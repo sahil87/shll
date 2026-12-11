@@ -2168,7 +2168,7 @@ func isRefreshCall(req proc.Request) bool {
 
 // refreshPreviewLine is the dry-run preview line for that refresh — the exact
 // user-visible line, not built from the production format string.
-const refreshPreviewLine = "Then: shll setup agent --yes (refresh placed agent skills)"
+const refreshPreviewLine = "Then: shll setup agent --yes (refresh agent skills and re-wire agent hooks)"
 
 func TestUpdate_RefreshesPlacedAgentSkills(t *testing.T) {
 	f := shllOnlyInstalledFake()
