@@ -1,0 +1,23 @@
+{"action":"enter","driver":"fab-proceed","event":"stage-transition","stage":"intake","ts":"2026-12-11T09:11:35Z"}
+{"args":"shll's agent-setup delegation runs hexokit agent teardown --yes then hexokit agent setup --yes after all roster tools update (hexokit PR #1321 moved hooks to gig events; shll-only fix, capability-probed, warn-and-continue)","cmd":"fab-proceed","event":"command","ts":"2026-12-11T09:11:35Z"}
+{"delta":"+0.0","event":"confidence","score":3.2,"trigger":"calc-score","ts":"2026-12-11T09:14:08Z"}
+{"action":"exit","duration_s":157,"event":"stage-transition","stage":"intake","state":"ready","ts":"2026-12-11T09:14:12Z"}
+{"cmd":"fab-switch","event":"command","ts":"2026-12-11T09:14:33Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-11T09:14:59Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-11T09:15:05Z"}
+{"action":"done","event":"task","task":"T001","ts":"2026-12-11T09:18:11Z"}
+{"action":"done","event":"task","task":"T002","ts":"2026-12-11T09:18:11Z"}
+{"action":"done","event":"task","task":"T003","ts":"2026-12-11T09:18:11Z"}
+{"action":"done","event":"task","task":"T004","ts":"2026-12-11T09:19:24Z"}
+{"action":"done","event":"task","task":"T005","ts":"2026-12-11T09:19:24Z"}
+{"action":"exit","driver":"fab-fff","duration_s":259,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-11T09:19:24Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-11T09:19:24Z"}
+{"action":"start","cli":"claude","effort":"high","event":"dispatch","kind":"fresh","model":"opus","run":"c9fc3cbc","rung":"pane","stage":"review","ts":"2026-12-11T09:20:32Z"}
+{"cmd":"fab-continue","event":"command","ts":"2026-12-11T09:20:40Z"}
+{"action":"end","cli":"claude","duration_s":75,"effort":"high","event":"dispatch","kind":"fresh","model":"opus","run":"c9fc3cbc","rung":"pane","stage":"review","state":"done","ts":"2026-12-11T09:21:47Z"}
+{"action":"exit","driver":"fab-fff","duration_s":152,"event":"stage-transition","stage":"review","state":"done","ts":"2026-12-11T09:21:56Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"hydrate","ts":"2026-12-11T09:21:56Z"}
+{"event":"review","result":"passed","ts":"2026-12-11T09:21:56Z"}
+{"action":"exit","driver":"fab-fff","duration_s":80,"event":"stage-transition","stage":"hydrate","state":"done","ts":"2026-12-11T09:23:16Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"ship","ts":"2026-12-11T09:23:16Z"}
+{"action":"exit","driver":"git-pr","duration_s":41,"event":"stage-transition","stage":"ship","state":"done","ts":"2026-12-11T09:23:57Z"}

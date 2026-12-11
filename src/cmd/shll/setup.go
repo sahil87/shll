@@ -87,8 +87,9 @@ future release.`
 // surface under its new spelling.
 const setupAgentLong = `Mechanically place one thin Agent Skill — the HexoKit toolkit bootstrap — into the
 agent harnesses' global skills directories, then delegate HexoKit's dashboard-hook
-wiring to ` + "`hexokit agent setup`" + `. The skill teaches an agent to load ` + "`shll skill`" + ` before
-driving a toolkit tool.
+wiring: ` + "`hexokit agent teardown`" + ` (when the installed hexokit has it) removes the
+hooks hexokit installed, then ` + "`hexokit agent setup`" + ` installs them again. The skill
+teaches an agent to load ` + "`shll skill`" + ` before driving a toolkit tool.
 
 The skill is written to two global locations (covering all four harnesses):
   ~/.agents/skills/` + skillDirName + `/SKILL.md   Codex (USER scope), Cursor + OpenCode — always

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -18,8 +19,9 @@ import (
 // agent_setup.go implements the agent half of `shll setup` (`shll setup agent`;
 // hidden compat spelling `shll agent-setup`) — mechanically place ONE thin Agent
 // Skill (the toolkit bootstrap) into the harnesses' global skills directories, then
-// delegate HexoKit's dashboard-hook wiring to `hexokit agent setup` (Constitution
-// III/IV — compose, don't absorb). It graduates the cross-toolkit harness wiring from
+// delegate HexoKit's dashboard-hook wiring to `hexokit agent teardown` (when the
+// installed hexokit has it) followed by `hexokit agent setup` (Constitution III/IV —
+// compose, don't absorb). It graduates the cross-toolkit harness wiring from
 // hexokit (a leaf tool) to shll (the manager).
 //
 // Placement is two-tiered (the skill standard's Placement-directories rule): the
@@ -30,8 +32,11 @@ import (
 //
 // The skill directories are shll-OWNED, so there is no merge, no sentinel, no
 // diff-and-confirm: install = write, re-run/upgrade = overwrite (idempotent by
-// construction), --uninstall = delete. This file performs plain file I/O plus ONE
-// subprocess (the hexokit delegation via internal/proc — Constitution I).
+// construction), --uninstall = delete. This file performs plain file I/O plus the
+// hexokit delegation subprocesses via internal/proc (Constitution I): on install, a
+// captured `hexokit agent --help` capability probe, `hexokit agent teardown` when the
+// probe lists it, then `hexokit agent setup`; on --uninstall, `hexokit agent setup
+// --uninstall` alone.
 
 // agentSetupErrPrefix is the diagnostic prefix stamped on this command's stderr.
 const agentSetupErrPrefix = "shll setup agent"
@@ -185,6 +190,36 @@ const agentSetupSub = "agent-setup"
 // below), and `shll update`'s refresh runs after the roster loop has just upgraded
 // hexokit, so the new family exists by construction there.
 var hexokitAgentSetupArgs = []string{"agent", "setup"}
+
+// hexokitAgentTeardownArgs is HexoKit's hook-removal command `hexokit agent
+// teardown` (hexokit PR #1321, "Hooks through gig events"; first expected in
+// v3.34.2). It removes every hook hexokit installed — the gig-routed ones and the
+// legacy run-kit-marked ones older hexokits wrote. The install path runs it right
+// before `hexokit agent setup`, so each run moves a machine off the legacy hooks and
+// reinstalls hexokit's current ones (idempotent; it rewrites agent config each run).
+var hexokitAgentTeardownArgs = []string{"agent", "teardown"}
+
+// hexokitAgentHelpArgs is the teardown capability probe: the PARENT `hexokit agent
+// --help` listing, which names every `agent` subcommand. Deliberately NOT
+// `hexokit agent teardown --help` — on a hexokit without teardown, cobra falls back to
+// the parent help and exits 0, so that probe cannot tell the two apart.
+var hexokitAgentHelpArgs = []string{"agent", "--help"}
+
+// hexokitAgentTeardownToken is the subcommand name the probe looks for, as a literal
+// substring of the captured parent help (code-quality.md: no regex on tool output).
+// Help from a hexokit without teardown never mentions the word.
+const hexokitAgentTeardownToken = "teardown"
+
+// hexokitAgentProbeTimeout bounds the captured `hexokit agent --help` probe, so a
+// hung hexokit cannot stall an install or update (Constitution I). Matches the 2s
+// convention of the other capability probes (versionTimeout, skillProbeTimeout).
+const hexokitAgentProbeTimeout = 2 * time.Second
+
+// hooksRemovedWarnFmt is the warning printed when `hexokit agent teardown` exited 0
+// and the `hexokit agent setup` that follows then failed: the old hooks are gone and
+// no new ones are installed, which is worse than before the run. The first %s is the
+// diagnostic prefix; the second describes the setup failure ("exited 1" or the error).
+const hooksRemovedWarnFmt = "%s: hexokit agent setup %s after hexokit agent teardown removed the agent hooks — the hooks are NOT installed; restore them with `shll setup agent`\n"
 
 // hexokitToolName is the HexoKit binary name (its roster Name) — the subprocess
 // target for delegateHexokitAgentSetup's `hexokit agent setup` delegation
@@ -345,9 +380,12 @@ func runAgentInstall(ctx context.Context, targets []string, yes bool, stdout, st
 		}
 	}
 
-	// Delegate hexokit's harness hooks (Constitution III/IV). Skip silently when
-	// hexokit is absent (Constitution V).
-	delegateHexokitAgentSetup(ctx, false, yes, stderr)
+	// Delegate hexokit's harness hooks (Constitution III/IV): tear down the hooks
+	// hexokit installed (when the installed hexokit has teardown), then set them up
+	// again. Setup runs whatever teardown did. Skip silently when hexokit is absent
+	// (Constitution V).
+	tornDown := delegateHexokitAgentTeardown(ctx, yes, stderr)
+	delegateHexokitAgentSetup(ctx, false, yes, tornDown, stderr)
 
 	if anyFailed {
 		return errSilent
@@ -418,13 +456,62 @@ func runAgentUninstall(ctx context.Context, targets []string, yes bool, stdout, 
 		fmt.Fprintf(stdout, "removed    %s\n", dir)
 	}
 
-	// Delegate hexokit's own uninstall.
-	delegateHexokitAgentSetup(ctx, true, yes, stderr)
+	// Delegate hexokit's own uninstall (hexokit removes its hooks through its own
+	// teardown path, so no separate teardown call here).
+	delegateHexokitAgentSetup(ctx, true, yes, false, stderr)
 
 	if anyFailed {
 		return errSilent
 	}
 	return nil
+}
+
+// hexokitSupportsAgentTeardown reports whether the installed hexokit has the
+// `agent teardown` subcommand, by looking for hexokitAgentTeardownToken in the captured
+// parent listing `hexokit agent --help` (mirrors update.go's toolSupportsSkipFlag).
+// Any probe failure — hexokit absent, a non-zero exit, the timeout — reads as
+// "unsupported", so the caller skips teardown silently and setup runs as it always did.
+func hexokitSupportsAgentTeardown(ctx context.Context) bool {
+	probeCtx, cancel := context.WithTimeout(ctx, hexokitAgentProbeTimeout)
+	defer cancel()
+	out, err := proc.Run(probeCtx, hexokitToolName, hexokitAgentHelpArgs...)
+	if err != nil {
+		return false
+	}
+	return strings.Contains(string(out), hexokitAgentTeardownToken)
+}
+
+// delegateHexokitAgentTeardown runs `hexokit agent teardown [--yes]` as a foreground
+// subprocess (via internal/proc — Constitution I) when the probe says the installed
+// hexokit has it, and reports whether it ran and exited 0. The caller passes that to
+// delegateHexokitAgentSetup so a setup failure right after a successful teardown can
+// say the hooks are gone. yes is forwarded exactly as it is to setup, so a consented
+// run never prompts and an unconsented one leaves both confirmations to hexokit.
+//
+// Unsupported (older hexokit) or absent hexokit: skipped silently (Constitution V). A
+// failed teardown warns and continues: the setup that follows still runs, and neither
+// changes the command's exit code — hexokit hooks are agent-setup's optional adjunct.
+func delegateHexokitAgentTeardown(ctx context.Context, yes bool, stderr io.Writer) bool {
+	if !hexokitSupportsAgentTeardown(ctx) {
+		return false
+	}
+	args := append([]string{}, hexokitAgentTeardownArgs...)
+	if yes {
+		args = append(args, "--"+yesFlag)
+	}
+	code, err := proc.RunForeground(ctx, hexokitToolName, args...)
+	if errors.Is(err, proc.ErrNotFound) {
+		return false // hexokit vanished after the probe — skip silently.
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "%s: hexokit agent teardown: %v (continuing)\n", agentSetupErrPrefix, err)
+		return false
+	}
+	if code != 0 {
+		fmt.Fprintf(stderr, "%s: hexokit agent teardown exited %d (continuing)\n", agentSetupErrPrefix, code)
+		return false
+	}
+	return true
 }
 
 // delegateHexokitAgentSetup invokes `hexokit agent setup [--uninstall] [--yes]` as a
@@ -439,7 +526,11 @@ func runAgentUninstall(ctx context.Context, targets []string, yes bool, stdout, 
 // --uninstall paths call this; --print never does. An installed hexokit older than
 // v3.16.23 lacks the `agent` family and exits non-zero — that lands on the same
 // warn-and-continue path as any other delegation failure (see hexokitAgentSetupArgs).
-func delegateHexokitAgentSetup(ctx context.Context, uninstall, yes bool, stderr io.Writer) {
+//
+// tornDown is true when `hexokit agent teardown` just ran and exited 0. A setup
+// failure then prints hooksRemovedWarnFmt instead of the plain `(continuing)` line,
+// because the machine is left with no hooks at all.
+func delegateHexokitAgentSetup(ctx context.Context, uninstall, yes, tornDown bool, stderr io.Writer) {
 	args := append([]string{}, hexokitAgentSetupArgs...)
 	if uninstall {
 		args = append(args, "--uninstall")
@@ -448,13 +539,17 @@ func delegateHexokitAgentSetup(ctx context.Context, uninstall, yes bool, stderr 
 		args = append(args, "--"+yesFlag)
 	}
 	code, err := proc.RunForeground(ctx, hexokitToolName, args...)
-	if errors.Is(err, proc.ErrNotFound) {
+	if errors.Is(err, proc.ErrNotFound) && !tornDown {
 		return // hexokit absent — skip silently.
 	}
 	if err != nil {
 		// A real delegation error (not "absent") is worth surfacing, but it does not
 		// fail the skill placement shll already did — placement is agent-setup's core
 		// work; hexokit hooks are the optional adjunct.
+		if tornDown {
+			fmt.Fprintf(stderr, hooksRemovedWarnFmt, agentSetupErrPrefix, fmt.Sprintf("failed: %v", err))
+			return
+		}
 		fmt.Fprintf(stderr, "%s: hexokit agent setup: %v (continuing)\n", agentSetupErrPrefix, err)
 		return
 	}
@@ -462,6 +557,10 @@ func delegateHexokitAgentSetup(ctx context.Context, uninstall, yes bool, stderr 
 		// RunForeground returns err == nil when the child starts and exits non-zero
 		// (the code carries the outcome). Same adjunct rule: warn, never fail the
 		// placement (mirrors install's delegated-trust-step precedent).
+		if tornDown {
+			fmt.Fprintf(stderr, hooksRemovedWarnFmt, agentSetupErrPrefix, fmt.Sprintf("exited %d", code))
+			return
+		}
 		fmt.Fprintf(stderr, "%s: hexokit agent setup exited %d (continuing)\n", agentSetupErrPrefix, code)
 	}
 }
@@ -496,9 +595,15 @@ func agentSkillPlacementState(env func(string) string) (placed, stale bool) {
 	return placed, stale
 }
 
+// agentRefreshPurpose says what `shll update`'s end-of-run `shll setup agent` step
+// does. It is the one source for both the live header (agentSkillRefreshHeader) and
+// the dry-run preview line (update.go's updatePreviewSkillRefreshFmt), so the two
+// cannot describe the step differently.
+const agentRefreshPurpose = "refresh agent skills and re-wire agent hooks"
+
 // agentSkillRefreshHeader is the section line `shll update` prints before the
 // self-refresh subprocess output. Named per code-quality.md (no magic strings).
-const agentSkillRefreshHeader = "Refreshing placed agent skills (shll setup agent)…"
+const agentSkillRefreshHeader = "Running shll setup agent to " + agentRefreshPurpose + "…"
 
 // refreshPlacedAgentSkills re-places the agent skills at the end of a `shll update`
 // run, but ONLY when a prior placement exists — a user who never
@@ -506,9 +611,10 @@ const agentSkillRefreshHeader = "Refreshing placed agent skills (shll setup agen
 // (resolved from PATH, via internal/proc — Constitution I) rather than calling
 // runAgentSetup in-process: after a brew self-upgrade the RUNNING binary still holds
 // the OLD embedded skill content, and only the freshly installed binary on PATH can
-// place the new bytes. The subprocess also re-runs the hexokit hook delegation, so a
-// hexokit upgrade's hook changes land too — which is why the caller runs this AFTER
-// the roster loop.
+// place the new bytes. The subprocess also re-runs the hexokit hook delegation
+// (`hexokit agent teardown` when supported, then `hexokit agent setup`), so a hexokit
+// upgrade's hook changes land too — which is why the caller runs this AFTER the
+// roster loop, once every tool (gig included) has updated.
 //
 // Best-effort adjunct, mirroring delegateHexokitAgentSetup: an `shll` binary missing
 // from PATH (a non-brew dev build) is a silent skip (Constitution V — `shll doctor`

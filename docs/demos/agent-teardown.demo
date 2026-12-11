@@ -1,0 +1,10 @@
+# shll setup agent with a hexokit that has no `agent teardown` (the rig's plain fake): setup only.
+shll setup agent --yes
+# A fake hexokit whose `agent --help` lists teardown: teardown runs, then setup.
+mkdir -p ~/bin && printf '#!/bin/sh\nif [ "$*" = "agent --help" ]; then printf "Available Commands:\\n  setup       Install hooks\\n  teardown    Remove hooks\\n"; exit 0; fi\nprintf "fake hexokit (has teardown): %%s\\n" "$*"\n' > ~/bin/hexokit && chmod +x ~/bin/hexokit
+PATH="$HOME/bin:$PATH" shll setup agent --yes
+# Without --yes, neither call gets --yes; --uninstall never tears down separately.
+PATH="$HOME/bin:$PATH" shll setup agent
+PATH="$HOME/bin:$PATH" shll setup agent --uninstall --yes
+# The end-of-update step's dry-run preview line, with skills placed.
+shll setup agent --yes >/dev/null && shll update --dry-run | grep '^Then:'
