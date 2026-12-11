@@ -116,44 +116,48 @@ A `docs/demos/<name>.demo` SHALL capture, through fake executables, a run where 
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `runAgentInstall` runs `hexokit agent teardown [--yes]` before `hexokit agent setup [--yes]` via `internal/proc`, with `--yes` forwarded exactly when setup gets it
-- [ ] A-002 R2: Teardown runs only when the bounded `hexokit agent --help` probe output contains `teardown`; otherwise it is skipped with no output
-- [ ] A-003 R3: Setup runs regardless of teardown outcome; teardown failures warn `(continuing)`; a setup failure after a successful teardown prints the hooks-removed warning naming `shll setup agent`
-- [ ] A-004 R4: The `--uninstall` and `--print` paths make no probe or teardown call
-- [ ] A-005 R5: Header and preview both derive their purpose phrase from one named constant; preview argv still comes from `refreshArgv()`
-- [ ] A-006 R6: Help text, README, `docs/site/skill.md` and `install-composition.md` describe teardown-then-setup
-- [ ] A-007 R7: `docs/demos/agent-teardown.demo` exists and its transcript shows both probe branches
+- [x] A-001 R1: `runAgentInstall` runs `hexokit agent teardown [--yes]` before `hexokit agent setup [--yes]` via `internal/proc`, with `--yes` forwarded exactly when setup gets it
+- [x] A-002 R2: Teardown runs only when the bounded `hexokit agent --help` probe output contains `teardown`; otherwise it is skipped with no output
+- [x] A-003 R3: Setup runs regardless of teardown outcome; teardown failures warn `(continuing)`; a setup failure after a successful teardown prints the hooks-removed warning naming `shll setup agent`
+- [x] A-004 R4: The `--uninstall` and `--print` paths make no probe or teardown call
+- [x] A-005 R5: Header and preview both derive their purpose phrase from one named constant; preview argv still comes from `refreshArgv()`
+- [x] A-006 R6: Help text, README, `docs/site/skill.md` and `install-composition.md` describe teardown-then-setup
+- [x] A-007 R7: `docs/demos/agent-teardown.demo` exists and its transcript shows both probe branches
 
 ### Scenario Coverage
 
-- [ ] A-008 R1: Tests assert the exact call order (probe, teardown, setup) with and without `--yes`
-- [ ] A-009 R2: A test with v3.34.0-style help asserts no teardown call and empty stderr; a hexokit-absent test asserts silence
-- [ ] A-010 R3: Tests cover teardown non-zero (setup still runs) and teardown-ok/setup-fail (hooks-removed warning)
-- [ ] A-011 R4: Tests assert uninstall makes only the `setup --uninstall` call and print makes no calls
+- [x] A-008 R1: Tests assert the exact call order (probe, teardown, setup) with and without `--yes`
+- [x] A-009 R2: A test with v3.34.0-style help asserts no teardown call and empty stderr; a hexokit-absent test asserts silence
+- [x] A-010 R3: Tests cover teardown non-zero (setup still runs) and teardown-ok/setup-fail (hooks-removed warning)
+- [x] A-011 R4: Tests assert uninstall makes only the `setup --uninstall` call and print makes no calls
 
 ### Edge Cases & Error Handling
 
-- [ ] A-012 R3: No delegation failure changes the exit code of `shll setup agent`, `shll install` or `shll update`
-- [ ] A-013 R2: The probe is bounded by a timeout so a hung `hexokit agent --help` cannot hang the run
+- [x] A-012 R3: No delegation failure changes the exit code of `shll setup agent`, `shll install` or `shll update`
+- [x] A-013 R2: The probe is bounded by a timeout so a hung `hexokit agent --help` cannot hang the run
 
 ### Code Quality
 
-- [ ] A-014 Pattern consistency: The probe mirrors `toolSupportsSkipFlag`; delegation mirrors `delegateHexokitAgentSetup`
-- [ ] A-015 No unnecessary duplication: Existing helpers (`proc.Run`, `proc.RunForeground`, `yesFlag`, `hexokitToolName`) are reused
-- [ ] A-016 Subprocesses through `internal/proc`: No direct `os/exec` in command code
-- [ ] A-017 Named constants: New argv slices, tokens, timeouts and warning strings are named constants
-- [ ] A-018 No regex on tool output: The probe uses a literal substring check
-- [ ] A-019 Composition: shll shells out to hexokit's CLI and inspects no agent config files
+- [x] A-014 Pattern consistency: The probe mirrors `toolSupportsSkipFlag`; delegation mirrors `delegateHexokitAgentSetup`
+- [x] A-015 No unnecessary duplication: Existing helpers (`proc.Run`, `proc.RunForeground`, `yesFlag`, `hexokitToolName`) are reused
+- [x] A-016 Subprocesses through `internal/proc`: No direct `os/exec` in command code
+- [x] A-017 Named constants: New argv slices, tokens, timeouts and warning strings are named constants
+- [x] A-018 No regex on tool output: The probe uses a literal substring check
+- [x] A-019 Composition: shll shells out to hexokit's CLI and inspects no agent config files
 
 ### Security
 
-- [ ] A-020 R1: New subprocesses use explicit argument slices with a context; the probe carries a timeout (Constitution I)
+- [x] A-020 R1: New subprocesses use explicit argument slices with a context; the probe carries a timeout (Constitution I)
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+None — this change adds new functionality without making existing code redundant.
 
 ## Assumptions
 
