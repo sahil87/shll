@@ -8,8 +8,8 @@ progress:
     intake: done
     apply: done
     review: done
-    hydrate: active
-    ship: pending
+    hydrate: done
+    ship: active
     review-pr: pending
 plan:
     generated: true
@@ -32,23 +32,25 @@ stage_metrics:
     intake: {started_at: "2026-12-11T09:11:35Z", driver: fab-proceed, iterations: 1, completed_at: "2026-12-11T09:15:05Z", first_started_at: "2026-12-11T09:11:35Z", active_s: 157}
     apply: {started_at: "2026-12-11T09:15:05Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-11T09:19:24Z", first_started_at: "2026-12-11T09:15:05Z", active_s: 259}
     review: {started_at: "2026-12-11T09:19:24Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-11T09:21:56Z", first_started_at: "2026-12-11T09:19:24Z", active_s: 152}
-    hydrate: {started_at: "2026-12-11T09:21:56Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-11T09:21:56Z"}
+    hydrate: {started_at: "2026-12-11T09:21:56Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-11T09:23:16Z", first_started_at: "2026-12-11T09:21:56Z", active_s: 80}
+    ship: {started_at: "2026-12-11T09:23:16Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-11T09:23:16Z"}
 prs: []
 base_branch: main
 true_impact:
-    added: 0
-    deleted: 0
-    net: 0
+    added: 848
+    deleted: 29
+    net: 819
     excluding:
-        added: 0
-        deleted: 0
-        net: 0
+        added: 388
+        deleted: 26
+        net: 362
     tests:
-        added: 0
-        deleted: 0
-        net: 0
-    computed_at: "2026-12-11T09:19:24Z"
-    computed_at_stage: apply
+        added: 255
+        deleted: 1
+        net: 254
+    computed_at: "2026-12-11T09:23:16Z"
+    computed_at_stage: hydrate
+summary: shll setup agent runs hexokit agent teardown (probed) before hexokit agent setup on every install path
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-11T09:21:56Z
+last_updated: 2026-12-11T09:23:16Z
