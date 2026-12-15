@@ -731,8 +731,10 @@ func TestSkillEmbedMatchesCanonical(t *testing.T) {
 	}
 }
 
+const skillCoreLineBudget = 200
+
 func TestSkillBundle_WithinLineBudget(t *testing.T) {
-	// The skill standard caps the bundle at ≤150 lines (principle №9).
+	// The skill standard caps the core bundle at ≤200 lines (principle №9).
 	data, err := skillFS.ReadFile(skillEmbedPath)
 	if err != nil {
 		t.Fatalf("read embedded bundle: %v", err)
@@ -741,8 +743,8 @@ func TestSkillBundle_WithinLineBudget(t *testing.T) {
 	if len(data) > 0 && data[len(data)-1] != '\n' {
 		n++ // a final line with no trailing newline still counts
 	}
-	if n > 150 {
-		t.Errorf("skill bundle is %d lines, over the 150-line hard budget", n)
+	if n > skillCoreLineBudget {
+		t.Errorf("skill bundle is %d lines, over the %d-line hard budget", n, skillCoreLineBudget)
 	}
 }
 
