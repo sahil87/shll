@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -706,5 +707,259 @@ func TestUpdate_DryRunMajorCrossingShowsNote(t *testing.T) {
 	}
 	if ver, ok := releases.InstalledVersion(home, "hexokit", "hexokit"); !ok || ver != "3.44.0" {
 		t.Errorf("dry-run must not mutate hexokit")
+	}
+}
+
+func TestUpdate_ShllBrewMigrationPersistsPathAndReloadHint(t *testing.T) {
+	installTmuxPathFake(t, "/usr/bin/tmux")
+	clSrv := httptest.NewServer(http.NotFoundHandler())
+	defer clSrv.Close()
+	restoreCL := changelog.SetTransportForTest(clSrv.URL, clSrv.Client())
+	defer restoreCL()
+
+	brewShllFake := func() *fakeRunner {
+		return &fakeRunner{respond: func(req proc.Request) proc.Result {
+			if req.Name == brewBinary {
+				switch {
+				case len(req.Args) == 1 && req.Args[0] == "--version":
+					return proc.Result{Stdout: []byte("Homebrew 4.4\n")}
+				case len(req.Args) == 4 && req.Args[0] == "list" && req.Args[3] == shllFormula:
+					return proc.Result{Stdout: []byte("shll 0.3.9\n")}
+				case len(req.Args) == 3 && req.Args[0] == "uninstall" && req.Args[1] == "--ignore-dependencies" && req.Args[2] == shllFormula:
+					return proc.Result{}
+				}
+			}
+			return proc.Result{Err: proc.ErrNotFound}
+		}}
+	}
+
+	t.Run("upgrades pre-migration eval-only block and prints reload hint", func(t *testing.T) {
+		assets := map[string]fakeAssetSpec{
+			"shll": {version: "0.3.10", files: map[string]string{"shll": "shll-direct"}},
+		}
+		startReleaseServer(t, assets, nil, "")
+		preMigration := "export FOO=bar\n# >>> shll >>>\neval \"$(shll shell-init zsh)\"\n# <<< shll <<<\n"
+		env, dir := installEnvDir(t, "/bin/zsh", preMigration)
+		home := filepath.Join(dir, "shll-home")
+		installFakeRunner(t, brewShllFake())
+
+		var stdout, stderr bytes.Buffer
+		if err := runUpdate(context.Background(), env, &stdout, &stderr, false, []string{"shll"}); err != nil {
+			t.Fatalf("runUpdate err = %v, stderr: %s", err, stderr.String())
+		}
+		rc, _ := os.ReadFile(filepath.Join(dir, ".zshrc"))
+		wantRC := "export FOO=bar\n" + tNewBlockZsh
+		if string(rc) != wantRC {
+			t.Fatalf("expected upgraded rc file:\ngot:\n%q\nwant:\n%q", string(rc), wantRC)
+		}
+		out := stdout.String()
+		if !strings.Contains(out, "exec $SHELL") || !strings.Contains(out, releases.BinDir(home)) || !strings.Contains(out, filepath.Join(dir, ".zshrc")) {
+			t.Fatalf("expected clear shell-reload hint naming exec $SHELL, binDir, and rcPath:\n%s", out)
+		}
+	})
+
+	t.Run("appends block when rc file has no shll wiring during brew migration", func(t *testing.T) {
+		assets := map[string]fakeAssetSpec{
+			"shll": {version: "0.3.10", files: map[string]string{"shll": "shll-direct"}},
+		}
+		startReleaseServer(t, assets, nil, "")
+		env, dir := installEnvDir(t, "/bin/zsh", "export FOO=bar\n")
+		installFakeRunner(t, brewShllFake())
+
+		var stdout, stderr bytes.Buffer
+		if err := runUpdate(context.Background(), env, &stdout, &stderr, false, []string{"shll"}); err != nil {
+			t.Fatalf("runUpdate err = %v, stderr: %s", err, stderr.String())
+		}
+		rc, _ := os.ReadFile(filepath.Join(dir, ".zshrc"))
+		wantRC := "export FOO=bar\n" + tNewBlockZsh
+		if string(rc) != wantRC {
+			t.Fatalf("expected PATH+eval block appended:\ngot:\n%q\nwant:\n%q", string(rc), wantRC)
+		}
+		if !strings.Contains(stdout.String(), "exec $SHELL") {
+			t.Fatalf("expected exec $SHELL reload hint:\n%s", stdout.String())
+		}
+	})
+
+	t.Run("adopts bare unmanaged eval line in place during brew migration", func(t *testing.T) {
+		assets := map[string]fakeAssetSpec{
+			"shll": {version: "0.3.10", files: map[string]string{"shll": "shll-direct"}},
+		}
+		startReleaseServer(t, assets, nil, "")
+		env, dir := installEnvDir(t, "/bin/zsh", "export A=1\neval \"$(shll shell-init zsh)\"\nexport B=2\n")
+		installFakeRunner(t, brewShllFake())
+
+		var stdout, stderr bytes.Buffer
+		if err := runUpdate(context.Background(), env, &stdout, &stderr, false, []string{"shll"}); err != nil {
+			t.Fatalf("runUpdate err = %v, stderr: %s", err, stderr.String())
+		}
+		rc, _ := os.ReadFile(filepath.Join(dir, ".zshrc"))
+		wantRC := "export A=1\n" + tNewBlockZsh + "export B=2\n"
+		if string(rc) != wantRC {
+			t.Fatalf("expected bare eval line replaced in place:\ngot:\n%q\nwant:\n%q", string(rc), wantRC)
+		}
+	})
+
+	t.Run("no-shell-setup skips rc edit but still prints actionable PATH hint", func(t *testing.T) {
+		assets := map[string]fakeAssetSpec{
+			"shll": {version: "0.3.10", files: map[string]string{"shll": "shll-direct"}},
+		}
+		startReleaseServer(t, assets, nil, "")
+		env, dir := installEnvDir(t, "/bin/zsh", "export FOO=bar\n")
+		home := filepath.Join(dir, "shll-home")
+		installFakeRunner(t, brewShllFake())
+
+		var stdout, stderr bytes.Buffer
+		err := runUpdateWithOptions(context.Background(), env, &stdout, &stderr, updateOptions{noShellSetup: true}, []string{"shll"})
+		if err != nil {
+			t.Fatalf("runUpdate err = %v, stderr: %s", err, stderr.String())
+		}
+		rc, _ := os.ReadFile(filepath.Join(dir, ".zshrc"))
+		if string(rc) != "export FOO=bar\n" {
+			t.Fatalf("--no-shell-setup must not edit rc file: %q", string(rc))
+		}
+		out := stdout.String()
+		if !strings.Contains(out, filepath.Join(releases.BinDir(home), "shll")+" setup shell") || !strings.Contains(out, "exec $SHELL") {
+			t.Fatalf("expected actionable setup shell + exec $SHELL hint:\n%s", out)
+		}
+	})
+
+	t.Run("heals outdated eval-only rc block even when already up to date", func(t *testing.T) {
+		assets := map[string]fakeAssetSpec{
+			"shll": {version: "0.3.10", files: map[string]string{"shll": "shll-direct"}},
+		}
+		startReleaseServer(t, assets, nil, "")
+		preMigration := "export FOO=bar\n# >>> shll >>>\neval \"$(shll shell-init zsh)\"\n# <<< shll <<<\n"
+		env, dir := installEnvDir(t, "/bin/zsh", preMigration)
+		home := filepath.Join(dir, "shll-home")
+		seedDirectInstall(t, home, "shll", "0.3.10", map[string]string{"shll": "shll-direct"}, shllSelf.releaseSpec().Symlinks)
+
+		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
+			return proc.Result{Err: proc.ErrNotFound}
+		}})
+
+		var stdout, stderr bytes.Buffer
+		if err := runUpdate(context.Background(), env, &stdout, &stderr, false, []string{"shll"}); err != nil {
+			t.Fatalf("runUpdate err = %v, stderr: %s", err, stderr.String())
+		}
+		rc, _ := os.ReadFile(filepath.Join(dir, ".zshrc"))
+		if string(rc) != "export FOO=bar\n"+tNewBlockZsh {
+			t.Fatalf("expected outdated block healed even when up to date:\ngot:\n%q", string(rc))
+		}
+		if !strings.Contains(stdout.String(), "exec $SHELL") {
+			t.Fatalf("expected reload hint after healing rc block:\n%s", stdout.String())
+		}
+	})
+
+	t.Run("refreshes placed agent skills via direct shll binary after brew uninstall", func(t *testing.T) {
+		assets := map[string]fakeAssetSpec{
+			"shll": {version: "0.3.10", files: map[string]string{"shll": "shll-direct"}},
+		}
+		startReleaseServer(t, assets, nil, "")
+		env, dir := installWiredEnvDir(t)
+		home := filepath.Join(dir, "shll-home")
+		skillPath := filepath.Join(dir, ".agents", "skills", skillDirName, skillFileName)
+		if err := os.MkdirAll(filepath.Dir(skillPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(skillPath, []byte("# stale skill\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		f := brewShllFake()
+		base := f.respond
+		directShll := filepath.Join(releases.BinDir(home), "shll")
+		f.respond = func(req proc.Request) proc.Result {
+			if req.Name == directShll {
+				return proc.Result{}
+			}
+			return base(req)
+		}
+		installFakeRunner(t, f)
+
+		var stdout, stderr bytes.Buffer
+		if err := runUpdate(context.Background(), env, &stdout, &stderr, false, []string{"shll"}); err != nil {
+			t.Fatalf("runUpdate err = %v, stderr: %s", err, stderr.String())
+		}
+		if !invocationsContain(f.recordedCalls(), directShll, "setup", "agent", "--yes") {
+			t.Errorf("expected skill refresh via %s, calls: %+v", directShll, f.recordedCalls())
+		}
+	})
+
+	t.Run("dry-run previews shell setup during brew migration without writing rc", func(t *testing.T) {
+		assets := map[string]fakeAssetSpec{
+			"shll": {version: "0.3.10", files: map[string]string{"shll": "shll-direct"}},
+		}
+		startReleaseServer(t, assets, nil, "")
+		env, dir := installEnvDir(t, "/bin/zsh", "export FOO=bar\n")
+		installFakeRunner(t, brewShllFake())
+
+		var stdout, stderr bytes.Buffer
+		if err := runUpdate(context.Background(), env, &stdout, &stderr, true, []string{"shll"}); err != nil {
+			t.Fatalf("dry-run err = %v, stderr: %s", err, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), updatePreviewShellSetupLine) {
+			t.Errorf("dry-run missing shell setup preview:\n%s", stdout.String())
+		}
+		rc, _ := os.ReadFile(filepath.Join(dir, ".zshrc"))
+		if string(rc) != "export FOO=bar\n" {
+			t.Errorf("dry-run must not modify rc file: %q", string(rc))
+		}
+	})
+}
+
+func TestUpdate_MigratedRcEvalResolvesShllAndXkInRealShell(t *testing.T) {
+	dir := t.TempDir()
+	home := filepath.Join(dir, "shll-home")
+	binDir := releases.BinDir(home)
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fakeShll := filepath.Join(binDir, "shll")
+	fakeShllBody := "#!/bin/sh\nif [ \"$1\" = \"shell-init\" ]; then\n  printf '# fake shell-init\\n'\n  exit 0\nfi\nprintf 'shll 0.3.10\\n'\n"
+	if err := os.WriteFile(fakeShll, []byte(fakeShllBody), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fakeXk := filepath.Join(binDir, "xk")
+	if err := os.WriteFile(fakeXk, []byte("#!/bin/sh\nprintf 'xk 3.44.0\\n'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, shell := range []string{"bash", "zsh"} {
+		shellBin, err := exec.LookPath(shell)
+		if err != nil {
+			continue
+		}
+		t.Run(shell, func(t *testing.T) {
+			rcPath := filepath.Join(dir, "."+shell+"rc")
+			preMigration := "# >>> shll >>>\neval \"$(shll shell-init " + shell + ")\"\n# <<< shll <<<\n"
+			if err := os.WriteFile(rcPath, []byte(preMigration), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			var stdout, stderr bytes.Buffer
+			if err := runShellSetupDefault(shell, rcPath, false, &stdout, &stderr); err != nil {
+				t.Fatalf("runShellSetupDefault(%s) err = %v, stderr=%q", shell, err, stderr.String())
+			}
+
+			script := ". " + rcPath + " && command -v shll && command -v xk"
+			cmd := exec.Command(shellBin, "-c", script)
+			cmd.Env = []string{
+				"HOME=" + dir,
+				"SHLL_HOME=" + home,
+				"PATH=/usr/bin:/bin",
+			}
+			var shOut, shErr bytes.Buffer
+			cmd.Stdout = &shOut
+			cmd.Stderr = &shErr
+			if err := cmd.Run(); err != nil {
+				t.Fatalf("%s eval failed: %v\nstdout:\n%s\nstderr:\n%s", shell, err, shOut.String(), shErr.String())
+			}
+			if shErr.Len() != 0 {
+				t.Fatalf("%s stderr not empty (chicken-and-egg failure?): %q", shell, shErr.String())
+			}
+			lines := strings.Split(strings.TrimSpace(shOut.String()), "\n")
+			if len(lines) != 2 || lines[0] != fakeShll || lines[1] != fakeXk {
+				t.Fatalf("%s resolved binaries = %q, want [%q, %q]", shell, lines, fakeShll, fakeXk)
+			}
+		})
 	}
 }

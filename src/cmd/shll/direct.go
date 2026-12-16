@@ -157,12 +157,14 @@ func runPostUpdateHook(ctx context.Context, home string, stdout, stderr io.Write
 
 // cleanupLegacyBrewFormulas uninstalls any legacy Homebrew tap formulas for the
 // given formula list when `brew` is on PATH. Best-effort: logs a migration note
-// on success and warns on failure without failing the run.
-func cleanupLegacyBrewFormulas(ctx context.Context, home string, stdout, stderr io.Writer, cmdPrefix string, formulas []string) {
+// on success and warns on failure without failing the run. Returns the formulas
+// that were successfully uninstalled.
+func cleanupLegacyBrewFormulas(ctx context.Context, home string, stdout, stderr io.Writer, cmdPrefix string, formulas []string) []string {
 	if len(formulas) == 0 || !hasBrew(ctx) {
-		return
+		return nil
 	}
 	binDir := releases.BinDir(home)
+	var uninstalled []string
 	for _, formula := range formulas {
 		if formula == "" {
 			continue
@@ -177,7 +179,27 @@ func cleanupLegacyBrewFormulas(ctx context.Context, home string, stdout, stderr 
 			continue
 		}
 		fmt.Fprintf(stdout, legacyBrewCleanedFmt+"\n", formula, binDir)
+		uninstalled = append(uninstalled, formula)
 	}
+	return uninstalled
+}
+
+// pathContainsDir reports whether dir appears as an entry in pathEnv (a
+// filepath.ListSeparator-delimited PATH string).
+func pathContainsDir(pathEnv, dir string) bool {
+	if pathEnv == "" || dir == "" {
+		return false
+	}
+	want := filepath.Clean(dir)
+	for _, entry := range filepath.SplitList(pathEnv) {
+		if entry == "" {
+			continue
+		}
+		if filepath.Clean(entry) == want {
+			return true
+		}
+	}
+	return false
 }
 
 // probeInstalledVersionAny resolves a tool's installed version across direct

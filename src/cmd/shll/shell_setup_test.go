@@ -798,3 +798,82 @@ func TestNoProcImports(t *testing.T) {
 		t.Errorf("shell_setup.go must not reference the removed ensureTrustFunc seam")
 	}
 }
+
+func TestFindBlockWith_HasPathInitDistinguishesEvalOnlyFromCanonical(t *testing.T) {
+	preMigration := []byte("# >>> shll >>>\neval \"$(shll shell-init zsh)\"\n# <<< shll <<<\n")
+	m, ok, partial := findBlockWith(preMigration, openSentinel, closeSentinel)
+	if !ok || partial || !m.hasEval || m.hasPathInit {
+		t.Fatalf("pre-migration block = (m=%+v, ok=%v, partial=%v), want ok=true, hasEval=true, hasPathInit=false", m, ok, partial)
+	}
+
+	canonical := []byte(tNewBlockZsh)
+	m, ok, partial = findBlockWith(canonical, openSentinel, closeSentinel)
+	if !ok || partial || !m.hasEval || !m.hasPathInit {
+		t.Fatalf("canonical block = (m=%+v, ok=%v, partial=%v), want ok=true, hasEval=true, hasPathInit=true", m, ok, partial)
+	}
+
+	reversed := []byte(openSentinel + "\neval \"$(shll shell-init zsh)\"\n" + shllPathInitBlock() + closeSentinel + "\n")
+	m, ok, partial = findBlockWith(reversed, openSentinel, closeSentinel)
+	if !ok || partial || !m.hasEval || m.hasPathInit {
+		t.Fatalf("reversed block = (m=%+v, ok=%v, partial=%v), want hasPathInit=false when eval precedes PATH init", m, ok, partial)
+	}
+}
+
+func TestBareEvalLine_AdoptsInPlaceAndPreservesSurrounding(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "zshrc.real")
+	original := "export FOO=bar\neval \"$(shll shell-init zsh)\" # HexoKit\nexport BAZ=qux\n"
+	if err := os.WriteFile(real, []byte(original), 0o644); err != nil {
+		t.Fatalf("write real: %v", err)
+	}
+	link := filepath.Join(dir, ".zshrc")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+
+	_, stderr, err := runShellSetupCmd(t, []string{"--rc-file", link, "zsh"})
+	if err != nil {
+		t.Fatalf("first run err = %v, stderr = %q", err, stderr)
+	}
+	info, err := os.Lstat(link)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("symlink must be preserved, err=%v mode=%v", err, info.Mode())
+	}
+	got := string(mustRead(t, real))
+	want := "export FOO=bar\n" + tNewBlockZsh + "export BAZ=qux\n"
+	if got != want {
+		t.Fatalf("rc =\n%q\nwant\n%q", got, want)
+	}
+	if n := strings.Count(got, evalLinePrefix); n != 1 {
+		t.Fatalf("expected exactly 1 eval line after in-place adoption, got %d:\n%s", n, got)
+	}
+
+	// Second run is a byte-identical no-op.
+	_, stderr, err = runShellSetupCmd(t, []string{"--rc-file", link, "zsh"})
+	if err != nil {
+		t.Fatalf("second run err = %v", err)
+	}
+	if !strings.Contains(stderr, "already installed") {
+		t.Fatalf("expected no-op on second run, stderr=%q", stderr)
+	}
+	if string(mustRead(t, real)) != want {
+		t.Fatalf("second run mutated rc file")
+	}
+}
+
+func TestBareEvalLine_IgnoresCommentedIndentedAndCompound(t *testing.T) {
+	original := "# eval \"$(shll shell-init zsh)\"\nif command -v shll >/dev/null; then\n  eval \"$(shll shell-init zsh)\"\nfi\neval \"$(shll shell-init zsh)\" && echo ok\n"
+	if _, _, ok := findBareEvalLine([]byte(original)); ok {
+		t.Fatalf("findBareEvalLine should ignore commented, indented, and compound eval lines")
+	}
+	rc := makeRC(t, original)
+	_, stderr, err := runShellSetupCmd(t, []string{"--rc-file", rc, "zsh"})
+	if err != nil {
+		t.Fatalf("err = %v, stderr=%q", err, stderr)
+	}
+	got := string(mustRead(t, rc))
+	want := original + tNewBlockZsh
+	if got != want {
+		t.Fatalf("expected append without disturbing non-bare lines:\ngot:\n%q\nwant:\n%q", got, want)
+	}
+}

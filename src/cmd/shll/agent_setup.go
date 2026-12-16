@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/sahil87/shll/internal/proc"
+	"github.com/sahil87/shll/internal/releases"
 )
 
 // agent_setup.go implements the agent half of `shll setup` (`shll setup agent`;
@@ -631,6 +632,9 @@ func refreshPlacedAgentSkills(ctx context.Context, env func(string) string, stdo
 	}
 	fmt.Fprintf(stdout, "\n%s\n", agentSkillRefreshHeader)
 	argv := refreshArgv()
+	if home, err := releases.ManagedHomeWithEnv(env); err == nil {
+		argv = resolveDelegatedArgv(home, argv)
+	}
 	code, err := proc.RunForeground(ctx, argv[0], argv[1:]...)
 	if errors.Is(err, proc.ErrNotFound) {
 		return // shll not on PATH (dev build) — skip silently.

@@ -1106,3 +1106,47 @@ func TestDoctor_TmuxRow_SystemManagedAndBelowFloor(t *testing.T) {
 		}
 	})
 }
+
+func TestDoctor_PreMigrationEvalOnlyBlockWarnsNotWired(t *testing.T) {
+	cases := []struct {
+		name      string
+		rcContent string
+	}{
+		{
+			name:      "pre-migration eval-only new sentinel",
+			rcContent: "export FOO=bar\n# >>> shll >>>\neval \"$(shll shell-init zsh)\"\n# <<< shll <<<\n",
+		},
+		{
+			name:      "legacy sentinel eval-only",
+			rcContent: "export FOO=bar\n" + tLegacyBlockZsh,
+		},
+		{
+			name:      "bare unmanaged eval line",
+			rcContent: "export FOO=bar\neval \"$(shll shell-init zsh)\"\n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, ".zshrc"), []byte(tc.rcContent), 0o644); err != nil {
+				t.Fatalf("write .zshrc: %v", err)
+			}
+			fact := resolveWiringFact(rcEnv(dir))
+			if fact.wired {
+				t.Fatalf("expected wired=false for %s, got %+v", tc.name, fact)
+			}
+			if !fact.outdatedWiring {
+				t.Fatalf("expected outdatedWiring=true for %s, got %+v", tc.name, fact)
+			}
+
+			installFakeRunner(t, doctorFake(nil))
+			var stdout, stderr bytes.Buffer
+			if err := runDoctor(context.Background(), false, rcEnv(dir), &stdout, &stderr); err != nil {
+				t.Fatalf("runDoctor err = %v", err)
+			}
+			if !lineHas(stdout.String(), "hexokit", markerWarn) || !strings.Contains(stdout.String(), suggestNotWired) {
+				t.Errorf("expected hexokit WARN with not-wired suggestion for %s:\n%s", tc.name, stdout.String())
+			}
+		})
+	}
+}
