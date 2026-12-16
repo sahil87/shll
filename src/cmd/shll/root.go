@@ -10,11 +10,11 @@ shll composes operations that span every per-tool CLI (hop, wt, fab-kit, hexokit
 so you have one entry point for cross-toolkit concerns.
 
 Subcommands:
-  shll doctor                 verify every shll tool is installed, runnable, and wired (read-only)
-  shll install                brew install every shll tool that isn't already installed
-  shll update                 brew update + brew upgrade for shll and every installed shll tool
+  shll doctor                 verify every shll tool and tmux >= 3.8 are installed, runnable, and wired (read-only)
+  shll install                install every shll tool that isn't already installed (direct GitHub Releases, plus managed tmux >= 3.8)
+  shll update                 install missing tools and upgrade shll + the toolkit from GitHub Releases
   shll check-updates          check which shll tools have updates available (read-only)
-  shll uninstall              remove the Homebrew-managed toolkit, including shll
+  shll uninstall              remove the managed toolkit (and any legacy Homebrew formulas), including shll
   shll changelog              show release notes for shll tools (what an update would bring)
   shll shell-init <shell>     emit a single eval-safe shell-init blob for all installed tools
   shll setup [shell|agent]    wire this machine: rc-file shell integration + agent-harness skills (idempotent)
@@ -65,6 +65,7 @@ func newRootCmd() *cobra.Command {
 		// new `setup` subcommands (buildShellSetupCmd / buildAgentSetupCmd).
 		newShellSetupCmd(),
 		newAgentSetupCmd(),
+		newCycleTmuxCmd(),
 		newHelpDumpCmd(),
 	)
 	return cmd

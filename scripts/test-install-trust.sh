@@ -1,149 +1,174 @@
 #!/bin/sh
-# Exercise the bootstrap's shll install and upgrade with an isolated mock brew.
+# Exercises scripts/install.sh end-to-end against a mock file:// / stubbed curl
+# release server: SHA256 pass, fail-closed mismatch, missing checksum entry,
+# atomic layout swap into SHLL_HOME, fresh-zsh .zshrc creation, flag forwarding,
+# and ignored-tool-names notice.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
 test_sh=$(command -v "${TEST_SH:-sh}")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-bin="$work/bin"
-mkdir -p "$bin" "$work/home"
 
-for program in uname cp grep; do
-    ln -s "$(command -v "$program")" "$bin/$program"
-done
-cat >"$bin/preflight-ok" <<'EOF'
+fails=0
+pass() { echo "ok   - $1"; }
+fail() { echo "FAIL - $1" >&2; fails=$((fails + 1)); }
+
+os=$(uname -s)
+case "$os" in
+    Darwin) os_norm=darwin ;;
+    Linux)  os_norm=linux ;;
+    *) echo "unsupported OS $os" >&2; exit 1 ;;
+esac
+arch=$(uname -m)
+case "$arch" in
+    x86_64|amd64)  arch_norm=amd64 ;;
+    arm64|aarch64) arch_norm=arm64 ;;
+    *) echo "unsupported arch $arch" >&2; exit 1 ;;
+esac
+
+asset="shll-${os_norm}-${arch_norm}.tar.gz"
+repo="$work/releases"
+mkdir -p "$repo" "$work/src"
+
+cat >"$work/src/shll" <<'EOF'
 #!/bin/sh
-exit 0
+if [ "${1:-}" = "--version" ]; then
+    printf 'shll v0.10.0\n'
+    exit 0
+fi
+printf 'shll %s\n' "$*" >>"$INSTALL_CALL_LOG"
 EOF
-for program in git curl tmux xcode-select; do
-    ln -s "$bin/preflight-ok" "$bin/$program"
-done
+chmod 755 "$work/src/shll"
+tar -czf "$repo/$asset" -C "$work/src" shll
 
-cat >"$bin/brew" <<'EOF'
+if command -v sha256sum >/dev/null 2>&1; then
+    digest=$(sha256sum "$repo/$asset" | awk '{print $1}')
+else
+    digest=$(shasum -a 256 "$repo/$asset" | awk '{print $1}')
+fi
+printf '%s  %s\n' "$digest" "$asset" >"$repo/checksums.txt"
+
+# Stub curl to serve from $repo without hitting the network.
+stub_bin="$work/bin"
+mkdir -p "$stub_bin"
+for cmd in sh cp gzip uname tar awk tr sed basename mkdir mv ln rm chmod mktemp head cat; do
+    if command -v "$cmd" >/dev/null 2>&1; then
+        ln -s "$(command -v "$cmd")" "$stub_bin/$cmd"
+    fi
+done
+if command -v sha256sum >/dev/null 2>&1; then
+    ln -s "$(command -v sha256sum)" "$stub_bin/sha256sum"
+elif command -v shasum >/dev/null 2>&1; then
+    ln -s "$(command -v shasum)" "$stub_bin/shasum"
+fi
+cat >"$stub_bin/curl" <<'EOF'
 #!/bin/sh
 set -eu
-case "$1" in
-    install|upgrade) printf 'HOMEBREW_NO_AUTO_UPDATE=%s ' "${HOMEBREW_NO_AUTO_UPDATE:-}" >>"$BOOTSTRAP_LOG" ;;
-esac
-printf 'brew %s\n' "$*" >>"$BOOTSTRAP_LOG"
-case "$1" in
-    list) [ "$BOOTSTRAP_MODE" = upgrade ] ;;
-    tap)
-        if [ "$#" -eq 1 ]; then
-            printf '%s\n' 'sahil87/tap-extra'
-            if [ "$BOOTSTRAP_TAP" = existing ]; then
-                printf '%s\n' 'sahil87/tap'
-            fi
-        fi
-        ;;
-    deps)
-        if [ "$BOOTSTRAP_DEPS" = mixed ]; then
-            printf '%s\n' 'gcc' 'sahil87/tap/wt' 'other/tap/gig' 'sahil87/tap-extra/hop' 'sahil87/tap/gig'
-        fi
-        exit "$BOOTSTRAP_DEPS_EXIT"
-        ;;
-    install) cp "$BOOTSTRAP_BIN/shll.stub" "$BOOTSTRAP_BIN/shll" ;;
-    trust)
-        # A brew older than 6.0 has no `brew trust` (tap mode legacy).
-        if [ "$2" = --help ] && [ "$BOOTSTRAP_TAP" = legacy ]; then
-            exit 1
-        fi
-        ;;
-    update|upgrade) exit 0 ;;
-    *) exit 2 ;;
-esac
-EOF
-cat >"$bin/shll.stub" <<'EOF'
-#!/bin/sh
-set -eu
-printf 'shll %s\n' "$*" >>"$BOOTSTRAP_LOG"
-EOF
-chmod +x "$bin/preflight-ok" "$bin/brew" "$bin/shll.stub"
-
-check_bootstrap() {
-    mode=$1
-    tap=$2
-    deps_exit=$3
-    deps_kind=$4
-    shift 4
-    rm -f "$bin/shll"
-    if [ "$mode" = upgrade ]; then
-        cp "$bin/shll.stub" "$bin/shll"
-    fi
-    : >"$work/calls"
-
-    status=0
-    PATH="$bin" HOME="$work/home" BOOTSTRAP_LOG="$work/calls" BOOTSTRAP_BIN="$bin" \
-        BOOTSTRAP_MODE="$mode" BOOTSTRAP_TAP="$tap" BOOTSTRAP_DEPS_EXIT="$deps_exit" \
-        BOOTSTRAP_DEPS="$deps_kind" HOMEBREW_NO_AUTO_UPDATE="" \
-        "$test_sh" "$here/install.sh" "$@" >"$work/out" 2>"$work/err" || status=$?
-
-    formula=sahil87/tap/shll
-    {
-        if [ "$mode" = upgrade ]; then
-            printf 'brew list --versions %s\n' "$formula"
-        fi
-        printf '%s\n' 'brew trust --help'
-        pin=1
-        if [ "$tap" = legacy ]; then
-            pin=
-        else
-            printf '%s\n' 'brew tap'
-        fi
-        if [ "$tap" = legacy ]; then
-            :
-        elif [ "$tap" = existing ]; then
-            printf '%s\n' 'brew update --quiet'
-        else
-            printf '%s\n' 'brew tap sahil87/tap'
-        fi
-        if [ "$tap" != legacy ]; then
-            printf 'brew trust --formula %s\nbrew deps --direct %s\n' "$formula" "$formula"
-        fi
-        if [ "$deps_kind" = mixed ]; then
-            printf '%s\n' 'brew trust --formula sahil87/tap/wt' 'brew trust --formula sahil87/tap/gig'
-        fi
-        if [ "$deps_exit" -eq 0 ]; then
-            printf 'HOMEBREW_NO_AUTO_UPDATE=%s brew %s %s\n' "$pin" "$mode" "$formula"
-            if [ "$deps_kind" = mixed ]; then
-                printf '%s\n' 'shll install --no-agent-setup --no-shell-setup'
-            else
-                printf '%s\n' 'shll install'
-            fi
-            printf '%s\n' 'shll update'
-        fi
-    } >"$work/expected"
-
-    if [ "$status" -ne "$deps_exit" ] || ! cmp -s "$work/expected" "$work/calls"; then
-        printf 'FAIL - %s with %s tap and brew deps exit %s (installer exit %s)\n' "$mode" "$tap" "$deps_exit" "$status" >&2
-        diff -u "$work/expected" "$work/calls" >&2 || true
-        cat "$work/out" "$work/err" >&2
-        return 1
-    fi
-    if [ "$deps_exit" -ne 0 ] && ! grep -Fq "could not read $formula dependencies" "$work/err"; then
-        printf 'FAIL - %s omitted the dependency error\n' "$mode" >&2
-        cat "$work/err" >&2
-        return 1
-    fi
-    expected_notes=0
-    if [ "$deps_kind" = mixed ]; then
-        expected_notes=1
-    fi
-    ignored_note='note: tool names are ignored — the toolkit installs as a whole'
-    notes=$(grep -Fxc "$ignored_note" "$work/err" || true)
-    if [ "$notes" -ne "$expected_notes" ]; then
-        printf 'FAIL - %s printed %s ignored-names notices (expected %s)\n' "$mode" "$notes" "$expected_notes" >&2
-        cat "$work/err" >&2
-        return 1
-    fi
-    printf 'ok - %s with %s tap and %s brew deps (exit %s)\n' "$mode" "$tap" "$deps_kind" "$deps_exit"
-}
-
-for deps_exit in 0 17; do
-    check_bootstrap install fresh "$deps_exit" empty
-    check_bootstrap upgrade existing "$deps_exit" empty
+url=""
+out=""
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -o) out=$2; shift 2 ;;
+        -*) shift ;;
+        *)  url=$1; shift ;;
+    esac
 done
-check_bootstrap install existing 0 mixed hop --no-agent-setup hexokit --no-shell-setup
-check_bootstrap install legacy 0 empty
-check_bootstrap upgrade legacy 0 empty
+file="${url##*/}"
+cp "$MOCK_RELEASE_DIR/$file" "$out"
+EOF
+chmod +x "$stub_bin/curl"
+
+# 1. Happy path: SHA256 verified, atomic layout installed, fresh .zshrc created,
+#    flags forwarded, tool names ignored with single notice, execs `shll update --setup`.
+home1="$work/home1"
+shll_home1="$work/shll1"
+mkdir -p "$home1"
+: >"$work/calls1"
+status=0
+PATH="$stub_bin" HOME="$home1" SHELL=/bin/zsh SHLL_HOME="$shll_home1" \
+    SHLL_RELEASE_BASE_URL="https://example.invalid/releases/latest/download" \
+    MOCK_RELEASE_DIR="$repo" INSTALL_CALL_LOG="$work/calls1" \
+    "$test_sh" "$here/install.sh" hop --no-agent-setup hexokit --no-shell-setup >"$work/out1" 2>"$work/err1" || status=$?
+
+if [ "$status" -eq 0 ] &&
+    [ "$(cat "$work/calls1")" = "shll update --setup --no-agent-setup --no-shell-setup" ] &&
+    [ "$(readlink "$shll_home1/libexec/shll/current")" = "0.10.0" ] &&
+    [ "$(readlink "$shll_home1/bin/shll")" = "../libexec/shll/current/shll" ] &&
+    [ -f "$home1/.zshrc" ] &&
+    [ "$(grep -Fxc 'note: tool names are ignored — the toolkit installs as a whole' "$work/err1")" -eq 1 ]; then
+    pass "happy path: verified, atomic layout, fresh .zshrc, flags forwarded to update --setup"
+else
+    fail "happy path (status=$status)"; cat "$work/calls1" "$work/err1" >&2
+fi
+
+# 2. Checksum mismatch fails closed and leaves SHLL_HOME untouched.
+home2="$work/home2"
+shll_home2="$work/shll2"
+mkdir -p "$home2"
+printf '0000000000000000000000000000000000000000000000000000000000000000  %s\n' "$asset" >"$repo/checksums.txt"
+status=0
+PATH="$stub_bin" HOME="$home2" SHELL=/bin/bash SHLL_HOME="$shll_home2" \
+    SHLL_RELEASE_BASE_URL="https://example.invalid/releases/latest/download" \
+    MOCK_RELEASE_DIR="$repo" INSTALL_CALL_LOG="$work/calls2" \
+    "$test_sh" "$here/install.sh" >"$work/out2" 2>"$work/err2" || status=$?
+if [ "$status" -ne 0 ] && grep -q 'SHA256 mismatch' "$work/err2" && [ ! -e "$shll_home2/bin/shll" ]; then
+    pass "checksum mismatch: fails closed without installing"
+else
+    fail "checksum mismatch (status=$status)"; cat "$work/err2" >&2
+fi
+
+# 3. Missing checksum entry fails closed.
+home3="$work/home3"
+shll_home3="$work/shll3"
+mkdir -p "$home3"
+printf '%s  other-file.tar.gz\n' "$digest" >"$repo/checksums.txt"
+status=0
+PATH="$stub_bin" HOME="$home3" SHELL=/bin/bash SHLL_HOME="$shll_home3" \
+    SHLL_RELEASE_BASE_URL="https://example.invalid/releases/latest/download" \
+    MOCK_RELEASE_DIR="$repo" INSTALL_CALL_LOG="$work/calls3" \
+    "$test_sh" "$here/install.sh" >"$work/out3" 2>"$work/err3" || status=$?
+if [ "$status" -ne 0 ] && grep -q 'Missing SHA256 entry' "$work/err3" && [ ! -e "$shll_home3/bin/shll" ]; then
+    pass "missing checksum entry: fails closed"
+else
+    fail "missing checksum entry (status=$status)"; cat "$work/err3" >&2
+fi
+
+# 4. Multi-digit major version (v10.2.3) is extracted intact without stripping leading digits.
+cat >"$work/src/shll" <<'EOF'
+#!/bin/sh
+if [ "${1:-}" = "--version" ]; then
+    printf 'shll v10.2.3\n'
+    exit 0
+fi
+printf 'shll %s\n' "$*" >>"$INSTALL_CALL_LOG"
+EOF
+chmod 755 "$work/src/shll"
+tar -czf "$repo/$asset" -C "$work/src" shll
+if command -v sha256sum >/dev/null 2>&1; then
+    digest10=$(sha256sum "$repo/$asset" | awk '{print $1}')
+else
+    digest10=$(shasum -a 256 "$repo/$asset" | awk '{print $1}')
+fi
+printf '%s  %s\n' "$digest10" "$asset" >"$repo/checksums.txt"
+home4="$work/home4"
+shll_home4="$work/shll4"
+mkdir -p "$home4"
+: >"$work/calls4"
+status=0
+PATH="$stub_bin" HOME="$home4" SHELL=/bin/bash SHLL_HOME="$shll_home4" \
+    SHLL_RELEASE_BASE_URL="https://example.invalid/releases/latest/download" \
+    MOCK_RELEASE_DIR="$repo" INSTALL_CALL_LOG="$work/calls4" \
+    "$test_sh" "$here/install.sh" >"$work/out4" 2>"$work/err4" || status=$?
+if [ "$status" -eq 0 ] &&
+    [ "$(readlink "$shll_home4/libexec/shll/current")" = "10.2.3" ] &&
+    [ -x "$shll_home4/libexec/shll/10.2.3/shll" ]; then
+    pass "multi-digit major version: extracts 10.2.3 intact"
+else
+    fail "multi-digit major version (status=$status, link=$(readlink "$shll_home4/libexec/shll/current" 2>/dev/null || true))"
+    cat "$work/err4" >&2
+fi
+
+if [ "$fails" -ne 0 ]; then
+    exit 1
+fi

@@ -8,12 +8,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/sahil87/shll/internal/changelog"
 	"github.com/sahil87/shll/internal/proc"
+	"github.com/sahil87/shll/internal/releases"
 )
 
 // changelogServer starts an httptest.Server serving the given per-repo release
@@ -348,24 +350,26 @@ func TestChangelog_BareSweepZeroInstalledPrintsMessage(t *testing.T) {
 	}
 }
 
-func TestChangelog_NoRangeBrewMissingHint(t *testing.T) {
-	// A no-range form needs brew to anchor the range; when brew is absent it prints
-	// the same brew-missing hint as update/install and exits non-zero.
+func TestChangelog_NoRangeDirectInstallWithoutBrew(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "shll-home")
+	t.Setenv(releases.EnvShllHome, home)
+	tuTool, _ := rosterTool("tu")
+	seedDirectInstall(t, home, "tu", "0.6.2", map[string]string{"tu": "tu"}, tuTool.releaseSpec().Symlinks)
+
+	changelogServer(t, map[string]string{
+		"tu": relJSON([3]string{"v0.6.4", "tu 0.6.4", "fixed"}),
+	})
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
-		if req.Name == brewBinary {
-			return proc.Result{Err: proc.ErrNotFound}
-		}
-		return proc.Result{}
+		return proc.Result{Err: proc.ErrNotFound} // Brew-free machine
 	}}
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	err := runChangelog(context.Background(), &stdout, &stderr, []string{"tu"})
-	if !errors.Is(err, errSilent) {
-		t.Fatalf("err = %v, want errSilent when brew missing for a no-range form", err)
+	if err := runChangelog(context.Background(), &stdout, &stderr, []string{"tu"}); err != nil {
+		t.Fatalf("runChangelog err = %v, stderr: %s", err, stderr.String())
 	}
-	if !strings.Contains(stderr.String(), brewMissingHint) {
-		t.Fatalf("stderr = %q, want brew-missing hint", stderr.String())
+	if !strings.Contains(stdout.String(), "0.6.2 -> 0.6.4") || !strings.Contains(stdout.String(), "tu 0.6.4") {
+		t.Errorf("unexpected changelog output:\n%s", stdout.String())
 	}
 }
 
@@ -387,7 +391,7 @@ func TestChangelog_ExplicitRangeSkipsBrewCheck(t *testing.T) {
 	if err := runChangelog(context.Background(), &stdout, &stderr, []string{"hop@0.1.17..0.1.18"}); err != nil {
 		t.Fatalf("explicit-range run must not gate on brew, err = %v", err)
 	}
-	if strings.Contains(stderr.String(), brewMissingHint) {
+	if strings.Contains(stderr.String(), "requires Homebrew") {
 		t.Fatalf("explicit-range run must not print brew-missing hint, stderr = %q", stderr.String())
 	}
 	if !strings.Contains(stdout.String(), "hop18") {

@@ -35,7 +35,7 @@ shll changelog tu@0.6.2..0.6.4 hop@0.1.16..0.1.18   # multiple (this is what `sh
 `resolveChangelog` resolves every spec **concurrently** — one goroutine per spec, results indexed by position to preserve spec/roster order (mirroring `FetchAll`/`probeRoster`). Each spec makes at most one brew read + one GitHub fetch:
 
 - **Explicit range** (`tool@old..new`) — never consults brew; normalizes both bounds (`NormalizeVer`) and calls `changelog.FetchRange` with `(old, new]`. Works regardless of install state (`TestChangelog_ExplicitRangeWorksUninstalled`).
-- **No-range** (bare-command sweep or a `tool`-only spec) — the range is `installed-version → latest-release`. The installed anchor comes from brew (`installedVersion` → `brew list --formula --versions`, via `internal/proc`); the latest comes from the shared [internal/versions](/internal/versions.md) resolver seam (`versions.LatestGitHub`, a thin delegation to `changelog.LatestTag`) whose returned release list is then **filtered locally** via `changelog.ReleasesInRange` (one GET per repo, never a second fetch — the seam passes the release list through unchanged, so `TestChangelog_NoRangeSingleFetchPerRepo` still asserts GET count == 1). Consuming the seam rather than `changelog.LatestTag` directly leaves changelog's CLI surface, output, and single-GET no-range contract unchanged (puxw).
+- **No-range** (bare-command sweep or a `tool`-only spec) — the range is `installed-version → latest-release`. `installedVersionForSpec` resolves the installed anchor via `probeInstalledVersionAny(ctx, home, ...)` (direct managed `libexec/<tool>/current`, then `--version` / delegated `Probe`, then optional `brew list` fallback when `hasBrew(ctx)` is true); the latest comes from [`versions.LatestGitHub`](/internal/versions.md) and is filtered locally via `changelog.ReleasesInRange` (one GET per repo).
 
 ### The bare sweep (no args)
 
@@ -52,9 +52,9 @@ Missing-tool handling depends on the form:
 
 Pinned by `TestChangelog_NamedNotInstalledErrorsNoRangeOnly`.
 
-### Brew precondition — gated on whether brew is actually read
+### Brew-free execution
 
-The no-range forms need brew to anchor the range, so `specsNeedBrew(specs)` (true iff any spec is non-explicit) gates a `hasBrew` check that prints the shared `brewMissingHint` and returns `errSilent` when brew is absent — mirroring how `install`/`update` gate on brew only when they will read it. A run made up **entirely** of explicit `tool@old..new` ranges skips the precondition (`TestChangelog_NoRangeBrewMissingHint`, `TestChangelog_ExplicitRangeSkipsBrewCheck`).
+`shll changelog` has no `hasBrew` precondition for either explicit-range or no-range forms; it works cleanly on Brew-free direct-installed hosts and falls back to `brew list` only when `brew` is present on `PATH`.
 
 ## Output shape
 

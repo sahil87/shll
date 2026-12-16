@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "`shll check-updates` — read-only update-check surface for shll-self + every roster tool: the `--source released|github` enum flag (default `released` = hexokit.com versions manifest + notify policy, shll.ai fallback; `github` = release tags), legacy-name manifest-key fallback, the `--json` machine contract (schema 1, unresolvable rows omitted, `notify`/`notable` released-only), `notable` threshold semantics, human table, 0/1/2 exit codes with per-tool github-backend degradation."
+description: "`shll check-updates` — Brew-free read-only update-check surface for shll-self + every roster tool: the `--source released|github` enum flag (default `released`), legacy-name manifest-key fallback, direct/PATH/optional-brew installed-version probes, `--json` contract (schema 1), `notable` threshold semantics, human table, and 0/1/2 exit codes."
 ---
 # cli/check-updates
 
@@ -54,13 +54,13 @@ The freshness caveat is accepted: `versions.json` regenerates on site deploys fr
 
 ## Resolution — concurrent, order-preserving
 
-`resolveCheckUpdates` resolves every target **concurrently** (one goroutine per target, results written into a fixed-size slice **indexed by position** so output stays shll-first roster order — the `resolveChangelog`/`probeInstalled` pattern). `resolveOneTarget` makes one installed-anchor read (a brew read for brew-managed tools, the delegated `Probe` spec for a non-brew tool — t26g) plus, on the `github` backend, one GitHub releases fetch; the `released` backend looks the target up in the already-fetched manifest with no further network access. All versions are normalized via `changelog.NormalizeVer` (strip `v` prefix + brew `_N` revision) so both sides share one comparable form.
+`resolveCheckUpdates` resolves every target **concurrently** (one goroutine per target, results written into a fixed-size slice **indexed by position** so output stays shll-first roster order — the `resolveChangelog`/`probeInstalled` pattern). `resolveOneTarget` resolves the installed version via `probeInstalledVersionAny(ctx, home, ...)` (checking direct managed `libexec/<tool>/current` first, then `--version` on `PATH` / delegated `Probe` spec, and falling back to `brew list` only when `hasBrew(ctx)` is true; for `shll`, checking `libexec/shll/current`, then optional `brew list`, then non-`dev` `shllSelfVersion()`). Homebrew is not required.
 
 `rowResolved` (both `installed` and `latest` non-empty) is the JSON unresolvable-row emit condition. `rowUpdateAvailable` is `installed < latest` via `changelog.CompareVer`.
 
-## Brew gate
+## Brew-free execution
 
-The brew-managed installed anchors are brew reads (shll-self included), so brew must be present **regardless of backend** — mirroring [changelog's no-range gate](/cli/changelog.md#brew-precondition--gated-on-whether-brew-is-actually-read). `!hasBrew(ctx)` prints the shared `brewMissingHint` on stderr and returns `errSilent` (exit 1), checked **before** any backend fetch (the released manifest guard confirms the gate precedes the fetch). Pinned by `TestCheckUpdates_BrewMissingHint`.
+`shll check-updates` has no `hasBrew` precondition and runs cleanly on Brew-free machines installed via direct GitHub Releases. Homebrew is consulted only as a fallback in `probeInstalledVersionAny` when `brew` is on `PATH` and a tool is not directly managed under `<shll-home>`.
 
 ## `--json` machine contract
 

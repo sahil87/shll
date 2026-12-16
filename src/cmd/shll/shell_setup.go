@@ -194,14 +194,17 @@ func buildBlockBody(lines []string) []byte {
 // NOT recognized by findBlockWith and so are dropped when the block is rewritten
 // — the active stale-line cleanup.
 func wantLines(_ blockMatch, shell string) []string {
-	return []string{evalLine(shell)}
+	lines := make([]string, 0, len(shllPathInitLines)+1)
+	lines = append(lines, shllPathInitLines...)
+	lines = append(lines, evalLine(shell))
+	return lines
 }
 
-// buildBlock returns the eval-only block under the new sentinel for the given
-// shell. It routes through buildBlockBody so every path shares the same sentinel
-// constants. Used by --print and as the fresh-install body.
+// buildBlock returns the managed PATH + eval block under the new sentinel for
+// the given shell. It routes through buildBlockBody so every path shares the
+// same sentinel constants. Used by --print and as the fresh-install body.
 func buildBlock(shell string) []byte {
-	return buildBlockBody([]string{evalLine(shell)})
+	return buildBlockBody(wantLines(blockMatch{}, shell))
 }
 
 // blockMatch describes a located shll-managed block: its inclusive byte range

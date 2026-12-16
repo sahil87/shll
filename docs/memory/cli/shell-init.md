@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "`shll shell-init <shell>` — composition rules across roster tools, eval-safety invariants, deterministic ordering."
+description: "`shll shell-init <shell>` — idempotent `shll/bin` PATH prepending preserving `rk/shims` ordering ahead of per-tool init blocks, eval-safety invariants, and deterministic roster ordering."
 ---
 # cli/shell-init
 
@@ -25,7 +25,13 @@ A single eval line replaces what would otherwise be N per-tool eval lines (today
 
 2. **Unsupported shell.** Argument is not in `supportedShells = []string{"zsh", "bash"}` → return `errExitCode{code: 2, msg: ...}`. Exit code: **2**. stdout: empty.
 
-3. **Composition loop.** For each tool in `Roster` (in order):
+3. **shll `PATH` & `rk/shims` guard.** Emit `# ── shll ──` followed by `shllPathInitLines` (`shllPathInitBlock()`):
+   - Idempotently prepend `${SHLL_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/shll}/bin` to `PATH`.
+   - If `${XDG_DATA_HOME:-$HOME/.local/share}/rk/shims` is already in `PATH` and not first, re-hoist it ahead of `shll/bin` without duplicating entries, preserving `rk doctor`'s tmux-guard shim invariant even when managed `tmux` lives in `shll/bin`.
+   - Export `PATH` and `unset _shll_bin _rk_shims`.
+   The snippet uses POSIX parameter expansion and is 100% eval-safe in both `zsh` and `bash`.
+
+4. **Composition loop.** For each tool in `Roster` (in order):
    - Skip if `len(tool.ShellInit) == 0` (tool has no shell integration).
    - Build argv via `substituteShell(tool.ShellInit, shell)` (replaces every `"<shell>"` token with the user-supplied shell name).
    - Run `proc.Run(ctx, argv[0], argv[1:]...)` (capture transport).
@@ -33,7 +39,7 @@ A single eval line replaces what would otherwise be N per-tool eval lines (today
    - On any other error: write `shll shell-init: <tool>: <err>` to stderr, set `anyFailed = true`, **and skip this tool's stdout** (eval-safety — failing tool's partial output never reaches stdout). Continue with the next tool. **No separator** is emitted for this tool.
    - On success (the only success-write path): emit the shell-comment separator `# ── <tool> ──` followed by a newline (see [Shell-comment separator](#shell-comment-separator)), then write the captured stdout bytes verbatim to the output writer.
 
-4. **Final exit.** If `anyFailed`, return `errSilent` (exit 1). Else return nil (exit 0).
+5. **Final exit.** If `anyFailed`, return `errSilent` (exit 1). Else return nil (exit 0).
 
 ## Eval-safety invariants
 

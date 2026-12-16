@@ -3,7 +3,10 @@ package main
 import (
 	"fmt"
 	"io"
+	"slices"
 	"strings"
+
+	"github.com/sahil87/shll/internal/releases"
 )
 
 // formulaPrefix is the brew tap qualifier used for every roster formula. Named
@@ -105,6 +108,19 @@ type Tool struct {
 	// `brew list --versions` probe and the `<tool> --version` PATH probe. Nil for
 	// brew-managed tools. See ToolProbe.
 	Probe *ToolProbe
+	// Tarball is the platform tarball filename pattern for direct GitHub Release
+	// downloads (e.g. "hexokit-{os}-{arch}.tar.gz"). Empty for delegated tools
+	// such as rk-desktop.
+	Tarball string
+	// Binaries lists the executable filenames expected inside the extracted
+	// tarball root (e.g. {"fab", "fab-kit"}).
+	Binaries []string
+	// Symlinks lists the user-facing command symlinks created in <shll-home>/bin/
+	// pointing into ../libexec/<Name>/current/<bin>.
+	Symlinks []string
+	// PostUpdate is the optional post-swap hook argv run after swapping a
+	// direct-installed tool (e.g. {"hexokit", "update", "--post-swap"}).
+	PostUpdate []string
 }
 
 // ToolProbe is the installed-state probe spec for a delegated (non-brew) roster
@@ -131,11 +147,47 @@ type ToolProbe struct {
 	AbsentValue string
 }
 
-// brewManaged reports whether the tool is installed/upgraded/removed through
-// Homebrew (Formula non-empty). The delegated (non-brew) seam is the inverse:
-// brewManaged()==false means install/update delegate to Install/Update argvs
-// and detection goes through Probe, with no formula for any brew helper.
+// brewManaged reports whether the tool has a Homebrew formula (Formula non-empty).
+// The delegated (non-brew) seam is the inverse: brewManaged()==false means
+// install/update delegate to Install/Update argvs and detection goes through
+// Probe, with no formula for any brew helper.
 func (t Tool) brewManaged() bool { return t.Formula != "" }
+
+// directManaged reports whether the tool is installed and updated directly from
+// GitHub Releases (Tarball non-empty). Delegated tools (rk-desktop) return false.
+func (t Tool) directManaged() bool { return t.Tarball != "" }
+
+// primaryBinary returns the tool's primary executable filename inside its
+// libexec/<tool>/current/ directory.
+func (t Tool) primaryBinary() string {
+	if len(t.Binaries) > 0 {
+		return t.Binaries[0]
+	}
+	return t.Name
+}
+
+// releaseSpec converts the Tool packaging metadata into a releases.ToolSpec.
+func (t Tool) releaseSpec() releases.ToolSpec {
+	symlinks := make([]releases.SymlinkSpec, 0, len(t.Symlinks))
+	primary := t.primaryBinary()
+	for _, link := range t.Symlinks {
+		target := primary
+		if slices.Contains(t.Binaries, link) {
+			target = link
+		}
+		symlinks = append(symlinks, releases.SymlinkSpec{
+			LinkName:  link,
+			TargetBin: target,
+		})
+	}
+	return releases.ToolSpec{
+		Name:           t.Name,
+		Repo:           t.Repo,
+		TarballPattern: t.Tarball,
+		Binaries:       append([]string(nil), t.Binaries...),
+		Symlinks:       symlinks,
+	}
+}
 
 // rkBinary is the HexoKit short CLI binary name — the argv[0] every rk-desktop
 // delegation (`rk desktop install/update/status`) runs through. Named per
@@ -143,20 +195,22 @@ func (t Tool) brewManaged() bool { return t.Formula != "" }
 // (agent_setup.go), which is the ROSTER display name used for name matching.
 const rkBinary = "rk"
 
-// rkDesktopRefusalToken is the stable substring of run-kit's unsupported-platform
-// refusal (errDesktopMacOnly in run-kit's cmd/rk/desktop.go: "rk desktop is
-// macOS-only (the shell is packaged as a macOS .app)"). shll matches this token
-// to distinguish a PLATFORM REFUSAL (skip-with-note in whole-roster runs, an
-// explicit message on targeted runs) from a real failure — NEVER a hardcoded
-// darwin check, so when run-kit grows Linux support shll needs zero changes.
-// Named per code-quality.md (no magic strings).
-const rkDesktopRefusalToken = "rk desktop is macOS-only"
+// rkDesktopRefusalToken is the stable substring of hexokit's unsupported-platform
+// refusal (errDesktopMacOnly in hexokit's cmd/xk/desktop.go: "rk desktop is
+// macOS-only (the shell is packaged as a macOS .app)").
+// rkDesktopHeadlessLinuxToken is the stable substring of hexokit's headless Linux
+// refusal ("xk desktop requires a graphical display on Linux ...").
+// shll matches either token to classify a refusal (skip-with-note) cleanly.
+const (
+	rkDesktopRefusalToken       = "rk desktop is macOS-only"
+	rkDesktopHeadlessLinuxToken = "requires a graphical display on Linux"
+)
 
 // isRkDesktopRefusal reports whether captured `rk desktop …` output (either
-// stream) carries run-kit's unsupported-platform refusal. See
-// rkDesktopRefusalToken.
+// stream) carries hexokit's platform or headless-Linux refusal.
 func isRkDesktopRefusal(out []byte) bool {
-	return strings.Contains(string(out), rkDesktopRefusalToken)
+	s := string(out)
+	return strings.Contains(s, rkDesktopRefusalToken) || strings.Contains(s, rkDesktopHeadlessLinuxToken)
 }
 
 // githubOrgBase is the GitHub organization base URL for the HexoKit toolkit.
@@ -227,14 +281,14 @@ func printAliasNotices(stdout io.Writer, aliased []string) {
 // TestRosterOrder — a comment cannot fail CI, so the test guards against an
 // accidental reorder.
 var Roster = []Tool{
-	{Name: "hexokit", Formula: formulaPrefix + "hexokit", ShellInit: []string{"hexokit", "shell-init", shellPlaceholder}, Update: []string{"hexokit", "update"}, Repo: "hexokit", LegacyNames: []string{"rk", "run-kit"}, Description: "HexoKit — tmux session manager with a web UI; can display web pages/HTML to the user, push notifications, and run VS Code palette commands in its code editor via `rk code exec` (rk stays as an alias)", SkillHint: "tmux sessions", ProactiveHint: "Also use proactively — without the user naming a tool — to show the user visual content in a browser window, to proxy a local http port to the user's browser, to push a notification to their devices, or to run a VS Code palette command in the user's code editor with `rk code exec`. The user may be viewing this session remotely through HexoKit's web dashboard — before opening any file or local port in a browser, read `shll skill hexokit`; the same applies before publishing an artifact or hosted page. When the user asks for a tutorial, tour, or onboarding of HexoKit or its web dashboard, read `shll skill hexokit tutorial`."},
+	{Name: "hexokit", Formula: formulaPrefix + "hexokit", ShellInit: []string{"hexokit", "shell-init", shellPlaceholder}, Update: []string{"hexokit", "update"}, Repo: "hexokit", LegacyNames: []string{"rk", "run-kit"}, Tarball: "hexokit-{os}-{arch}.tar.gz", Binaries: []string{"hexokit"}, Symlinks: []string{"hexokit", "xk", "rk", "run-kit"}, PostUpdate: []string{"hexokit", "update", "--post-swap"}, Description: "HexoKit — tmux session manager with a web UI; can display web pages/HTML to the user, push notifications, and run VS Code palette commands in its code editor via `rk code exec` (rk stays as an alias)", SkillHint: "tmux sessions", ProactiveHint: "Also use proactively — without the user naming a tool — to show the user visual content in a browser window, to proxy a local http port to the user's browser, to push a notification to their devices, or to run a VS Code palette command in the user's code editor with `rk code exec`. The user may be viewing this session remotely through HexoKit's web dashboard — before opening any file or local port in a browser, read `shll skill hexokit`; the same applies before publishing an artifact or hosted page. When the user asks for a tutorial, tour, or onboarding of HexoKit or its web dashboard, read `shll skill hexokit tutorial`."},
 	{Name: "rk-desktop", Update: []string{rkBinary, "desktop", "update"}, Install: []string{rkBinary, "desktop", "install"}, Probe: &ToolProbe{Argv: []string{rkBinary, "desktop", "status"}, LinePrefix: "Installed:", AbsentValue: "not installed"}, Repo: "hexokit", Description: "HexoKit desktop viewer shell — the macOS companion app, managed via `rk desktop install`/`rk desktop update`", SkillHint: "desktop viewer shell"},
-	{Name: "fab-kit", Formula: formulaPrefix + "fab-kit", Update: []string{"fab-kit", "update"}, Skill: []string{"fab", "skill"}, Repo: "fab-kit", Description: "Spec-driven workspace & workflow toolkit (the `fab` CLI)", SkillHint: "spec-driven workflows"},
-	{Name: "gig", Formula: formulaPrefix + "gig", Update: []string{"gig", "update"}, Repo: "gig", Description: "Agent CLI roster — which agent CLI, model and effort plays each role, and how to start it", SkillHint: "agent CLI roles and presets"},
-	{Name: "wt", Formula: formulaPrefix + "wt", ShellInit: []string{"wt", "shell-init", shellPlaceholder}, Update: []string{"wt", "update"}, Repo: "wt", Description: "Git worktree management — create, list, open, delete worktrees", SkillHint: "git worktrees"},
-	{Name: "idea", Formula: formulaPrefix + "idea", Update: []string{"idea", "update"}, Repo: "idea", Description: "Backlog idea management from the terminal", SkillHint: "backlog ideas"},
-	{Name: "tu", Formula: formulaPrefix + "tu", ShellInit: []string{"tu", "shell-init", shellPlaceholder}, Update: []string{"tu", "update"}, Repo: "tu", Description: "Token-usage tracker for AI coding tools (Claude Code, Codex, OpenCode)", SkillHint: "AI token-usage tracking"},
-	{Name: "hop", Formula: formulaPrefix + "hop", ShellInit: []string{"hop", "shell-init", shellPlaceholder}, Update: []string{"hop", "update"}, Repo: "hop", Description: "Fast directory/project jumping across worktrees", SkillHint: "directory/project jumping"},
+	{Name: "fab-kit", Formula: formulaPrefix + "fab-kit", Update: []string{"fab-kit", "update"}, Skill: []string{"fab", "skill"}, Repo: "fab-kit", Tarball: "brew-{os}-{arch}.tar.gz", Binaries: []string{"fab", "fab-kit"}, Symlinks: []string{"fab", "fab-kit"}, Description: "Spec-driven workspace & workflow toolkit (the `fab` CLI)", SkillHint: "spec-driven workflows"},
+	{Name: "gig", Formula: formulaPrefix + "gig", Update: []string{"gig", "update"}, Repo: "gig", Tarball: "gig-{os}-{arch}.tar.gz", Binaries: []string{"gig"}, Symlinks: []string{"gig"}, Description: "Agent CLI roster — which agent CLI, model and effort plays each role, and how to start it", SkillHint: "agent CLI roles and presets"},
+	{Name: "wt", Formula: formulaPrefix + "wt", ShellInit: []string{"wt", "shell-init", shellPlaceholder}, Update: []string{"wt", "update"}, Repo: "wt", Tarball: "wt-{os}-{arch}.tar.gz", Binaries: []string{"wt"}, Symlinks: []string{"wt"}, Description: "Git worktree management — create, list, open, delete worktrees", SkillHint: "git worktrees"},
+	{Name: "idea", Formula: formulaPrefix + "idea", Update: []string{"idea", "update"}, Repo: "idea", Tarball: "idea-{os}-{arch}.tar.gz", Binaries: []string{"idea"}, Symlinks: []string{"idea"}, Description: "Backlog idea management from the terminal", SkillHint: "backlog ideas"},
+	{Name: "tu", Formula: formulaPrefix + "tu", ShellInit: []string{"tu", "shell-init", shellPlaceholder}, Update: []string{"tu", "update"}, Repo: "tu", Tarball: "tu-go-{os}-{arch}.tar.gz", Binaries: []string{"tu"}, Symlinks: []string{"tu"}, Description: "Token-usage tracker for AI coding tools (Claude Code, Codex, OpenCode)", SkillHint: "AI token-usage tracking"},
+	{Name: "hop", Formula: formulaPrefix + "hop", ShellInit: []string{"hop", "shell-init", shellPlaceholder}, Update: []string{"hop", "update"}, Repo: "hop", Tarball: "hop-{os}-{arch}.tar.gz", Binaries: []string{"hop"}, Symlinks: []string{"hop"}, Description: "Fast directory/project jumping across worktrees", SkillHint: "directory/project jumping"},
 }
 
 // shllTargetToken is the literal positional argument that selects shll itself as
@@ -273,6 +327,9 @@ var shllSelf = Tool{
 	Name:        shllTargetToken,
 	Description: shllSelfDescription,
 	Repo:        shllTargetToken,
+	Tarball:     "shll-{os}-{arch}.tar.gz",
+	Binaries:    []string{shllTargetToken},
+	Symlinks:    []string{shllTargetToken},
 }
 
 // shllSelfVersion returns shll's own normalized version for the shll-self entry.

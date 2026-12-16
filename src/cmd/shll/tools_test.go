@@ -92,13 +92,58 @@ func TestRkDesktopEntry(t *testing.T) {
 // check — so a platform refusal is distinguishable from a real failure.
 func TestIsRkDesktopRefusal(t *testing.T) {
 	if !isRkDesktopRefusal([]byte("Error: rk desktop is macOS-only (the shell is packaged as a macOS .app)\n")) {
-		t.Error("refusal message not detected")
+		t.Error("macOS-only refusal message not detected")
+	}
+	if !isRkDesktopRefusal([]byte("Error: xk desktop requires a graphical display on Linux (no DISPLAY or WAYLAND_DISPLAY set; pass --force to install anyway)\n")) {
+		t.Error("headless Linux refusal message not detected")
 	}
 	if isRkDesktopRefusal([]byte("Installed: v1.2.3\n")) {
 		t.Error("ordinary status output misdetected as a refusal")
 	}
 	if isRkDesktopRefusal(nil) {
 		t.Error("empty output misdetected as a refusal")
+	}
+}
+
+func TestRosterDirectPackagingSpecs(t *testing.T) {
+	if shllSelf.Tarball != "shll-{os}-{arch}.tar.gz" {
+		t.Errorf("shllSelf.Tarball = %q", shllSelf.Tarball)
+	}
+	wantTarball := map[string]string{
+		"hexokit": "hexokit-{os}-{arch}.tar.gz",
+		"fab-kit": "brew-{os}-{arch}.tar.gz",
+		"gig":     "gig-{os}-{arch}.tar.gz",
+		"wt":      "wt-{os}-{arch}.tar.gz",
+		"idea":    "idea-{os}-{arch}.tar.gz",
+		"tu":      "tu-go-{os}-{arch}.tar.gz",
+		"hop":     "hop-{os}-{arch}.tar.gz",
+	}
+	for _, tool := range Roster {
+		if tool.Name == "rk-desktop" {
+			if tool.directManaged() {
+				t.Error("rk-desktop must remain delegated (not directManaged)")
+			}
+			continue
+		}
+		if tool.Tarball != wantTarball[tool.Name] {
+			t.Errorf("%s Tarball = %q, want %q", tool.Name, tool.Tarball, wantTarball[tool.Name])
+		}
+		spec := tool.releaseSpec()
+		if len(spec.Binaries) == 0 || len(spec.Symlinks) == 0 {
+			t.Errorf("%s releaseSpec missing Binaries or Symlinks: %+v", tool.Name, spec)
+		}
+	}
+	hk, _ := rosterTool("hexokit")
+	if len(hk.Symlinks) != 4 || hk.Symlinks[1] != "xk" {
+		t.Errorf("hexokit Symlinks = %v, want [hexokit xk rk run-kit]", hk.Symlinks)
+	}
+	if len(hk.PostUpdate) == 0 {
+		t.Error("hexokit must declare PostUpdate")
+	}
+	fab, _ := rosterTool("fab-kit")
+	fabSpec := fab.releaseSpec()
+	if len(fabSpec.Symlinks) != 2 || fabSpec.Symlinks[0].TargetBin != "fab" || fabSpec.Symlinks[1].TargetBin != "fab-kit" {
+		t.Errorf("fab-kit Symlinks = %+v", fabSpec.Symlinks)
 	}
 }
 

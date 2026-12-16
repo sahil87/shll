@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/sahil87/shll/internal/proc"
+	"github.com/sahil87/shll/internal/releases"
 	"github.com/sahil87/shll/internal/versions"
 )
 
@@ -92,6 +94,7 @@ func happyBrew() map[string]string {
 }
 
 func TestCheckUpdates_ReleasedHappyPathTable(t *testing.T) {
+	t.Setenv(releases.EnvShllHome, t.TempDir())
 	checkUpdatesManifestServer(t, http.StatusOK, happyManifest)
 	installFakeRunner(t, checkUpdatesBrewFake(happyBrew()))
 
@@ -145,6 +148,7 @@ func TestCheckUpdates_ReleasedHappyPathTable(t *testing.T) {
 }
 
 func TestCheckUpdates_JSONContractReleased(t *testing.T) {
+	t.Setenv(releases.EnvShllHome, t.TempDir())
 	checkUpdatesManifestServer(t, http.StatusOK, happyManifest)
 	installFakeRunner(t, checkUpdatesBrewFake(happyBrew()))
 
@@ -340,23 +344,30 @@ func TestCheckUpdates_UnsupportedSchemaFailsCheck(t *testing.T) {
 	}
 }
 
-func TestCheckUpdates_BrewMissingHint(t *testing.T) {
-	checkUpdatesManifestGuard(t) // the gate precedes any backend fetch
+func TestCheckUpdates_DirectInstallWithoutBrew(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "shll-home")
+	t.Setenv(releases.EnvShllHome, home)
+	wtTool, _ := rosterTool("wt")
+	seedDirectInstall(t, home, "wt", "0.1.2", map[string]string{"wt": "wt"}, wtTool.releaseSpec().Symlinks)
+	seedDirectInstall(t, home, "shll", "0.1.5", map[string]string{"shll": "shll"}, shllSelf.releaseSpec().Symlinks)
+
+	checkUpdatesManifestServer(t, http.StatusOK, happyManifest)
 	installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
-		return proc.Result{Err: proc.ErrNotFound}
+		return proc.Result{Err: proc.ErrNotFound} // Brew-free machine
 	}})
 
 	var stdout, stderr bytes.Buffer
-	err := runCheckUpdates(context.Background(), &stdout, &stderr, sourceReleased, false)
-	if !errors.Is(err, errSilent) {
-		t.Fatalf("err = %v, want errSilent", err)
+	if err := runCheckUpdates(context.Background(), &stdout, &stderr, sourceReleased, false); err != nil {
+		t.Fatalf("runCheckUpdates err = %v, stderr: %s", err, stderr.String())
 	}
-	if got := strings.TrimSpace(stderr.String()); got != brewMissingHint {
-		t.Errorf("stderr = %q, want %q", got, brewMissingHint)
+	out := stdout.String()
+	if !strings.Contains(out, "0.1.5 -> 0.1.6") || !strings.Contains(out, "0.1.2 -> 0.1.3") {
+		t.Errorf("expected direct-managed versions in table:\n%s", out)
 	}
 }
 
 func TestCheckUpdates_NotInManifestRow(t *testing.T) {
+	t.Setenv(releases.EnvShllHome, t.TempDir())
 	// A tool installed locally but absent from the manifest: the human row says
 	// so (nothing hidden from humans); the JSON omits it (unresolvable-row rule).
 	checkUpdatesManifestServer(t, http.StatusOK, `{
@@ -389,6 +400,7 @@ func TestCheckUpdates_NotInManifestRow(t *testing.T) {
 }
 
 func TestCheckUpdates_EmptyResolvedSetEmitsEmptyArray(t *testing.T) {
+	t.Setenv(releases.EnvShllHome, t.TempDir())
 	// Nothing installed: tools is [] — never null — so consumers index
 	// unconditionally.
 	checkUpdatesManifestServer(t, http.StatusOK, `{"schema": 1, "tools": {}}`)

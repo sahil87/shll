@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/sahil87/shll/internal/proc"
+	"github.com/sahil87/shll/internal/releases"
 )
 
 // Marker labels printed for each tool's worst-applicable check. Plain ASCII so
@@ -45,8 +46,10 @@ const (
 const (
 	// A missing brew-managed tool can be repaired by the suite installer.
 	suggestMissing = "run 'shll install'"
-	// suggestUnreportableFmt takes (tool name, tool formula).
-	suggestUnreportableFmt = "installed but '%s --version' failed — try 'brew reinstall %s'"
+	// suggestUnreportableFmt takes (tool name, tool name).
+	suggestUnreportableFmt = "installed but '%s --version' failed — try 'shll update %s' (or 'shll install')"
+	// suggestTmuxBelowFloorFmt takes the installed tmux version.
+	suggestTmuxBelowFloorFmt = "tmux %s is below 3.8 — run 'shll install'"
 	// suggestDelegatedMissingFmt is the install hint for a delegated (non-brew)
 	// tool whose probe reports absent — there is no formula to brew-install, so
 	// the suggestion names the tool's delegated install argv (e.g. `rk desktop
@@ -86,6 +89,7 @@ type doctorResult struct {
 	Tool       string `json:"tool"`
 	Status     string `json:"status"`
 	Version    string `json:"version"`
+	Source     string `json:"source,omitempty"`
 	OnPath     bool   `json:"on_path"`
 	VersionOK  bool   `json:"version_ok"`
 	ShellInit  bool   `json:"shell_init"`
@@ -99,13 +103,13 @@ func newDoctorCmd() *cobra.Command {
 		Use:   "doctor",
 		Short: "verify every shll tool is installed, runnable, and wired",
 		Long: `Verify the HexoKit toolkit is correctly installed and wired. For every roster
-tool, doctor checks that (1) the binary is on PATH, (2) it reports a version (so
-a half-installed/stale brew link is caught), (3) its Homebrew formula is trusted
-(so a future 'brew upgrade' won't be refused on Homebrew 6.0+), and (4) — for
-tools that ship shell integration (hexokit, wt, tu, hop) — shll's composed
-shell-init eval block is present in your rc file. rk-desktop is not a brew
-formula: its checks (1)-(2) run through ` + "`rk desktop status`" + ` instead,
-and the trust check does not apply.
+tool, doctor checks that (1) the binary is on PATH, (2) it reports a version,
+(3) for legacy Homebrew /Cellar/ installs only, whether its formula is trusted
+(direct GitHub Release installs verify SHA256 digests and skip brew trust), and
+(4) — for tools that ship shell integration (hexokit, wt, tu, hop) — shll's
+composed shell-init eval block is present in your rc file. rk-desktop is
+checked through ` + "`rk desktop status`" + `. doctor also checks that tmux >= 3.8 is
+available (reporting source: system or shll-managed).
 
 Each tool gets one line with an OK / WARN / FAIL marker; non-OK lines carry an
 actionable suggestion. A missing or non-running binary is FAIL; an installed tool
@@ -148,36 +152,17 @@ func runDoctor(ctx context.Context, jsonOut bool, env func(string) string, stdou
 		ctx = context.Background()
 	}
 
-	// The wiring fact is a single rc-file fact shared by every shell-init tool
-	// (shll's composed eval block covers them all), so resolve it ONCE up front.
+	home, _ := releases.ManagedHomeWithEnv(env)
 	fact := resolveWiringFact(env)
-
-	// The trust fact is a single brew-wide fact (one `brew trust --json=v1`
-	// query), so resolve it ONCE up front too — mirroring the single-rc-read
-	// wiring fact. Gated by brewTrustAvailable: a brew absent or too old to ship
-	// `brew trust` (pre-6.0, where trust isn't required anyway) yields
-	// available=false and the per-tool trust sub-check is skipped silently
-	// (Constitution V — never WARN on a state we can't determine).
 	trust := resolveTrustFact(ctx)
 
-	results := make([]doctorResult, 0, len(Roster)+1)
+	results := make([]doctorResult, 0, len(Roster)+2)
 	anyFail := false
-	// shll-first row: shll is the running process, so its binary is always
-	// present and its version comes from the package var (shllSelfVersion, NOT a
-	// `shll --version` self-subprocess). shll ships no shell-init, so — like
-	// idea/fab-kit/gig — no wiring check applies (ShellInit:false). The row IS
-	// checkable for one thing: a placed-but-stale agent skill (WARN — see
-	// shllDoctorResult). It is built directly (never via evaluateTool, which
-	// would spawn a subprocess), and since it can at worst WARN it deliberately
-	// does NOT touch anyFail — the scriptable any-FAIL→exit-1 contract holds.
 	results = append(results, shllDoctorResult(env))
 	for _, tool := range Roster {
-		// Delegated (non-brew) tools take a dedicated evaluation: no `--version`
-		// PATH probe, no formula-trust check, no wiring check — their Probe spec
-		// IS the check (see evaluateDelegatedTool).
 		var res doctorResult
 		if tool.brewManaged() {
-			res = evaluateTool(ctx, tool, fact, trust)
+			res = evaluateTool(ctx, home, tool, fact, trust)
 		} else {
 			res = evaluateDelegatedTool(ctx, tool)
 		}
@@ -186,6 +171,11 @@ func runDoctor(ctx context.Context, jsonOut bool, env func(string) string, stdou
 		}
 		results = append(results, res)
 	}
+	tmuxRes := evaluateTmux(ctx, home)
+	if tmuxRes.Status == markerFail {
+		anyFail = true
+	}
+	results = append(results, tmuxRes)
 
 	var renderErr error
 	if jsonOut {
@@ -273,20 +263,13 @@ func resolveTrustFact(ctx context.Context) trustFact {
 
 // evaluateTool composes the per-tool checks into a doctorResult with the
 // worst-applicable marker (FAIL > WARN > OK) and the matching suggestion.
-func evaluateTool(ctx context.Context, tool Tool, fact wiringFact, trust trustFact) doctorResult {
+func evaluateTool(ctx context.Context, home string, tool Tool, fact wiringFact, trust trustFact) doctorResult {
 	res := doctorResult{
 		Tool:      tool.Name,
 		ShellInit: len(tool.ShellInit) > 0,
 	}
 
-	// The `--version` PATH probe runs FIRST so the reported on_path/version_ok/version
-	// fields are HONEST for every tool rather than asserted. --json consumers (CI)
-	// read these fields.
 	version, state := probeVersion(ctx, tool)
-	// Set the machine-readable probe facts ONCE, honestly, from the probe outcome:
-	// on_path is true unless the binary is missing; version_ok/version only when the
-	// probe reported a usable version. Every branch below (FAIL, WARN, OK) keeps
-	// these fields — none re-asserts them.
 	res.OnPath = state != versionMissing
 	res.VersionOK = state == versionOK
 	if state == versionOK {
@@ -300,21 +283,12 @@ func evaluateTool(ctx context.Context, tool Tool, fact wiringFact, trust trustFa
 		return res
 	case versionUnreportable:
 		res.Status = markerFail
-		res.Suggestion = fmt.Sprintf(suggestUnreportableFmt, tool.Name, tool.Formula)
+		res.Suggestion = fmt.Sprintf(suggestUnreportableFmt, tool.Name, tool.Name)
 		return res
 	}
-	// versionOK — binary checks pass; the probe facts are already set above.
 
-	// Trust sub-check (worst-check-wins WARN tier, alongside the wiring WARN).
-	// Applies to ALL installed BREW-MANAGED roster tools — not just shell-init
-	// ones — since every formula needs trust to upgrade on Homebrew 6.0+.
-	// (Delegated tools never reach evaluateTool — evaluateDelegatedTool owns
-	// them — so no formula-less trust lookup can occur.) A binary FAIL already
-	// returned above, so it dominates. The trust WARN is checked before wiring:
-	// an untrusted tool's next upgrade is refused outright (higher impact than an
-	// unwired but functional tool), and both are WARN so the exit code is identical
-	// either way. Skipped silently when trust state is unavailable (Constitution V).
-	if trust.available && !trust.trusts(tool.Formula) {
+	// Scope brew-trust warnings strictly to legacy Homebrew /Cellar/ installs.
+	if trust.available && isBrewCellarTool(home, tool) && !trust.trusts(tool.Formula) {
 		res.Status = markerWarn
 		res.Suggestion = fmt.Sprintf(suggestNotTrustedFmt, tool.Formula)
 		return res
@@ -461,6 +435,36 @@ func probeVersion(ctx context.Context, tool Tool) (string, versionState) {
 // MAY be colored green on a real TTY (ui.go's colorEnabled — doctor is
 // human-facing, not eval'd, so the shell-init eval-safety exception does not
 // apply); markers are plain ASCII otherwise.
+func evaluateTmux(ctx context.Context, home string) doctorResult {
+	st := probeTmuxStatus(ctx, home)
+	if !st.Installed {
+		return doctorResult{
+			Tool:       "tmux",
+			Status:     markerFail,
+			Suggestion: suggestMissing,
+		}
+	}
+	if !st.MeetsFloor {
+		return doctorResult{
+			Tool:       "tmux",
+			Status:     markerFail,
+			Version:    st.Version,
+			Source:     st.Source,
+			OnPath:     true,
+			VersionOK:  true,
+			Suggestion: fmt.Sprintf(suggestTmuxBelowFloorFmt, st.Version),
+		}
+	}
+	return doctorResult{
+		Tool:      "tmux",
+		Status:    markerOK,
+		Version:   st.Version,
+		Source:    st.Source,
+		OnPath:    true,
+		VersionOK: true,
+	}
+}
+
 func renderDoctorText(stdout io.Writer, results []doctorResult) error {
 	color := colorEnabled(stdout)
 	w := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
@@ -470,8 +474,12 @@ func renderDoctorText(stdout io.Writer, results []doctorResult) error {
 			problems++
 		}
 		detail := r.Suggestion
-		if r.Status == markerOK && r.ShellInit && r.Wired {
-			detail = "wired"
+		if r.Status == markerOK {
+			if r.ShellInit && r.Wired {
+				detail = "wired"
+			} else if r.Source != "" {
+				detail = r.Source
+			}
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", r.Tool, markerGlyph(r.Status, color), r.Version, detail)
 	}

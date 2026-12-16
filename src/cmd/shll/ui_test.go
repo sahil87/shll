@@ -154,7 +154,7 @@ func TestPrintUpdatePreview_AlignedColumns(t *testing.T) {
 	printUpdatePreview(&buf, rows, 0, len(rows))
 	// Longest label is "shll (self)" (11 chars); shorter labels are right-padded to
 	// 11 with a 2-space indent and a 2-space gap before the command.
-	want := "Would update 3 tools (brew metadata refresh first):\n" +
+	want := "Would update 3 tools:\n" +
 		"  shll (self)  brew upgrade sahil87/tap/shll\n" +
 		"  wt           wt update --skip-brew-update\n" +
 		"  idea         idea update\n"

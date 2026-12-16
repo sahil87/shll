@@ -3,57 +3,34 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"github.com/sahil87/shll/internal/releases"
 )
 
-// yesFlag is the bool flag (short -y) on `shll uninstall` that bypasses the
-// confirmation prompt (the scripting path). Named constant per
-// code-quality.md (no magic strings).
 const yesFlag = "yes"
-
-// yesFlagShorthand is the single-letter shorthand for --yes.
 const yesFlagShorthand = "y"
-
-// yesFlagUsage is the cobra usage string for --yes/-y.
 const yesFlagUsage = "skip the confirmation prompt (assume yes — for scripting)"
-
-// uninstallProceedPrompt is the confirmation prompt printed after the removal plan
-// when neither --yes nor --dry-run was given. Only an explicit affirmative proceeds.
 const uninstallProceedPrompt = "Proceed? [y/N] "
-
-// uninstallAbortedMsg is printed to stdout when the user declines the prompt (or
-// supplies anything other than an affirmative). The run then exits 0 with no write.
 const uninstallAbortedMsg = "Aborted — nothing was uninstalled."
-
-// uninstallNoTTYHint is the stderr hint printed when stdin is not a TTY and --yes
-// was not passed: shll cannot read an interactive answer, so it refuses rather than
-// removing without consent (fail-safe for pipes/CI).
 const uninstallNoTTYHint = "shll uninstall: refusing to uninstall without confirmation on a non-interactive stdin — pass --yes to proceed"
-
-// uninstallPlanHeader precedes the removal plan (the per-tool name/formula/version
-// rows) printed before the confirmation prompt.
 const uninstallPlanHeader = "The following will be uninstalled:"
-
-// uninstallNothingMsg is the nothing-to-do message for `shll uninstall` — printed when
-// no brew-managed suite tool is installed.
-// Named per code-quality.md (no magic strings), mirroring install.go's allInstalledMsg.
 const uninstallNothingMsg = "Nothing to uninstall."
-
-// delegatedUninstallNote is the skip-with-note line for a delegated (non-brew)
-// roster tool (rk-desktop): there is no brew keg to remove, so `shll uninstall`
-// never acts on it — removal belongs to the tool's own manager. Named per
-// code-quality.md (no magic strings).
 const desktopUninstallGuidance = "Quit the desktop app first. On Linux, run 'rk desktop uninstall' before removing the suite. On macOS, move HexoKit.app to the Trash."
 const delegatedUninstallNote = "managed separately. " + desktopUninstallGuidance
 
 const (
 	uninstallToolNamesRejected = "shll uninstall: tool names are no longer accepted — the toolkit is removed as a whole; run 'shll uninstall'"
 	uninstallFailedFmt         = "shll uninstall: brew uninstall failed: %v"
+	uninstallDirectFailedFmt   = "shll uninstall: remove %s failed: %v"
 	uninstallPreviewLabel      = "toolkit"
 	retainedKegFmt             = "%s: an older version is still installed — run 'brew uninstall --force %s'"
 	stillInstalledFmt          = "%s: still installed after brew uninstall failed"
@@ -68,34 +45,33 @@ const (
 	shellManualUnwireFmt  = "To remove shell integration manually, delete the block from '%s' through '%s' (or the legacy block from '%s' through '%s') in your shell startup file."
 )
 
-// uninstallTarget pairs a formula with the version shown in the removal plan.
 type uninstallTarget struct {
-	tool    Tool
-	version string
+	tool     Tool
+	version  string
+	symlinks []string
+	isDirect bool
+	isSelf   bool
+	hasInit  bool
 }
 
 func newUninstallCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "uninstall",
-		Short: "Remove the Homebrew-managed toolkit, including shll",
-		Long: `Uninstall the Homebrew-managed HexoKit toolkit.
+		Short: "Remove the HexoKit toolkit, including shll",
+		Long: `Uninstall the HexoKit toolkit.
 
-shll uninstall removes every installed brew-managed roster tool
-(` + "`hexokit`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`" + `) and shll itself when
-installed via Homebrew, in one brew command. The desktop app is managed separately.
+shll uninstall removes every direct-installed roster tool
+(` + "`hexokit`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`" + `), managed ` + "`tmux`" + ` (when
+installed under shll's managed root), and ` + "`shll`" + ` itself. When Homebrew is
+present and legacy ` + "`sahil87/tap/*`" + ` formulas remain installed, those are
+removed too. The desktop app is managed separately.
 ` + desktopUninstallGuidance + `
 
 shll uninstall prints a removal plan and optional cleanup steps to run before
 removal, then asks for confirmation (` + "`Proceed? [y/N]`" + `). Pass ` + "`--yes`" + ` (or ` + "`-y`" + `) to skip the prompt.
 On a non-interactive stdin (a pipe / CI) without ` + "`--yes`" + `, shll uninstall
-refuses rather than removing without consent. Pass ` + "`--dry-run`" + ` to preview the
-exact brew command without removing anything.
-
-shll checks Homebrew's inventory before removal and verifies removal afterward.
-An unreadable inventory or a remaining formula causes exit 1.
-Homebrew may remove individual formula trust records. Reinstall through the
-toolkit bootstrap to establish trust again. Daemon and shell cleanup are optional
-steps you can run separately.`,
+refuses rather than removing without consent. Pass ` + "`--dry-run`" + ` to preview what
+would be removed without deleting anything.`,
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			dryRun, _ := cmd.Flags().GetBool(dryRunFlag)
@@ -108,8 +84,6 @@ steps you can run separately.`,
 	return cmd
 }
 
-// runUninstall removes the installed formulas together so Homebrew can resolve
-// the removal order. Tests inject the prompt input, output writers and runner.
 func runUninstall(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, dryRun, yes bool, args []string) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -120,30 +94,40 @@ func runUninstall(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer
 		return errSilent
 	}
 
-	if !hasBrew(ctx) {
-		fmt.Fprintln(stderr, uninstallBrewMissingHint)
+	home, err := releases.ManagedHome()
+	if err != nil {
+		fmt.Fprintf(stderr, "shll uninstall: %v\n", err)
 		return errSilent
 	}
 
-	inventory, err := installedTapFormulae(ctx, suiteFormulae())
-	if err != nil {
-		fmt.Fprintf(stderr, uninstallInventoryErrorFmt+"\n", err)
-		return errSilent
+	brewPresent := hasBrew(ctx)
+	var brewInventory map[string]string
+	if brewPresent {
+		brewInventory, err = installedTapFormulae(ctx, suiteFormulae())
+		if err != nil {
+			fmt.Fprintf(stderr, uninstallInventoryErrorFmt+"\n", err)
+			return errSilent
+		}
 	}
-	targets := uninstallTargets(stdout, inventory)
-	if len(targets) == 0 {
+
+	directTargets := collectDirectUninstallTargets(home)
+	brewTargets := collectBrewUninstallTargets(stdout, brewInventory, directTargets)
+
+	if len(directTargets) == 0 && len(brewTargets) == 0 {
 		fmt.Fprintln(stdout, uninstallNothingMsg)
 		return nil
 	}
 
-	argv := brewUninstallArgv(targets)
 	if dryRun {
-		row := previewRow{label: uninstallPreviewLabel, cmd: argvString(argv...)}
-		printUninstallPreview(stdout, row, len(targets))
+		printMixedUninstallPreview(stdout, home, directTargets, brewTargets)
 		return nil
 	}
 
-	printRemovalPlan(stdout, targets)
+	allPlan := make([]uninstallTarget, 0, len(directTargets)+len(brewTargets))
+	allPlan = append(allPlan, directTargets...)
+	allPlan = append(allPlan, brewTargets...)
+	printRemovalPlan(stdout, allPlan)
+
 	if !yes {
 		if !stdinIsTTY(stdin) {
 			fmt.Fprintln(stderr, uninstallNoTTYHint)
@@ -156,39 +140,200 @@ func runUninstall(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer
 	}
 
 	start := nowFunc()
-	code, err := runStreamedChild(ctx, stdout, stderr, argv...)
-	if err != nil {
-		fmt.Fprintf(stderr, uninstallFailedFmt+"\n", err)
-		return errSilent
+	total := len(directTargets) + len(brewTargets)
+	removed := 0
+	shllRemoved := false
+	anyFailed := false
+
+	for _, d := range directTargets {
+		if err := removeDirectTarget(home, d); err != nil {
+			fmt.Fprintf(stderr, uninstallDirectFailedFmt+"\n", d.tool.Name, err)
+			anyFailed = true
+			continue
+		}
+		removed++
+		if d.isSelf {
+			shllRemoved = true
+		}
 	}
-	// Verify only what this batch tried to remove: an unrelated, already-absent
-	// formula's probe must not turn a successful removal into a failure.
-	removedFormulas := make([]string, 0, len(targets))
-	for _, target := range targets {
-		removedFormulas = append(removedFormulas, target.tool.Formula)
+	if len(directTargets) > 0 {
+		releases.RemoveEmptyManagedDirs(home)
 	}
-	inventory, err = installedTapFormulae(ctx, removedFormulas)
-	if err != nil {
-		fmt.Fprintf(stderr, verifyUninstallFailedFmt+"\n", err)
-		return errSilent
+
+	brewRanZero := len(brewTargets) == 0
+	if len(brewTargets) > 0 {
+		argv := brewUninstallArgv(brewTargets)
+		code, err := runStreamedChild(ctx, stdout, stderr, argv...)
+		if err != nil {
+			fmt.Fprintf(stderr, uninstallFailedFmt+"\n", err)
+			return errSilent
+		}
+		brewRanZero = code == 0
+		removedFormulas := make([]string, 0, len(brewTargets))
+		for _, target := range brewTargets {
+			removedFormulas = append(removedFormulas, target.tool.Formula)
+		}
+		postInv, err := installedTapFormulae(ctx, removedFormulas)
+		if err != nil {
+			fmt.Fprintf(stderr, verifyUninstallFailedFmt+"\n", err)
+			return errSilent
+		}
+		brewRemoved, brewShllRemoved := verifyUninstall(stderr, brewTargets, postInv, code == 0)
+		removed += brewRemoved
+		shllRemoved = shllRemoved || brewShllRemoved
+		if code != 0 || brewRemoved != len(brewTargets) {
+			anyFailed = true
+		}
 	}
-	removed, shllRemoved := verifyUninstall(stderr, targets, inventory, code == 0)
-	if code == 0 {
+
+	if brewRanZero {
 		fmt.Fprintln(stdout)
-		printSummaryTail(stdout, removed, len(targets), nowFunc().Sub(start), colorEnabled(stdout))
+		printSummaryTail(stdout, removed, total, nowFunc().Sub(start), colorEnabled(stdout))
 	}
 	if shllRemoved {
 		fmt.Fprintln(stdout, shllFarewellMsg)
 		fmt.Fprintf(stdout, shellManualUnwireFmt+"\n", openSentinel, closeSentinel, legacyOpenSentinel, legacyCloseSentinel)
 	}
-	if code != 0 || removed != len(targets) {
+	if anyFailed {
 		return errSilent
 	}
 	return nil
 }
 
-// verifyUninstall checks the targets again because Homebrew can leave older
-// kegs behind when the uninstall exits successfully.
+func collectDirectUninstallTargets(home string) []uninstallTarget {
+	if home == "" {
+		return nil
+	}
+	var targets []uninstallTarget
+	for i := len(Roster) - 1; i >= 0; i-- {
+		t := Roster[i]
+		if !t.directManaged() {
+			continue
+		}
+		if ver, ok := releases.InstalledVersion(home, t.Name, t.primaryBinary()); ok {
+			targets = append(targets, uninstallTarget{
+				tool:     t,
+				version:  ver,
+				symlinks: t.Symlinks,
+				isDirect: true,
+				hasInit:  len(t.ShellInit) > 0,
+			})
+		} else if _, err := os.Stat(releases.ToolLibexecDir(home, t.Name)); err == nil {
+			targets = append(targets, uninstallTarget{
+				tool:     t,
+				symlinks: t.Symlinks,
+				isDirect: true,
+				hasInit:  len(t.ShellInit) > 0,
+			})
+		}
+	}
+
+	if ver, ok := releases.InstalledVersion(home, releases.TmuxBinaryName, releases.TmuxBinaryName); ok {
+		targets = append(targets, uninstallTarget{
+			tool:     Tool{Name: releases.TmuxBinaryName},
+			version:  ver,
+			symlinks: []string{releases.TmuxBinaryName},
+			isDirect: true,
+		})
+	} else if _, err := os.Stat(releases.ToolLibexecDir(home, releases.TmuxBinaryName)); err == nil {
+		targets = append(targets, uninstallTarget{
+			tool:     Tool{Name: releases.TmuxBinaryName},
+			symlinks: []string{releases.TmuxBinaryName},
+			isDirect: true,
+		})
+	}
+
+	if ver, ok := releases.InstalledVersion(home, shllSelf.Name, shllSelf.primaryBinary()); ok {
+		targets = append(targets, uninstallTarget{
+			tool:     shllSelf,
+			version:  ver,
+			symlinks: shllSelf.Symlinks,
+			isDirect: true,
+			isSelf:   true,
+			hasInit:  true,
+		})
+	} else {
+		_, libErr := os.Stat(releases.ToolLibexecDir(home, shllSelf.Name))
+		_, binErr := os.Lstat(filepath.Join(releases.BinDir(home), shllSelf.Name))
+		if libErr == nil || binErr == nil {
+			targets = append(targets, uninstallTarget{
+				tool:     shllSelf,
+				symlinks: shllSelf.Symlinks,
+				isDirect: true,
+				isSelf:   true,
+				hasInit:  true,
+			})
+		}
+	}
+	return targets
+}
+
+func collectBrewUninstallTargets(stdout io.Writer, inventory map[string]string, directTargets []uninstallTarget) []uninstallTarget {
+	directSet := make(map[string]bool, len(directTargets))
+	for _, d := range directTargets {
+		directSet[d.tool.Name] = true
+	}
+
+	var targets []uninstallTarget
+	for _, tool := range Roster {
+		if !tool.brewManaged() {
+			fmt.Fprintf(stdout, "%s: %s\n", tool.Name, delegatedUninstallNote)
+			continue
+		}
+		if version, installed := inventory[tool.Formula]; installed {
+			targets = append(targets, uninstallTarget{tool: tool, version: version, hasInit: len(tool.ShellInit) > 0})
+		} else if !directSet[tool.Name] {
+			fmt.Fprintf(stdout, "%s: %s\n", tool.Name, notInstalledLabel)
+		}
+	}
+	slices.Reverse(targets)
+	if version, installed := inventory[shllFormula]; installed {
+		self := shllSelf
+		self.Formula = shllFormula
+		targets = append(targets, uninstallTarget{tool: self, version: version, isSelf: true, hasInit: true})
+	}
+	return targets
+}
+
+func removeDirectTarget(home string, target uninstallTarget) error {
+	if err := releases.RemoveManagedTool(home, target.tool.Name, target.symlinks); err != nil {
+		return err
+	}
+	if target.isSelf {
+		binPath := filepath.Join(releases.BinDir(home), shllSelf.Name)
+		if info, err := os.Lstat(binPath); err == nil && info.Mode()&os.ModeSymlink == 0 {
+			if err := os.Remove(binPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func printMixedUninstallPreview(stdout io.Writer, home string, directTargets, brewTargets []uninstallTarget) {
+	if len(directTargets) == 0 && len(brewTargets) > 0 {
+		row := previewRow{label: uninstallPreviewLabel, cmd: argvString(brewUninstallArgv(brewTargets)...)}
+		printUninstallPreview(stdout, row, len(brewTargets))
+		return
+	}
+	total := len(directTargets) + len(brewTargets)
+	fmt.Fprintf(stdout, uninstallPreviewHeaderFmt+"\n", total)
+	var rows []previewRow
+	for _, d := range directTargets {
+		rows = append(rows, previewRow{
+			label: d.tool.Name,
+			cmd:   fmt.Sprintf("remove %s", releases.ToolLibexecDir(home, d.tool.Name)),
+		})
+	}
+	if len(brewTargets) > 0 {
+		rows = append(rows, previewRow{
+			label: uninstallPreviewLabel,
+			cmd:   argvString(brewUninstallArgv(brewTargets)...),
+		})
+	}
+	printPreviewRows(stdout, rows)
+}
+
 func verifyUninstall(stderr io.Writer, targets []uninstallTarget, inventory map[string]string, brewSucceeded bool) (removed int, shllRemoved bool) {
 	for _, target := range targets {
 		formula := target.tool.Formula
@@ -206,31 +351,6 @@ func verifyUninstall(stderr io.Writer, targets []uninstallTarget, inventory map[
 	return removed, shllRemoved
 }
 
-// uninstallTargets reports skipped tools and collects installed formulas in
-// reverse roster order, with brew-managed shll last.
-func uninstallTargets(stdout io.Writer, inventory map[string]string) []uninstallTarget {
-	var targets []uninstallTarget
-	for _, tool := range Roster {
-		if !tool.brewManaged() {
-			fmt.Fprintf(stdout, "%s: %s\n", tool.Name, delegatedUninstallNote)
-			continue
-		}
-		if version, installed := inventory[tool.Formula]; installed {
-			targets = append(targets, uninstallTarget{tool: tool, version: version})
-		} else {
-			fmt.Fprintf(stdout, "%s: %s\n", tool.Name, notInstalledLabel)
-		}
-	}
-	slices.Reverse(targets)
-	if version, installed := inventory[shllFormula]; installed {
-		self := shllSelf
-		self.Formula = shllFormula
-		targets = append(targets, uninstallTarget{tool: self, version: version})
-	}
-	return targets
-}
-
-// brewUninstallArgv serves both the dry-run preview and the streamed brew call.
 func brewUninstallArgv(targets []uninstallTarget) []string {
 	argv := make([]string, 0, 2+len(targets))
 	argv = append(argv, brewBinary, "uninstall")
@@ -240,8 +360,6 @@ func brewUninstallArgv(targets []uninstallTarget) []string {
 	return argv
 }
 
-// printRemovalPlan prints the removal plan shown before the confirmation prompt: a
-// row per actionable tool and the optional cleanup commands to run first.
 func printRemovalPlan(stdout io.Writer, actionable []uninstallTarget) {
 	fmt.Fprintln(stdout, uninstallPlanHeader)
 	width := 0
@@ -258,8 +376,12 @@ func printRemovalPlan(stdout io.Writer, actionable []uninstallTarget) {
 		if version == "" {
 			version = "?"
 		}
-		fmt.Fprintf(stdout, "%s%s%s%s%s  (%s)\n", previewIndent, a.tool.Name, pad, previewGap, a.tool.Formula, version)
-		showShellHint = showShellHint || a.tool.Formula == shllFormula || len(a.tool.ShellInit) > 0
+		targetLabel := a.tool.Formula
+		if a.isDirect {
+			targetLabel = "direct"
+		}
+		fmt.Fprintf(stdout, "%s%s%s%s%s  (%s)\n", previewIndent, a.tool.Name, pad, previewGap, targetLabel, version)
+		showShellHint = showShellHint || a.isSelf || a.hasInit
 		stopDaemon = stopDaemon || a.tool.Name == hexokitToolName
 	}
 	if stopDaemon {
@@ -270,15 +392,10 @@ func printRemovalPlan(stdout io.Writer, actionable []uninstallTarget) {
 	}
 }
 
-// confirmProceed prints the prompt and reads one line from stdin, returning true only
-// on an explicit case-insensitive affirmative (`y` / `yes`). Anything else — a
-// negative, whitespace, EOF, or a malformed answer — is treated as "no" (the fail-safe
-// default matching the `[y/N]` capital-N convention). stdin is the injected reader
-// (the TTY check is the caller's responsibility, done before this call).
 func confirmProceed(stdin io.Reader, stdout io.Writer) bool {
 	fmt.Fprint(stdout, uninstallProceedPrompt)
 	reader := bufio.NewReader(stdin)
-	line, _ := reader.ReadString('\n') // EOF with no newline still returns the read bytes.
+	line, _ := reader.ReadString('\n')
 	answer := strings.ToLower(strings.TrimSpace(line))
 	return answer == "y" || answer == "yes"
 }

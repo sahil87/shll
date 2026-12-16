@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "`shll doctor` — read-only per-tool verification (binary on PATH, reports a version, formula trusted, shell-init wired; delegated non-brew tools get a probe-only check from their Probe spec — no trust/wiring), worst-check-wins `OK`/`WARN`/`FAIL` markers, `--json` mode, any-FAIL→exit-1. Reuses `version`'s probe (incl. its legacy-name fallback and the shared `parseProbeStatusLine`), the `setup shell` wiring detector, and `brew.go`'s trust list."
+description: "`shll doctor` — read-only per-tool verification (binary on PATH, reports a version, `/Cellar/`-scoped formula trust, shell-init wired; delegated `rk-desktop` probe; `tmux >= 3.8` check with `system`/`shll-managed` source), worst-check-wins `OK`/`WARN`/`FAIL` markers, `--json` mode, any-FAIL→exit-1."
 ---
 # cli/doctor
 
@@ -17,19 +17,19 @@ $ shll doctor
 shll       OK    v0.1.0
 hexokit    OK    v3.0.0
 rk-desktop FAIL           run 'rk desktop install'
-fab-kit    FAIL           installed but 'fab-kit --version' failed — try 'brew reinstall sahil87/tap/fab-kit'
+fab-kit    FAIL           installed but 'fab-kit --version' failed — try 'shll update fab-kit' (or 'shll install')
 wt         OK    v1.4.0   wired
 idea       OK    v0.3.1
 tu         WARN  v2.0.0   not wired — run 'shll setup shell' then 'exec $SHELL'
 hop        FAIL           run 'shll install'
+tmux       OK    3.8a     shll-managed
 
-4 of 8 tools have problems. Run the suggested commands above, then re-run shll doctor.
+4 of 10 tools have problems. Run the suggested commands above, then re-run shll doctor.
 ```
 
-- Ordering is **shll-first, then roster-declared order** (bb7r): the always-OK `shll` row is prepended (`runDoctor`), followed by the `Roster` in its declared `hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop` order — importance-descending with dependency adjacency (rk-desktop sits directly after hexokit, whose `rk desktop …` subcommands it delegates to), enforced by `TestRosterOrder` (t26g). The unified shll-first ordering is universal across the inspect/manage surface — see [cli/commands §the shared `shllSelf` descriptor](/cli/commands.md#the-shared-shllself-descriptor) and [cli/commands §hardcoded tool roster](/cli/commands.md#hardcoded-tool-roster). The `shll` row reads OK with a version and no detail; it never carries a wiring detail (`shell_init:false`).
-- **The problem-count denominator is every rendered row, shll included.** In the example three roster tools FAIL and one is WARN, so the tail reads `4 of 8` — the denominator is `len(results)` (`len(Roster)+1`), not `len(Roster)`. The shll row is itself checkable (it can WARN), so excluding it from the denominator could mis-report a count larger than the denominator. See [The prepended shll-first row](#the-prepended-shll-first-row) below.
-- Columns: `<name>  <MARKER>  <version>  <detail>`, aligned via `text/tabwriter` (`tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)` — same parameters as `version.go`).
-- The `<detail>` column is the suggestion on non-OK lines; on an OK wired shell-init tool it is the literal `wired`; on an OK non-shell-init tool (or an OK shell-init tool with no detail) it is empty.
+- Ordering is **shll-first, then roster-declared order, then `tmux`**: the `shll` row is prepended, followed by the `Roster` in its declared `hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop` order, followed by the `tmux >= 3.8` check (`evaluateTmux`).
+- **The problem-count denominator is every rendered row, shll and `tmux` included.** The denominator is `len(results)` (`len(Roster)+2`).
+- The `<detail>` column is the suggestion on non-OK lines; on an OK wired shell-init tool it is `wired`; on an OK `tmux` row it is `r.Source` (`system` or `shll-managed`); otherwise empty.
 - Color: the **OK** marker MAY be colored green on a real TTY (`colorEnabled(stdout)` — TTY + `NO_COLOR` gated, via `markerGlyph`). WARN/FAIL are left plain in both modes (no green-equivalent affordance in `ui.go`'s palette, and the wording carries the signal). `doctor`'s stdout is human-facing, not eval-consumed, so the `shell-init` eval-safety color exception does NOT apply here — color is appropriate, mirroring `update`/`install`.
 - The problem-count tail (`%d of %d tools have problems. ...`) is printed only when at least one tool is non-OK (WARN counts as a "problem" for the tail count, even though WARN does not affect the exit code).
 
@@ -41,8 +41,9 @@ For each brew-managed `Tool` in `Roster`, `doctor` runs up to four checks (a del
 
 1. **Binary on PATH** — derived from the version probe: `proc.ErrNotFound` from `<tool> --version` means the binary is absent. Install-mechanism agnostic (brew, from-source, etc.), matching `version`/`shell-init`.
 2. **Reports a version** — the binary on PATH must *also* successfully report a non-empty normalized version. A binary that exists but whose `--version` errors, times out, or normalizes to `""` is the "half-installed / stale brew link" case. Checks 1 and 2 are a **single** `<tool> --version` subprocess (one probe per tool, matching `toolVersion`).
-3. **Formula trusted** (0854) — for an installed tool (checks 1+2 passed), whether its Homebrew formula is trusted. An installed-but-untrusted tool still *runs*, but its next `brew upgrade` (via `shll update` or plain brew) is refused on Homebrew 6.0+, so this is a **WARN** (not FAIL). Applies to **all** installed brew-managed roster tools (not just shell-init ones), since every formula needs trust to upgrade; delegated tools carry no formula and are excluded (t26g). The trust fact is a single brew-wide query, resolved once per run — see [The trust sub-check](#the-trust-sub-check).
-4. **Shell integration wired** — runs **only** for tools where `len(tool.ShellInit) > 0`. The "wired" fact is whether shll's *own* composed eval block (`# >>> shll >>>` or the legacy `# >>> shll shell-init >>>` sentinel, with the `eval "$(shll shell-init <shell>)"` line) is present in the resolved rc file.
+3. **Formula trusted (Homebrew `/Cellar/` installs only)** — `isBrewCellarTool(home, tool)` checks that the tool is not direct-managed under `home` and resolves on `PATH` (via `evalSymlinksFunc`) to a `/Cellar/` path. Only those Homebrew-managed tools check `trust.available && !trust.trusts(tool.Formula)` → **WARN**; direct-managed tools under `<shll-home>` verify SHA256 digests and skip brew trust.
+4. **Shell integration wired** — runs **only** for tools where `len(tool.ShellInit) > 0`.
+5. **`tmux >= 3.8` (`evaluateTmux`)** — calls `probeTmuxStatus(ctx, home)`: `OK` when `MeetsFloor` with `Source` (`system` or `shll-managed`), `FAIL` with `suggestTmuxBelowFloorFmt` when `< 3.8`, and `FAIL` with `suggestMissing` when missing.
 
 **Which tools get the wiring check (derived from `Roster`, not the backlog prose).** "Ships shell-init" is `len(tool.ShellInit) > 0`, evaluated against the live `Roster`. The shell-init integrators are exactly **`hexokit`, `wt`, `tu`, `hop`**. `idea`, `fab-kit`, and `gig` carry an empty `ShellInit` slice and get **checks 1+2 only** (`shell_init:false`, no wiring check). `idea` ships no shell-init, so it is NOT wiring-checked. `rk-desktop` ships no shell-init either — and as a delegated (formula-less) tool it never reaches `evaluateTool` at all (t26g). Per Constitution III (Tool Roster Source of Truth), `doctor` derives this from `Roster` so it stays correct as the roster evolves.
 
@@ -124,7 +125,8 @@ The actionable hint on each non-OK line (and in the JSON `suggestion` field) is 
 
 ```go
 suggestMissing                  = "run 'shll install'"
-suggestUnreportableFmt          = "installed but '%s --version' failed — try 'brew reinstall %s'"                                                  // (tool.Name, tool.Formula)
+suggestUnreportableFmt          = "installed but '%s --version' failed — try 'shll update %s' (or 'shll install')"                                 // (tool.Name, tool.Name)
+suggestTmuxBelowFloorFmt        = "tmux %s is below 3.8 — run 'shll install'"                                                                      // st.Version
 suggestDelegatedMissingFmt      = "run '%s'"                                                                                                      // %s = delegated install argv joined (e.g. rk desktop install) (t26g)
 suggestDelegatedUnreportableFmt = "'%s' reported no installed version — try reinstalling it"                                                      // %s = probe argv joined (e.g. rk desktop status) (t26g)
 suggestNotWired                 = "not wired — run 'shll setup shell' then 'exec $SHELL'"                                                          // fixed text
@@ -212,6 +214,7 @@ type doctorResult struct {
     Tool       string `json:"tool"`
     Status     string `json:"status"`
     Version    string `json:"version"`
+    Source     string `json:"source,omitempty"`
     OnPath     bool   `json:"on_path"`
     VersionOK  bool   `json:"version_ok"`
     ShellInit  bool   `json:"shell_init"`

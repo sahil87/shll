@@ -246,7 +246,13 @@ func RunStreamedTailEnv(ctx context.Context, stdout, stderr io.Writer, env []str
 // real non-zero exit from a deadline kill therefore treats a negative code (nil err)
 // as "no usable exit status", not as a mirrorable child code.
 func RunCaptured(ctx context.Context, name string, args ...string) (stdout, stderr []byte, code int, err error) {
-	res := Runner(ctx, Request{Name: name, Args: args, Transport: TransportCaptureAll})
+	return RunCapturedEnv(ctx, nil, name, args...)
+}
+
+// RunCapturedEnv is RunCaptured with extra KEY=VALUE pairs appended to the
+// child's inherited environment (see Request.Env).
+func RunCapturedEnv(ctx context.Context, env []string, name string, args ...string) (stdout, stderr []byte, code int, err error) {
+	res := Runner(ctx, Request{Name: name, Args: args, Transport: TransportCaptureAll, Env: env})
 	return res.Stdout, res.Stderr, res.ExitCode, res.Err
 }
 

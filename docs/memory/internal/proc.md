@@ -47,6 +47,15 @@ func RunStreamedTailEnv(ctx context.Context, stdout, stderr io.Writer, env []str
 // usable exit status".
 func RunCaptured(ctx context.Context, name string, args ...string) (stdout, stderr []byte, code int, err error)
 
+// RunCapturedEnv is RunCaptured with extra KEY=VALUE pairs appended to the
+// child's inherited environment (see Request.Env).
+func RunCapturedEnv(ctx context.Context, env []string, name string, args ...string) (stdout, stderr []byte, code int, err error)
+
+// StartDetached starts name with args in a detached session (SysProcAttr{Setsid:
+// true} on Unix) with null stdio and returns without waiting. Used by
+// `shll telemetry flush --detach` and `shll _cycle-tmux`.
+func StartDetached(name string, args ...string) error
+
 // LookPath reports whether name resolves to an executable on PATH — a pure
 // lookup (exec.LookPath); NO subprocess is spawned. The sanctioned presence
 // probe for gating an optional surface on a sibling or brand CLI (missing →

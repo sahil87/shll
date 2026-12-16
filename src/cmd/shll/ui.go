@@ -212,8 +212,8 @@ type previewRow struct {
 // NOT run `brew update` (it is a write). Install has no metadata-refresh step, so its
 // header omits the annotation.
 const (
-	updatePreviewHeaderFmt      = "Would update %d tools (brew metadata refresh first):"
-	mixedUpdatePreviewHeaderFmt = "Would install %d and update %d tools (brew metadata refresh first):"
+	updatePreviewHeaderFmt      = "Would update %d tools:"
+	mixedUpdatePreviewHeaderFmt = "Would install %d and update %d tools:"
 	installPreviewHeaderFmt     = "Would install %d tools:"
 	uninstallPreviewHeaderFmt   = "Would uninstall %d tools:"
 	// previewIndent prefixes every preview row; previewGap separates the padded
