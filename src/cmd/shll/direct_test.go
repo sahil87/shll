@@ -33,7 +33,7 @@ func TestProbeTmuxStatus_SystemAndManaged(t *testing.T) {
 		return proc.Result{Err: proc.ErrNotFound}
 	}})
 	st := probeTmuxStatus(context.Background(), home)
-	if !st.Installed || !st.MeetsFloor || st.Version != "3.8a" || st.Source != releases.TmuxSourceSystem {
+	if !st.Installed || !st.MeetsFloor || st.Managed || st.Version != "3.8a" || st.Source != releases.TmuxSourceSystem || len(st.HexokitFeatures) != 0 {
 		t.Fatalf("system tmux >= 3.8 status = %+v", st)
 	}
 
@@ -45,11 +45,11 @@ func TestProbeTmuxStatus_SystemAndManaged(t *testing.T) {
 		return proc.Result{Err: proc.ErrNotFound}
 	}})
 	st = probeTmuxStatus(context.Background(), home)
-	if !st.Installed || st.MeetsFloor || st.Version != "3.3a" || st.Source != releases.TmuxSourceSystem {
+	if !st.Installed || st.MeetsFloor || st.Managed || st.Version != "3.3a" || st.Source != releases.TmuxSourceSystem {
 		t.Fatalf("system tmux < 3.8 status = %+v", st)
 	}
 
-	// Case 3: managed tmux 3.8a installed alongside old system tmux 3.3a.
+	// Case 3: managed tmux 3.8a-hk1 installed alongside stock system tmux 3.8a -> managed preferred.
 	stage, err := releases.StagingDir(home, "tmux")
 	if err != nil {
 		t.Fatal(err)
@@ -57,23 +57,89 @@ func TestProbeTmuxStatus_SystemAndManaged(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(stage, "tmux"), []byte("tmux"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := releases.AtomicSwap(home, "tmux", "3.8a", stage, releases.TmuxSpec().Symlinks); err != nil {
+	if err := releases.AtomicSwap(home, "tmux", "3.8a-hk1", stage, releases.TmuxSpec().Symlinks); err != nil {
 		t.Fatal(err)
 	}
 	managedBin := filepath.Join(releases.BinDir(home), "tmux")
 	installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
-		if req.Name == "/usr/bin/tmux" {
-			return proc.Result{Stdout: []byte("tmux 3.3a\n")}
-		}
-		if req.Name == managedBin {
+		if req.Name == "/usr/bin/tmux" && len(req.Args) == 1 && req.Args[0] == "-V" {
 			return proc.Result{Stdout: []byte("tmux 3.8a\n")}
+		}
+		if req.Name == managedBin && len(req.Args) == 1 && req.Args[0] == "-V" {
+			return proc.Result{Stdout: []byte("tmux 3.8a-hk1\n")}
+		}
+		if req.Name == managedBin && len(req.Args) >= 2 && req.Args[0] == "-S" {
+			return proc.Result{Stdout: []byte("option-notify,no-target,no-pty\n")}
 		}
 		return proc.Result{Err: proc.ErrNotFound}
 	}})
 	st = probeTmuxStatus(context.Background(), home)
-	if !st.Installed || !st.MeetsFloor || st.Version != "3.8a" || st.Source != releases.TmuxSourceManaged {
+	wantFeatures := []string{"option-notify", "no-target", "no-pty"}
+	if !st.Installed || !st.MeetsFloor || !st.Managed || st.Version != "3.8a-hk1" || st.ManagedVersion != "3.8a-hk1" || st.Source != releases.TmuxSourceManaged || !slices.Equal(st.HexokitFeatures, wantFeatures) {
 		t.Fatalf("managed tmux status = %+v", st)
 	}
+}
+
+func TestProbeTmuxFeatures(t *testing.T) {
+	t.Run("parses features and cleans temp socket dir", func(t *testing.T) {
+		var capturedSockDir string
+		var capturedReq proc.Request
+		f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+			capturedReq = req
+			if len(req.Args) >= 2 && req.Args[0] == "-S" {
+				capturedSockDir = filepath.Dir(req.Args[1])
+				if _, err := os.Stat(capturedSockDir); err != nil {
+					t.Errorf("temp socket dir %q must exist during probe: %v", capturedSockDir, err)
+				}
+			}
+			return proc.Result{Stdout: []byte("option-notify,no-target,no-pty\n")}
+		}}
+		installFakeRunner(t, f)
+
+		got := probeTmuxFeatures(context.Background(), "/shll/bin/tmux")
+		want := []string{"option-notify", "no-target", "no-pty"}
+		if !slices.Equal(got, want) {
+			t.Fatalf("probeTmuxFeatures = %v, want %v", got, want)
+		}
+		if capturedSockDir == "" {
+			t.Fatal("expected -S <tmpDir>/probe.sock argument")
+		}
+		if _, err := os.Stat(capturedSockDir); !os.IsNotExist(err) {
+			t.Errorf("temp socket dir %q was not cleaned up", capturedSockDir)
+		}
+		if !slices.Contains(capturedReq.Env, "TMUX=") || !slices.Contains(capturedReq.Env, "TMUX_PANE=") {
+			t.Errorf("expected TMUX= and TMUX_PANE= in env, got %v", capturedReq.Env)
+		}
+		wantTail := []string{"-f", "/dev/null", "start-server", ";", "display-message", "-p", "#{hexokit_features}", ";", "kill-server"}
+		if len(capturedReq.Args) < 2 || !slices.Equal(capturedReq.Args[2:], wantTail) {
+			t.Errorf("args = %v, want suffix %v", capturedReq.Args, wantTail)
+		}
+	})
+
+	t.Run("stock tmux empty output returns nil", func(t *testing.T) {
+		installFakeRunner(t, &fakeRunner{respond: func(proc.Request) proc.Result {
+			return proc.Result{Stdout: []byte("\n")}
+		}})
+		if got := probeTmuxFeatures(context.Background(), "/usr/bin/tmux"); got != nil {
+			t.Fatalf("got %v, want nil", got)
+		}
+	})
+
+	t.Run("non-zero exit or error returns nil", func(t *testing.T) {
+		installFakeRunner(t, &fakeRunner{respond: func(proc.Request) proc.Result {
+			return proc.Result{ExitCode: 1}
+		}})
+		if got := probeTmuxFeatures(context.Background(), "/usr/bin/tmux"); got != nil {
+			t.Fatalf("got %v, want nil on non-zero exit", got)
+		}
+
+		installFakeRunner(t, &fakeRunner{respond: func(proc.Request) proc.Result {
+			return proc.Result{Err: proc.ErrNotFound}
+		}})
+		if got := probeTmuxFeatures(context.Background(), "/usr/bin/tmux"); got != nil {
+			t.Fatalf("got %v, want nil on error", got)
+		}
+	})
 }
 
 func TestRunPostUpdateHook_PostSwapAndFallback(t *testing.T) {

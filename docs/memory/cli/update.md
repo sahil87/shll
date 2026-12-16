@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "`shll update` — Brew-free parallel GitHub Release upgrades/installs/migrations into `${XDG_DATA_HOME:-$HOME/.local/share}/shll/`, managed `tmux >= 3.8`, `--allow-major` session-cycle guard + detached `shll _cycle-tmux`, `PostUpdate` hooks (`hexokit update --post-swap` + daemon-restart fallback), legacy Homebrew cleanup, `--setup` mode, release digest, and agent-skill refresh."
+description: "`shll update` — Brew-free parallel GitHub Release upgrades/installs/migrations into `${XDG_DATA_HOME:-$HOME/.local/share}/shll/`, unconditional managed `sahil87/tmux` install and upgrades, `--allow-major` session-cycle guard + detached `shll _cycle-tmux`, `PostUpdate` hooks (`hexokit update --post-swap` + daemon-restart fallback), legacy Homebrew cleanup, `--setup` mode, release digest, and agent-skill refresh."
 ---
 # cli/update
 
@@ -10,7 +10,7 @@ Source: `src/cmd/shll/update.go`, `src/cmd/shll/cycle_tmux.go`, `src/cmd/shll/di
 
 ## Flags & targets
 
-- **Positional targets (`[tool...]`)**: zero args selects `shll` self, managed `tmux >= 3.8` check, and the whole `Roster`. Named args accept any canonical `Roster` tool, `shll`, and legacy aliases `rk`/`run-kit` (mapped to `hexokit` with a `note: <alias> is now hexokit` notice). Unknown targets fail before any network or disk work (`errSilent`, exit 1).
+- **Positional targets (`[tool...]`)**: zero args selects `shll` self, managed `sahil87/tmux` install/upgrade, and the whole `Roster`. Named args accept any canonical `Roster` tool, `shll`, and legacy aliases `rk`/`run-kit` (mapped to `hexokit` with a `note: <alias> is now hexokit` notice). Unknown targets fail before any network or disk work (`errSilent`, exit 1).
 - **`--dry-run`**: previews planned downloads, `PostUpdate` hooks, delegated `rk-desktop`, legacy `brew uninstall --ignore-dependencies` cleanups, and skill-refresh/setup steps with zero writes.
 - **`--allow-major`**: confirms major HexoKit upgrades (`major(latest) > major(installed)`) and cycling live `< 3.8` tmux servers on the host.
 - **`--setup`**, **`--no-shell-setup`**, **`--no-agent-setup`**: when `--setup` is set (used by `scripts/install.sh` as a single converge pass), runs `runPostInstallSetup` instead of only `refreshPlacedAgentSkills`.
@@ -20,10 +20,10 @@ Source: `src/cmd/shll/update.go`, `src/cmd/shll/cycle_tmux.go`, `src/cmd/shll/di
 
 1. **Resolve targets & home.** Validate args via `resolveTargets(args)` and resolve `<shll-home>` via `releases.ManagedHomeWithEnv(env)`. Print alias notices and `Checking installed shll tools…`.
 2. **Inventory & parallel release resolution.**
-   - Direct candidates (`shllSelf` when whole-roster or `shll` selected, managed `tmux` when whole-roster and `!probeTmuxStatus(ctx, home).MeetsFloor`, and each `directManaged()` target) resolve concurrently via `releases.ResolveAll`.
-   - Before-version for each candidate (`directOrLegacyBeforeVersion`): reads `libexec/<tool>/current` first; if absent, checks legacy Homebrew (`probeInstalledVersion` when `hasBrew`), `shllSelfVersion()` (for non-dev `shll`), or `<tool> --version` on `PATH`.
-   - A candidate is scheduled in `swaps` if `isTmux`, `!hasDirect` (missing or migrating from Homebrew into `<shll-home>`), or `changelog.CompareVer(resolved.Version, beforeVer) > 0`.
-   - If `hexokit` is targeted across a major boundary (`beforeVer != ""` and `isMajorIncrease(beforeVer, resolved.Version)`) and `!wholeRoster`, `shll` also probes `probeTmuxStatus(ctx, home)` and schedules managed `tmux 3.8a` in `swaps` if needed.
+   - Direct candidates (`shllSelf` when whole-roster or `shll` selected, managed `tmux` via `releases.TmuxSpec()` with `hasDirect: tmuxSt.Managed` and `beforeVer: tmuxSt.ManagedVersion` when whole-roster, and each `directManaged()` target) resolve concurrently via `releases.ResolveAll`.
+   - Before-version for each non-`tmux` candidate (`directOrLegacyBeforeVersion`): reads `libexec/<tool>/current` first; if absent, checks legacy Homebrew (`probeInstalledVersion` when `hasBrew`), `shllSelfVersion()` (for non-dev `shll`), or `<tool> --version` on `PATH`.
+   - For `isTmux`: scheduled in `swaps` if `!hasDirect` (unconditional install over stock system `tmux >= 3.8` or missing `tmux`) or `releases.CompareTmuxVersion(resolved.Version, beforeVer) > 0` (upgrades e.g. `3.8a` → `3.8a-hk1` or `3.8a-hk1` → `3.8a-hk2`, skipping swap when already at latest). Non-`tmux` candidates schedule in `swaps` if `!hasDirect` (missing or migrating from Homebrew into `<shll-home>`) or `changelog.CompareVer(resolved.Version, beforeVer) > 0`.
+   - If `hexokit` is targeted across a major boundary (`beforeVer != ""` and `isMajorIncrease(beforeVer, resolved.Version)`) and `!wholeRoster`, `shll` also probes `probeTmuxStatus(ctx, home)` and resolves `releases.TmuxSpec()`, scheduling managed `tmux` in `swaps` when `!tmuxSt.Managed` or `releases.CompareTmuxVersion(rel.Version, tmuxSt.ManagedVersion) > 0`.
 3. **`--allow-major` refusal guard & live `< 3.8` tmux discovery.**
    - Whenever `hexokitMajorCrossing || tmuxInSwaps`, `probeLiveOldTmuxServersFn(ctx, env)` scans `${TMUX_TMPDIR:-/tmp}/tmux-<uid>` (skipping dirs, hidden entries, and `.lock` files) and probes each socket via `tmux -L <name> display-message -p #{version}` (bounded by `versionTimeout`). Servers parsing below `3.8` (`releases.TmuxSocketVersionMeetsFloor`) are collected in `oldTmuxServers`.
    - Guard triggers when `hexokitMajorCrossing || (tmuxInSwaps && len(oldTmuxServers) > 0)`. Fresh hosts (`beforeVer == ""` and no live `< 3.8` servers) never trigger it.

@@ -70,7 +70,7 @@ digests (fail closed), and atomically swaps binaries under
 ` + "`${XDG_DATA_HOME:-$HOME/.local/share}/shll/`" + ` with zero Homebrew or sudo required.
 
 With no arguments the command processes shll itself, the whole roster, and
-ensures a managed ` + "`tmux >= 3.8`" + ` runtime is present. Pass one or more targets
+installs or upgrades custom ` + "`sahil87/tmux`" + ` alongside the roster. Pass one or more targets
 to scope the run. Valid targets are ` + validTargets() + `.
 The legacy names rk and run-kit resolve to hexokit. Unknown targets fail before
 any work.
@@ -191,15 +191,14 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 
 	if wholeRoster {
 		tmuxSt := probeTmuxStatus(ctx, home)
-		if !tmuxSt.MeetsFloor {
-			directCandidates = append(directCandidates, updateDirectTarget{
-				tool:      Tool{Name: releases.TmuxBinaryName, Repo: "shll"},
-				spec:      releases.TmuxSpec(),
-				label:     releases.TmuxBinaryName,
-				beforeVer: tmuxSt.Version,
-				isTmux:    true,
-			})
-		}
+		directCandidates = append(directCandidates, updateDirectTarget{
+			tool:      Tool{Name: releases.TmuxBinaryName, Repo: releases.TmuxRepo},
+			spec:      releases.TmuxSpec(),
+			label:     releases.TmuxBinaryName,
+			beforeVer: tmuxSt.ManagedVersion,
+			hasDirect: tmuxSt.Managed,
+			isTmux:    true,
+		})
 	}
 
 	for _, t := range selected {
@@ -245,30 +244,37 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 			hexokitMajorCrossing = true
 			hexokitLatestVer = c.resolved.Version
 		}
-		if c.isTmux || !c.hasDirect || changelog.CompareVer(c.resolved.Version, c.beforeVer) > 0 {
+		if c.isTmux {
+			if !c.hasDirect || releases.CompareTmuxVersion(c.resolved.Version, c.beforeVer) > 0 {
+				c.needsSwap = true
+				swaps = append(swaps, *c)
+			}
+		} else if !c.hasDirect || changelog.CompareVer(c.resolved.Version, c.beforeVer) > 0 {
 			c.needsSwap = true
 			swaps = append(swaps, *c)
 		}
 	}
 
-	// Targeted `shll update hexokit` crossing a major boundary also provisions
-	// managed tmux >= 3.8 if the host lacks it.
+	// Targeted `shll update hexokit` crossing a major boundary also ensures
+	// managed sahil87/tmux is installed and up to date.
 	if hexokitMajorCrossing && !hasTmuxCandidate {
 		tmuxSt := probeTmuxStatus(ctx, home)
-		if !tmuxSt.MeetsFloor {
-			tmuxCand := updateDirectTarget{
-				tool:      Tool{Name: releases.TmuxBinaryName, Repo: "shll"},
-				spec:      releases.TmuxSpec(),
-				label:     releases.TmuxBinaryName,
-				beforeVer: tmuxSt.Version,
-				isTmux:    true,
-			}
-			rel, relErr := releases.ResolveRelease(ctx, tmuxCand.spec)
-			if relErr != nil {
-				tmuxCand.resolveErr = relErr
-				resolveFailures = append(resolveFailures, tmuxCand)
-			} else {
-				tmuxCand.resolved = rel
+		tmuxCand := updateDirectTarget{
+			tool:      Tool{Name: releases.TmuxBinaryName, Repo: releases.TmuxRepo},
+			spec:      releases.TmuxSpec(),
+			label:     releases.TmuxBinaryName,
+			beforeVer: tmuxSt.ManagedVersion,
+			hasDirect: tmuxSt.Managed,
+			isTmux:    true,
+		}
+		rel, relErr := releases.ResolveRelease(ctx, tmuxCand.spec)
+		if relErr != nil {
+			tmuxCand.resolveErr = relErr
+			resolveFailures = append(resolveFailures, tmuxCand)
+			directCandidates = append(directCandidates, tmuxCand)
+		} else {
+			tmuxCand.resolved = rel
+			if !tmuxCand.hasDirect || releases.CompareTmuxVersion(rel.Version, tmuxCand.beforeVer) > 0 {
 				tmuxCand.needsSwap = true
 				swaps = append(swaps, tmuxCand)
 			}

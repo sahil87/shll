@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
@@ -80,21 +81,24 @@ const (
 	// toolkit — WARN, not FAIL. Absent placement is OK silently (agent-setup is
 	// opt-in; doctor never nags a user who never opted in).
 	suggestSkillStale = "placed agent skill is stale — run 'shll setup agent'"
+
+	doctorHexokitFeaturesFmt = "%s (hexokit_features: %s)"
 )
 
 // doctorResult is the typed per-tool record. It is the single source for BOTH the
 // text and JSON renderings (Design Decision: text + JSON derive from one struct so
 // they cannot drift). The JSON tags fix the machine-readable field contract.
 type doctorResult struct {
-	Tool       string `json:"tool"`
-	Status     string `json:"status"`
-	Version    string `json:"version"`
-	Source     string `json:"source,omitempty"`
-	OnPath     bool   `json:"on_path"`
-	VersionOK  bool   `json:"version_ok"`
-	ShellInit  bool   `json:"shell_init"`
-	Wired      bool   `json:"wired"`
-	Suggestion string `json:"suggestion"`
+	Tool            string   `json:"tool"`
+	Status          string   `json:"status"`
+	Version         string   `json:"version"`
+	Source          string   `json:"source,omitempty"`
+	HexokitFeatures []string `json:"hexokit_features,omitempty"`
+	OnPath          bool     `json:"on_path"`
+	VersionOK       bool     `json:"version_ok"`
+	ShellInit       bool     `json:"shell_init"`
+	Wired           bool     `json:"wired"`
+	Suggestion      string   `json:"suggestion"`
 }
 
 func newDoctorCmd() *cobra.Command {
@@ -109,7 +113,8 @@ tool, doctor checks that (1) the binary is on PATH, (2) it reports a version,
 (4) — for tools that ship shell integration (hexokit, wt, tu, hop) — shll's
 composed shell-init eval block is present in your rc file. rk-desktop is
 checked through ` + "`rk desktop status`" + `. doctor also checks that tmux >= 3.8 is
-available (reporting source: system or shll-managed).
+available (reporting version, source: system or shll-managed, and
+hexokit_features when supported).
 
 Each tool gets one line with an OK / WARN / FAIL marker; non-OK lines carry an
 actionable suggestion. A missing or non-running binary is FAIL; an installed tool
@@ -458,29 +463,31 @@ func evaluateTmux(ctx context.Context, home string) doctorResult {
 	st := probeTmuxStatus(ctx, home)
 	if !st.Installed {
 		return doctorResult{
-			Tool:       "tmux",
+			Tool:       releases.TmuxBinaryName,
 			Status:     markerFail,
 			Suggestion: suggestMissing,
 		}
 	}
 	if !st.MeetsFloor {
 		return doctorResult{
-			Tool:       "tmux",
-			Status:     markerFail,
-			Version:    st.Version,
-			Source:     st.Source,
-			OnPath:     true,
-			VersionOK:  true,
-			Suggestion: fmt.Sprintf(suggestTmuxBelowFloorFmt, st.Version),
+			Tool:            releases.TmuxBinaryName,
+			Status:          markerFail,
+			Version:         st.Version,
+			Source:          st.Source,
+			HexokitFeatures: st.HexokitFeatures,
+			OnPath:          true,
+			VersionOK:       true,
+			Suggestion:      fmt.Sprintf(suggestTmuxBelowFloorFmt, st.Version),
 		}
 	}
 	return doctorResult{
-		Tool:      "tmux",
-		Status:    markerOK,
-		Version:   st.Version,
-		Source:    st.Source,
-		OnPath:    true,
-		VersionOK: true,
+		Tool:            releases.TmuxBinaryName,
+		Status:          markerOK,
+		Version:         st.Version,
+		Source:          st.Source,
+		HexokitFeatures: st.HexokitFeatures,
+		OnPath:          true,
+		VersionOK:       true,
 	}
 }
 
@@ -497,7 +504,11 @@ func renderDoctorText(stdout io.Writer, results []doctorResult) error {
 			if r.ShellInit && r.Wired {
 				detail = "wired"
 			} else if r.Source != "" {
-				detail = r.Source
+				if len(r.HexokitFeatures) > 0 {
+					detail = fmt.Sprintf(doctorHexokitFeaturesFmt, r.Source, strings.Join(r.HexokitFeatures, ","))
+				} else {
+					detail = r.Source
+				}
 			}
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", r.Tool, markerGlyph(r.Status, color), r.Version, detail)

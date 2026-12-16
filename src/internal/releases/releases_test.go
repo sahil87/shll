@@ -356,3 +356,105 @@ func TestInstallAll_ParallelConcurrencyBoundAndOrder(t *testing.T) {
 		t.Errorf("maxInFlight = %d, exceeded bound %d", maxInFlight.Load(), defaultConcurrency)
 	}
 }
+
+func TestResolveAndInstall_TmuxLatestDynamicVersion(t *testing.T) {
+	tarBytes, hexDigest := buildTestTarGzBytes(t, []tarEntrySpec{
+		{name: "tmux", body: "tmux-3.8a-hk2", mode: 0o755},
+	})
+
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/sahil87/tmux/releases/latest":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"tag_name": "v3.8a-hk2",
+				"assets": []map[string]any{
+					{
+						"name":                 "tmux-3.8a-hk2-linux-amd64.tar.gz",
+						"browser_download_url": srv.URL + "/download/tmux-3.8a-hk2-linux-amd64.tar.gz",
+						"digest":               "sha256:" + hexDigest,
+					},
+				},
+			})
+		case "/download/tmux-3.8a-hk2-linux-amd64.tar.gz":
+			_, _ = w.Write(tarBytes)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	restore := SetTransportForTest(srv.URL, srv.URL, srv.Client(), noSleep, func(context.Context) (versions.Manifest, error) {
+		return versions.Manifest{}, errors.New("manifest unused")
+	})
+	defer restore()
+	restorePlat := SetPlatformForTest("linux", "amd64")
+	defer restorePlat()
+
+	rel, err := ResolveRelease(context.Background(), TmuxSpec())
+	if err != nil {
+		t.Fatalf("ResolveRelease err = %v", err)
+	}
+	if rel.Version != "3.8a-hk2" || rel.Tag != "v3.8a-hk2" || rel.TarballName != "tmux-3.8a-hk2-linux-amd64.tar.gz" {
+		t.Fatalf("unexpected resolved release: %+v", rel)
+	}
+
+	home := t.TempDir()
+	res := InstallAll(context.Background(), home, []InstallRequest{{Spec: TmuxSpec(), Resolved: rel}}, nil)
+	if len(res) != 1 || res[0].Err != nil {
+		t.Fatalf("InstallAll failed: %+v", res)
+	}
+	if ver, ok := InstalledVersion(home, "tmux", "tmux"); !ok || ver != "3.8a-hk2" {
+		t.Errorf("InstalledVersion = (%q, %v), want (3.8a-hk2, true)", ver, ok)
+	}
+}
+
+func TestResolveAndInstall_TmuxFallbackOnRateLimit(t *testing.T) {
+	tarBytes, hexDigest := buildTestTarGzBytes(t, []tarEntrySpec{
+		{name: "tmux", body: "tmux-3.8a-hk1", mode: 0o755},
+	})
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/sahil87/tmux/releases/latest":
+			http.Error(w, "rate limit", http.StatusForbidden)
+		case "/sahil87/tmux/releases/download/v3.8a-hk1/checksums.txt":
+			fmt.Fprintf(w, "%s  tmux-3.8a-hk1-linux-amd64.tar.gz\n", hexDigest)
+		case "/sahil87/tmux/releases/download/v3.8a-hk1/tmux-3.8a-hk1-linux-amd64.tar.gz":
+			_, _ = w.Write(tarBytes)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	// versions.json succeeds but does NOT list tmux.
+	restore := SetTransportForTest(srv.URL, srv.URL, srv.Client(), noSleep, func(context.Context) (versions.Manifest, error) {
+		return versions.Manifest{
+			Schema: 1,
+			Tools: map[string]versions.ManifestTool{
+				"wt": {Latest: "0.5.0"},
+			},
+		}, nil
+	})
+	defer restore()
+	restorePlat := SetPlatformForTest("linux", "amd64")
+	defer restorePlat()
+
+	rel, err := ResolveRelease(context.Background(), TmuxSpec())
+	if err != nil {
+		t.Fatalf("ResolveRelease fallback err = %v", err)
+	}
+	if rel.Tag != "v3.8a-hk1" || rel.Version != "3.8a-hk1" || rel.TarballName != "tmux-3.8a-hk1-linux-amd64.tar.gz" {
+		t.Fatalf("unexpected fallback resolved release: %+v", rel)
+	}
+
+	home := t.TempDir()
+	res := InstallAll(context.Background(), home, []InstallRequest{{Spec: TmuxSpec(), Resolved: rel}}, nil)
+	if len(res) != 1 || res[0].Err != nil {
+		t.Fatalf("InstallAll fallback failed: %+v", res)
+	}
+	if ver, ok := InstalledVersion(home, "tmux", "tmux"); !ok || ver != "3.8a-hk1" {
+		t.Errorf("InstalledVersion = (%q, %v), want (3.8a-hk1, true)", ver, ok)
+	}
+}

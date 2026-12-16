@@ -118,7 +118,7 @@ func TestUpdate_DirectWholeRosterBrewFreeAndSkipUpToDate(t *testing.T) {
 	assets := defaultDirectAssets()
 	assets["shll"] = fakeAssetSpec{version: "0.9.0", files: map[string]string{"shll": "shll-new"}}
 	startReleaseServer(t, assets, &fakeAssetSpec{
-		version: "3.8a",
+		version: releases.TmuxReleaseVersion,
 		files:   map[string]string{"tmux": "tmux-bin"},
 	}, "")
 	installTmuxPathFake(t, "") // no system tmux
@@ -182,8 +182,8 @@ func TestUpdate_DirectWholeRosterBrewFreeAndSkipUpToDate(t *testing.T) {
 	if ver, ok := releases.InstalledVersion(home, "shll", "shll"); !ok || ver != "0.9.0" {
 		t.Errorf("shll InstalledVersion = (%q, %v), want 0.9.0", ver, ok)
 	}
-	if ver, ok := releases.InstalledVersion(home, "tmux", "tmux"); !ok || ver != "3.8a" {
-		t.Errorf("tmux InstalledVersion = (%q, %v), want 3.8a", ver, ok)
+	if ver, ok := releases.InstalledVersion(home, "tmux", "tmux"); !ok || ver != releases.TmuxReleaseVersion {
+		t.Errorf("tmux InstalledVersion = (%q, %v), want %s", ver, ok, releases.TmuxReleaseVersion)
 	}
 	// hexokit post-swap hook ran.
 	hkBin := filepath.Join(releases.BinDir(home), "hexokit")
@@ -464,7 +464,7 @@ func TestUpdate_MajorCrossingRefusedWithoutAllowMajor(t *testing.T) {
 		"hexokit": {version: "4.0.0", files: map[string]string{"hexokit": "hk-v4"}},
 	}
 	startReleaseServer(t, assets, &fakeAssetSpec{
-		version: "3.8a",
+		version: releases.TmuxReleaseVersion,
 		files:   map[string]string{"tmux": "tmux-bin"},
 	}, "")
 	installTmuxPathFake(t, "/usr/bin/tmux")
@@ -508,7 +508,7 @@ func TestUpdate_LiveOldTmuxRefusedWithoutAllowMajor(t *testing.T) {
 		"hexokit": {version: "3.44.1", files: map[string]string{"hexokit": "hk-v3441"}},
 	}
 	startReleaseServer(t, assets, &fakeAssetSpec{
-		version: "3.8a",
+		version: releases.TmuxReleaseVersion,
 		files:   map[string]string{"tmux": "tmux-bin"},
 	}, "")
 	installTmuxPathFake(t, "/usr/bin/tmux")
@@ -552,7 +552,7 @@ func TestUpdate_FreshMachineNoMajorRefusal(t *testing.T) {
 		"hexokit": {version: "4.0.0", files: map[string]string{"hexokit": "hk-v4"}},
 	}
 	startReleaseServer(t, assets, &fakeAssetSpec{
-		version: "3.8a",
+		version: releases.TmuxReleaseVersion,
 		files:   map[string]string{"tmux": "tmux-bin"},
 	}, "")
 	installTmuxPathFake(t, "")
@@ -585,7 +585,7 @@ func TestUpdate_AllowMajorSnapshotSwapAndDetachedCycle(t *testing.T) {
 		"hexokit": {version: "4.0.0", files: map[string]string{"hexokit": "hk-v4"}},
 	}
 	startReleaseServer(t, assets, &fakeAssetSpec{
-		version: "3.8a",
+		version: releases.TmuxReleaseVersion,
 		files:   map[string]string{"tmux": "tmux-bin"},
 	}, "")
 	installTmuxPathFake(t, "/usr/bin/tmux")
@@ -649,9 +649,9 @@ func TestUpdate_AllowMajorSnapshotSwapAndDetachedCycle(t *testing.T) {
 	if invocationsContain(f.recordedCalls(), hkBin, "update", "--post-swap") {
 		t.Errorf("synchronous post-swap hook must be deferred when cycling live servers")
 	}
-	// Managed tmux 3.8a + hexokit 4.0.0 swapped.
-	if ver, ok := releases.InstalledVersion(home, "tmux", "tmux"); !ok || ver != "3.8a" {
-		t.Errorf("tmux InstalledVersion = (%q, %v), want 3.8a", ver, ok)
+	// Managed tmux 3.8a-hk1 + hexokit 4.0.0 swapped.
+	if ver, ok := releases.InstalledVersion(home, "tmux", "tmux"); !ok || ver != releases.TmuxReleaseVersion {
+		t.Errorf("tmux InstalledVersion = (%q, %v), want %s", ver, ok, releases.TmuxReleaseVersion)
 	}
 	if ver, ok := releases.InstalledVersion(home, "hexokit", "hexokit"); !ok || ver != "4.0.0" {
 		t.Errorf("hexokit InstalledVersion = (%q, %v), want 4.0.0", ver, ok)
@@ -673,7 +673,7 @@ func TestUpdate_DryRunMajorCrossingShowsNote(t *testing.T) {
 		"hexokit": {version: "4.0.0", files: map[string]string{"hexokit": "hk-v4"}},
 	}
 	startReleaseServer(t, assets, &fakeAssetSpec{
-		version: "3.8a",
+		version: releases.TmuxReleaseVersion,
 		files:   map[string]string{"tmux": "tmux-bin"},
 	}, "")
 	installTmuxPathFake(t, "/usr/bin/tmux")
@@ -701,7 +701,7 @@ func TestUpdate_DryRunMajorCrossingShowsNote(t *testing.T) {
 	}
 	out := stdout.String()
 	if !strings.Contains(out, "hexokit-linux-amd64.tar.gz (3.44.0 -> 4.0.0)") ||
-		!strings.Contains(out, "tmux-3.8a-linux-amd64.tar.gz") ||
+		!strings.Contains(out, "tmux-3.8a-hk1-linux-amd64.tar.gz") ||
 		!strings.Contains(out, majorDryRunNote) {
 		t.Errorf("dry-run output unexpected:\n%s", out)
 	}
@@ -959,6 +959,175 @@ func TestUpdate_MigratedRcEvalResolvesShllAndXkInRealShell(t *testing.T) {
 			lines := strings.Split(strings.TrimSpace(shOut.String()), "\n")
 			if len(lines) != 2 || lines[0] != fakeShll || lines[1] != fakeXk {
 				t.Fatalf("%s resolved binaries = %q, want [%q, %q]", shell, lines, fakeShll, fakeXk)
+			}
+		})
+	}
+}
+
+func TestUpdate_ManagedTmuxUnconditionalOverSystem38(t *testing.T) {
+	assets := defaultDirectAssets()
+	assets["shll"] = fakeAssetSpec{version: "0.9.0", files: map[string]string{"shll": "shll-new"}}
+	startReleaseServer(t, assets, &fakeAssetSpec{
+		version: "3.8a-hk1",
+		files:   map[string]string{"tmux": "tmux-hk1"},
+	}, "")
+	installTmuxPathFake(t, "/usr/bin/tmux")
+
+	prevProbe := probeLiveOldTmuxServersFn
+	t.Cleanup(func() { probeLiveOldTmuxServersFn = prevProbe })
+	probeLiveOldTmuxServersFn = func(context.Context, func(string) string) []string { return nil }
+
+	clSrv := httptest.NewServer(http.NotFoundHandler())
+	defer clSrv.Close()
+	restoreCL := changelog.SetTransportForTest(clSrv.URL, clSrv.Client())
+	defer restoreCL()
+
+	env, dir := installWiredEnvDir(t)
+	home := filepath.Join(dir, "shll-home")
+
+	// Pre-seed all roster tools + shll at latest so only managed tmux needs installation.
+	seedDirectInstall(t, home, "shll", "0.9.0", map[string]string{"shll": "shll-new"}, shllSelf.releaseSpec().Symlinks)
+	for _, tool := range Roster {
+		if !tool.directManaged() {
+			continue
+		}
+		spec := assets[tool.Repo]
+		seedDirectInstall(t, home, tool.Name, spec.version, spec.files, tool.releaseSpec().Symlinks)
+	}
+
+	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+		if req.Name == "/usr/bin/tmux" && len(req.Args) == 1 && req.Args[0] == "-V" {
+			return proc.Result{Stdout: []byte("tmux 3.8a\n")}
+		}
+		if isRkDesktopProbe(req) {
+			return rkDesktopStatusResult(true)
+		}
+		if filepath.Base(req.Name) == rkBinary && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "update" {
+			return proc.Result{}
+		}
+		return proc.Result{Err: proc.ErrNotFound}
+	}}
+	installFakeRunner(t, f)
+
+	var stdout, stderr bytes.Buffer
+	if err := runUpdateWithOptions(context.Background(), env, &stdout, &stderr, updateOptions{allowMajor: false}, nil); err != nil {
+		t.Fatalf("runUpdate err = %v, stderr: %s", err, stderr.String())
+	}
+	if ver, ok := releases.InstalledVersion(home, "tmux", "tmux"); !ok || ver != "3.8a-hk1" {
+		t.Fatalf("tmux InstalledVersion = (%q, %v), want 3.8a-hk1", ver, ok)
+	}
+	if !strings.Contains(stdout.String(), "installed tmux 3.8a-hk1") {
+		t.Errorf("expected 'installed tmux 3.8a-hk1' in stdout:\n%s", stdout.String())
+	}
+}
+
+func TestUpdate_ManagedTmuxUpgradesAndSkipsWhenLatest(t *testing.T) {
+	setupRosterAtLatest := func(t *testing.T, home string, assets map[string]fakeAssetSpec) {
+		t.Helper()
+		seedDirectInstall(t, home, "shll", "0.9.0", map[string]string{"shll": "shll-new"}, shllSelf.releaseSpec().Symlinks)
+		for _, tool := range Roster {
+			if !tool.directManaged() {
+				continue
+			}
+			spec := assets[tool.Repo]
+			seedDirectInstall(t, home, tool.Name, spec.version, spec.files, tool.releaseSpec().Symlinks)
+		}
+	}
+
+	cases := []struct {
+		name          string
+		beforeVer     string
+		latestVer     string
+		wantAfterVer  string
+		wantSwapped   bool
+		wantActionMsg string
+	}{
+		{
+			name:          "upgrades 3.8a to 3.8a-hk1",
+			beforeVer:     "3.8a",
+			latestVer:     "3.8a-hk1",
+			wantAfterVer:  "3.8a-hk1",
+			wantSwapped:   true,
+			wantActionMsg: "updated tmux 3.8a-hk1",
+		},
+		{
+			name:          "upgrades 3.8a-hk1 to 3.8a-hk2 and prunes old",
+			beforeVer:     "3.8a-hk1",
+			latestVer:     "3.8a-hk2",
+			wantAfterVer:  "3.8a-hk2",
+			wantSwapped:   true,
+			wantActionMsg: "updated tmux 3.8a-hk2",
+		},
+		{
+			name:         "skips swap when already at latest 3.8a-hk1",
+			beforeVer:    "3.8a-hk1",
+			latestVer:    "3.8a-hk1",
+			wantAfterVer: "3.8a-hk1",
+			wantSwapped:  false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assets := defaultDirectAssets()
+			assets["shll"] = fakeAssetSpec{version: "0.9.0", files: map[string]string{"shll": "shll-new"}}
+			startReleaseServer(t, assets, &fakeAssetSpec{
+				version: tc.latestVer,
+				files:   map[string]string{"tmux": "tmux-new-" + tc.latestVer},
+			}, "")
+			installTmuxPathFake(t, "")
+
+			clSrv := httptest.NewServer(http.NotFoundHandler())
+			defer clSrv.Close()
+			restoreCL := changelog.SetTransportForTest(clSrv.URL, clSrv.Client())
+			defer restoreCL()
+
+			env, dir := installWiredEnvDir(t)
+			home := filepath.Join(dir, "shll-home")
+			setupRosterAtLatest(t, home, assets)
+			seedDirectInstall(t, home, "tmux", tc.beforeVer, map[string]string{"tmux": "tmux-old"}, releases.TmuxSpec().Symlinks)
+
+			managedBin := filepath.Join(releases.BinDir(home), "tmux")
+			f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+				if req.Name == managedBin && len(req.Args) == 1 && req.Args[0] == "-V" {
+					return proc.Result{Stdout: []byte("tmux " + tc.beforeVer + "\n")}
+				}
+				if isRkDesktopProbe(req) {
+					return rkDesktopStatusResult(true)
+				}
+				if filepath.Base(req.Name) == rkBinary && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "update" {
+					return proc.Result{}
+				}
+				return proc.Result{Err: proc.ErrNotFound}
+			}}
+			installFakeRunner(t, f)
+
+			var stdout, stderr bytes.Buffer
+			if err := runUpdate(context.Background(), env, &stdout, &stderr, false, nil); err != nil {
+				t.Fatalf("runUpdate err = %v, stderr: %s", err, stderr.String())
+			}
+
+			if ver, ok := releases.InstalledVersion(home, "tmux", "tmux"); !ok || ver != tc.wantAfterVer {
+				t.Fatalf("tmux InstalledVersion = (%q, %v), want %s", ver, ok, tc.wantAfterVer)
+			}
+			gotBytes, err := os.ReadFile(managedBin)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantSwapped {
+				if string(gotBytes) != "tmux-new-"+tc.latestVer {
+					t.Errorf("binary = %q, want %q", string(gotBytes), "tmux-new-"+tc.latestVer)
+				}
+				if !strings.Contains(stdout.String(), tc.wantActionMsg) {
+					t.Errorf("stdout missing %q:\n%s", tc.wantActionMsg, stdout.String())
+				}
+				if _, err := os.Stat(filepath.Join(releases.ToolLibexecDir(home, "tmux"), tc.beforeVer)); !os.IsNotExist(err) {
+					t.Errorf("old tmux version dir %s should have been pruned", tc.beforeVer)
+				}
+			} else {
+				if string(gotBytes) != "tmux-old" {
+					t.Errorf("up-to-date tmux should not be swapped, got %q", string(gotBytes))
+				}
 			}
 		})
 	}

@@ -1,0 +1,58 @@
+id: ey4d
+name: 261216-ey4d-shll-managed-custom-tmux
+created: 2026-12-16T17:34:35Z
+created_by: sahil-noon
+change_type: feat
+issues: []
+progress:
+    intake: done
+    apply: done
+    review: done
+    hydrate: done
+    ship: done
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 6
+    acceptance_count: 22
+    acceptance_completed: 22
+confidence:
+    certain: 7
+    confident: 0
+    tentative: 0
+    unresolved: 0
+    score: 5.0
+    fuzzy: true
+    dimensions:
+        signal: 87.9
+        reversibility: 87.9
+        competence: 90.7
+        disambiguation: 87.1
+stage_metrics:
+    intake: {started_at: "2026-12-16T17:34:35Z", driver: fab-new, iterations: 1, completed_at: "2026-12-16T17:41:30Z", first_started_at: "2026-12-16T17:34:35Z", active_s: 113}
+    apply: {started_at: "2026-12-16T17:41:30Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-16T17:53:36Z", first_started_at: "2026-12-16T17:41:30Z", active_s: 726}
+    review: {started_at: "2026-12-16T17:53:36Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-16T18:00:29Z", first_started_at: "2026-12-16T17:53:36Z", active_s: 413}
+    hydrate: {started_at: "2026-12-16T18:00:29Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-16T18:02:57Z", first_started_at: "2026-12-16T18:00:29Z", active_s: 148}
+    ship: {started_at: "2026-12-16T18:02:57Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-16T18:07:45Z", first_started_at: "2026-12-16T18:02:57Z", active_s: 288}
+prs:
+    - https://github.com/sahil87/shll/pull/139
+base_branch: main
+change_type_source: explicit
+true_impact:
+    added: 1502
+    deleted: 1148
+    net: 354
+    excluding:
+        added: 914
+        deleted: 1083
+        net: -169
+    tests:
+        added: 558
+        deleted: 74
+        net: 484
+    computed_at: "2026-12-16T18:07:45Z"
+    computed_at_stage: ship
+summary: Source managed tmux from sahil87/tmux unconditionally and surface hexokit_features in shll doctor
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2026-12-16T18:07:45Z
