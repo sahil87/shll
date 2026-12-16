@@ -5,36 +5,13 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/sahil87/shll/internal/proc"
 	"github.com/sahil87/shll/internal/releases"
 )
-
-func TestManagedHomeFromEnv(t *testing.T) {
-	got, err := managedHomeFromEnv(envFunc(map[string]string{
-		releases.EnvShllHome: "/tmp/override-shll",
-		"XDG_DATA_HOME":      "/tmp/xdg",
-		"HOME":               "/tmp/home",
-	}))
-	if err != nil || got != "/tmp/override-shll" {
-		t.Fatalf("managedHomeFromEnv = (%q, %v), want /tmp/override-shll", got, err)
-	}
-
-	got, err = managedHomeFromEnv(envFunc(map[string]string{
-		"XDG_DATA_HOME": "/tmp/xdg",
-		"HOME":          "/tmp/home",
-	}))
-	if err != nil || got != filepath.Join("/tmp/xdg", "shll") {
-		t.Fatalf("managedHomeFromEnv XDG = (%q, %v)", got, err)
-	}
-
-	got, err = managedHomeFromEnv(envFunc(map[string]string{"HOME": "/tmp/home"}))
-	if err != nil || got != filepath.Join("/tmp/home", ".local", "share", "shll") {
-		t.Fatalf("managedHomeFromEnv HOME = (%q, %v)", got, err)
-	}
-}
 
 func TestProbeTmuxStatus_SystemAndManaged(t *testing.T) {
 	home := t.TempDir()
@@ -124,6 +101,7 @@ func TestRunPostUpdateHook_PostSwapAndFallback(t *testing.T) {
 		if !invocationsContain(f.recordedCalls(), hkBin, "update", "--post-swap") {
 			t.Errorf("expected `hexokit update --post-swap`, calls: %+v", f.recordedCalls())
 		}
+		assertCallHasPathPrefix(t, f.recordedCalls(), hkBin, []string{"update", "--post-swap"}, releases.BinDir(home))
 		if stderr.Len() != 0 {
 			t.Errorf("unexpected stderr: %q", stderr.String())
 		}
@@ -142,7 +120,23 @@ func TestRunPostUpdateHook_PostSwapAndFallback(t *testing.T) {
 		if !invocationsContain(f.recordedCalls(), hkBin, "daemon", "restart", "--if-running") {
 			t.Errorf("expected `hexokit daemon restart --if-running`, calls: %+v", f.recordedCalls())
 		}
+		assertCallHasPathPrefix(t, f.recordedCalls(), hkBin, []string{"daemon", "restart", "--if-running"}, releases.BinDir(home))
 	})
+}
+
+func assertCallHasPathPrefix(t *testing.T, calls []proc.Request, name string, wantArgs []string, wantDir string) {
+	t.Helper()
+	for _, c := range calls {
+		if c.Name == name && slices.Equal(c.Args, wantArgs) {
+			for _, kv := range c.Env {
+				if strings.HasPrefix(kv, "PATH="+wantDir) {
+					return
+				}
+			}
+			t.Fatalf("%s %v env %v missing PATH=%s prefix", name, wantArgs, c.Env, wantDir)
+		}
+	}
+	t.Fatalf("missing call %s %v", name, wantArgs)
 }
 
 func TestCleanupLegacyBrewFormulas(t *testing.T) {

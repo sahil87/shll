@@ -41,18 +41,27 @@ type SymlinkSpec struct {
 	TargetBin string
 }
 
-// ManagedHome resolves the managed shll root directory:
+// ManagedHome resolves the managed shll root directory using os.Getenv:
 //  1. $SHLL_HOME if set and non-empty
 //  2. $XDG_DATA_HOME/shll if $XDG_DATA_HOME is set and non-empty
 //  3. $HOME/.local/share/shll
 func ManagedHome() (string, error) {
-	if v := strings.TrimSpace(os.Getenv(EnvShllHome)); v != "" {
+	return ManagedHomeWithEnv(os.Getenv)
+}
+
+// ManagedHomeWithEnv resolves the managed shll root directory using env
+// (falling back to os.Getenv when env is nil).
+func ManagedHomeWithEnv(env func(string) string) (string, error) {
+	if env == nil {
+		env = os.Getenv
+	}
+	if v := strings.TrimSpace(env(EnvShllHome)); v != "" {
 		return filepath.Clean(v), nil
 	}
-	if xdg := strings.TrimSpace(os.Getenv(envXDGData)); xdg != "" {
+	if xdg := strings.TrimSpace(env(envXDGData)); xdg != "" {
 		return filepath.Join(filepath.Clean(xdg), "shll"), nil
 	}
-	home := strings.TrimSpace(os.Getenv(envHome))
+	home := strings.TrimSpace(env(envHome))
 	if home == "" {
 		var err error
 		home, err = os.UserHomeDir()
@@ -160,7 +169,7 @@ func AtomicSwap(home, tool, version, stagingDir string, symlinks []SymlinkSpec) 
 		return fmt.Errorf("create bin dir: %w", err)
 	}
 
-	versionDir := filepath.Join(toolDir, ver)
+	versionDir := ToolVersionDir(home, tool, ver)
 	var backupDir string
 	if _, err := os.Lstat(versionDir); err == nil {
 		backupDir = filepath.Join(toolDir, fmt.Sprintf(".replacing-%s-%d", ver, symlinkSeq.Add(1)))
@@ -226,28 +235,6 @@ func pruneOldVersions(toolDir, activeVer string) {
 		}
 		_ = os.RemoveAll(filepath.Join(toolDir, name))
 	}
-}
-
-// ListManagedTools returns the tool names present under <home>/libexec/
-// (ignoring hidden temporary directories). Returns nil, nil when libexec/ does
-// not exist.
-func ListManagedTools(home string) ([]string, error) {
-	entries, err := os.ReadDir(LibexecDir(home))
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	var tools []string
-	for _, e := range entries {
-		name := e.Name()
-		if strings.HasPrefix(name, ".") || !e.IsDir() {
-			continue
-		}
-		tools = append(tools, name)
-	}
-	return tools, nil
 }
 
 // RemoveManagedTool removes <home>/bin/<name> symlinks that point into

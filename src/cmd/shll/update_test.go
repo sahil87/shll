@@ -362,6 +362,44 @@ func TestUpdate_SetupFlagVsManualSkillRefresh(t *testing.T) {
 			t.Errorf("manual update must not modify rc file")
 		}
 	})
+
+	t.Run("manual update refreshes stale placed agent skills even when tools already up-to-date", func(t *testing.T) {
+		assets := map[string]fakeAssetSpec{
+			"wt": {version: "0.5.0", files: map[string]string{"wt": "wt-v5"}},
+		}
+		startReleaseServer(t, assets, nil, "")
+		env, dir := installWiredEnvDir(t)
+		home := filepath.Join(dir, "shll-home")
+		wtTool, _ := rosterTool("wt")
+		seedDirectInstall(t, home, "wt", "0.5.0", map[string]string{"wt": "wt-v5"}, wtTool.releaseSpec().Symlinks)
+
+		skillPath := filepath.Join(dir, ".agents", "skills", skillDirName, skillFileName)
+		if err := os.MkdirAll(filepath.Dir(skillPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(skillPath, []byte("# stale skill\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+			if req.Name == brewBinary {
+				return proc.Result{Err: proc.ErrNotFound}
+			}
+			return proc.Result{}
+		}}
+		installFakeRunner(t, f)
+
+		var stdout, stderr bytes.Buffer
+		if err := runUpdate(context.Background(), env, &stdout, &stderr, false, []string{"wt"}); err != nil {
+			t.Fatalf("runUpdate err = %v, stderr: %s", err, stderr.String())
+		}
+		if !invocationsContain(f.recordedCalls(), "shll", "setup", "agent", "--yes") {
+			t.Errorf("expected `shll setup agent --yes` when placed skills exist and total == 0, calls: %+v", f.recordedCalls())
+		}
+		if !strings.Contains(stdout.String(), agentSkillRefreshHeader) {
+			t.Errorf("stdout missing agent skill refresh header:\n%s", stdout.String())
+		}
+	})
 }
 
 func TestUpdate_UnknownTargetsAndDryRun(t *testing.T) {

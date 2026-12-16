@@ -141,7 +141,7 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 		return errSilent
 	}
 
-	home, err := managedHomeFromEnv(env)
+	home, err := releases.ManagedHomeWithEnv(env)
 	if err != nil {
 		fmt.Fprintf(stderr, "shll update: %v\n", err)
 		return errSilent
@@ -330,6 +330,8 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 	if total == 0 && len(legacyCleanups) == 0 {
 		if opts.setup {
 			runPostInstallSetup(ctx, env, stdout, stderr, colorEnabled(stdout), opts.noShellSetup, opts.noAgentSetup)
+		} else {
+			refreshPlacedAgentSkills(ctx, env, stdout, stderr)
 		}
 		return nil
 	}

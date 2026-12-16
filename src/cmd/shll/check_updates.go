@@ -174,15 +174,13 @@ only (omitted from --json, noted in the table) and the run still exits 0.`,
 // internal/versions + internal/changelog transport seams.
 //
 // Flow: validate the --source value (unknown → usage error, exit 2, before
-// ANY brew or network access), gate on brew (the installed anchors are brew
-// reads — brewMissingHint + errSilent when absent, exactly like changelog's
-// no-range forms), fetch the manifest once for the released backend (its
+// ANY network access), fetch the manifest once for the released backend (its
 // failure fails the whole check: one fetch, exit 1), resolve every target
-// concurrently (brew probe + per-tool GitHub fetch on the github backend,
-// indexed by position so output stays shll-first roster order), then render
-// the human table or the --json machine contract. github-backend per-tool
-// fetch failures degrade per-tool and never change the exit code
-// (Constitution V — the changelog degradation precedent).
+// concurrently (direct-layout / PATH / optional brew probe + per-tool GitHub
+// fetch on the github backend, indexed by position so output stays shll-first
+// roster order), then render the human table or the --json machine contract.
+// github-backend per-tool fetch failures degrade per-tool and never change the
+// exit code (Constitution V — the changelog degradation precedent).
 func runCheckUpdates(ctx context.Context, stdout, stderr io.Writer, source string, jsonOut bool) error {
 	if ctx == nil {
 		ctx = context.Background()

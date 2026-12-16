@@ -36,6 +36,25 @@ func TestManagedHome_Precedence(t *testing.T) {
 	if got != filepath.Join("/tmp/home", ".local", "share", "shll") {
 		t.Errorf("ManagedHome() = %q, want /tmp/home/.local/share/shll", got)
 	}
+
+	customEnv := func(vals map[string]string) func(string) string {
+		return func(k string) string { return vals[k] }
+	}
+	got, err = ManagedHomeWithEnv(customEnv(map[string]string{
+		EnvShllHome: "/tmp/env-shll",
+		envXDGData:  "/tmp/xdg",
+		envHome:     "/tmp/home",
+	}))
+	if err != nil || got != "/tmp/env-shll" {
+		t.Errorf("ManagedHomeWithEnv(SHLL_HOME) = (%q, %v)", got, err)
+	}
+	got, err = ManagedHomeWithEnv(customEnv(map[string]string{
+		envXDGData: "/tmp/env-xdg",
+		envHome:    "/tmp/home",
+	}))
+	if err != nil || got != filepath.Join("/tmp/env-xdg", "shll") {
+		t.Errorf("ManagedHomeWithEnv(XDG) = (%q, %v)", got, err)
+	}
 }
 
 func TestAtomicSwap_And_InstalledVersion(t *testing.T) {
@@ -135,11 +154,6 @@ func TestRemoveManagedTool_PreservesUnrelatedBin(t *testing.T) {
 	unrelated := filepath.Join(BinDir(home), "custom")
 	if err := os.Symlink("/usr/bin/true", unrelated); err != nil {
 		t.Fatal(err)
-	}
-
-	tools, err := ListManagedTools(home)
-	if err != nil || len(tools) != 1 || tools[0] != "hexokit" {
-		t.Fatalf("ListManagedTools = (%v, %v), want [hexokit]", tools, err)
 	}
 
 	if err := RemoveManagedTool(home, "hexokit", []string{"hexokit", "xk", "custom"}); err != nil {

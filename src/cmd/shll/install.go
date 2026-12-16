@@ -92,7 +92,7 @@ func runInstall(ctx context.Context, env func(string) string, stdout, stderr io.
 		return errSilent
 	}
 
-	home, err := managedHomeFromEnv(env)
+	home, err := releases.ManagedHomeWithEnv(env)
 	if err != nil {
 		fmt.Fprintf(stderr, "shll install: %v\n", err)
 		return errSilent

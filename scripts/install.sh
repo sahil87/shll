@@ -114,7 +114,7 @@ main() {
     tar -xzf "$tmpdir/$asset" -C "$tmpdir/extract"
     chmod 755 "$tmpdir/extract/shll"
 
-    ver=$("$tmpdir/extract/shll" --version 2>/dev/null | sed -n 's/.*v\{0,1\}\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*[^[:space:]]*\).*/\1/p' | head -n 1 || true)
+    ver=$("$tmpdir/extract/shll" --version 2>/dev/null | sed -n 's/^[^0-9]*\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*[^[:space:]]*\).*/\1/p' | head -n 1 || true)
     if [ -n "$ver" ]; then
         mkdir -p "$shll_home/libexec/shll/$ver"
         mv -f "$tmpdir/extract/shll" "$shll_home/libexec/shll/$ver/shll"

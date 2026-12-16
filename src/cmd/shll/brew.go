@@ -24,6 +24,10 @@ func runStreamedChild(ctx context.Context, stdout, stderr io.Writer, argv ...str
 	return runStreamedChildWithHeartbeat(ctx, stdout, stderr, childSilenceHeartbeat, heartbeatPollInterval, argv...)
 }
 
+func runStreamedChildEnv(ctx context.Context, stdout, stderr io.Writer, env []string, argv ...string) (int, error) {
+	return runStreamedChildWithHeartbeatEnv(ctx, stdout, stderr, childSilenceHeartbeat, heartbeatPollInterval, env, argv...)
+}
+
 // shllFormula is the legacy Homebrew formula for shll itself, used for legacy
 // migration cleanup and uninstall.
 const shllFormula = formulaPrefix + "shll"

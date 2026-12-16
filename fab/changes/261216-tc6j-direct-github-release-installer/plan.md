@@ -172,16 +172,16 @@
 
 ### Phase 1: Setup & Direct Release Engine (`src/internal/releases/`)
 
-- [x] T001 Implement managed layout resolution (`SHLL_HOME` / `${XDG_DATA_HOME:-$HOME/.local/share}/shll`), installed-version lookup from `libexec/<tool>/current`, atomic symlink swap (`symlink` + `rename(2)`), old-version pruning, and managed removal helpers in `src/internal/releases/layout.go` with unit tests in `src/internal/releases/layout_test.go` <!-- R1 -->
+- [x] T001 Implement managed layout resolution (`SHLL_HOME` / `${XDG_DATA_HOME:-$HOME/.local/share}/shll`), installed-version lookup from `libexec/<tool>/current`, atomic symlink swap (`symlink` + `rename(2)`), old-version pruning, and managed removal helpers in `src/internal/releases/layout.go` with unit tests in `src/internal/releases/layout_test.go` <!-- R1 --> <!-- rework: remove unused ListManagedTools, use ToolVersionDir in AtomicSwap or remove it, add ManagedHomeWithEnv(env) so ManagedHome delegates to it -->
 - [x] T002 Implement pure-Go safe `.tar.gz` extraction (path-traversal rejection, symlink escape validation, executable permission preservation, multi-file bundle support for `tu`) in `src/internal/releases/extract.go` with unit tests in `src/internal/releases/extract_test.go` <!-- R4 -->
 - [x] T003 Implement GitHub Releases API resolver (`GITHUB_TOKEN`/`GH_TOKEN` bearer auth, `/releases/latest` + `/releases/tags/<tag>`), `versions.FetchManifest` fallback to direct release URLs, fail-closed SHA256 verification (asset `digest` → `checksums.txt` → `SHA256SUMS`), bounded HTTP timeouts (30s header / 5m body) + 3 retries with exponential backoff, and bounded parallel worker pool (concurrency 4) in `src/internal/releases/releases.go` with offline `httptest.Server` tests in `src/internal/releases/releases_test.go` <!-- R2, R3, R4 -->
 - [x] T004 [P] Implement `tmux -V` parser and `>= 3.8` floor comparison + managed `tmux-v3.8a` release spec helpers in `src/internal/releases/tmux.go` with unit tests in `src/internal/releases/tmux_test.go` <!-- R6 -->
 
 ### Phase 2: Roster Packaging, Managed `tmux` & Core CLI Commands
 
-- [x] T005 Update `Tool` and `shllSelf` in `src/cmd/shll/tools.go` with direct-release packaging specs (exact tarball patterns, extracted binaries, `bin/` symlinks, `PostUpdate` hook metadata for `hexokit`), extend `isRkDesktopRefusal` with `rkDesktopHeadlessLinuxToken` (`"requires a graphical display on Linux"`), and add shared installed-version / managed-home helpers in `src/cmd/shll/direct.go` with tests in `src/cmd/shll/tools_test.go` and `src/cmd/shll/direct_test.go` <!-- R1, R5, R6 -->
+- [x] T005 Update `Tool` and `shllSelf` in `src/cmd/shll/tools.go` with direct-release packaging specs (exact tarball patterns, extracted binaries, `bin/` symlinks, `PostUpdate` hook metadata for `hexokit`), extend `isRkDesktopRefusal` with `rkDesktopHeadlessLinuxToken` (`"requires a graphical display on Linux"`), and add shared installed-version / managed-home helpers in `src/cmd/shll/direct.go` with tests in `src/cmd/shll/tools_test.go` and `src/cmd/shll/direct_test.go` <!-- R1, R5, R6 --> <!-- rework: replace duplicated managedHomeFromEnv with releases.ManagedHomeWithEnv(env); prepend <shll-home>/bin to PATH in runPostUpdateHook -->
 - [x] T006 Rewrite `shll install` in `src/cmd/shll/install.go` to drop the `hasBrew` gate, ensure managed `tmux >= 3.8`, install missing direct roster tools in parallel via `internal/releases`, skip refused `rk-desktop` (macOS-only + headless Linux), keep `--no-trust` as compatibility no-op, support `--dry-run`, and run `runPostInstallSetup`, updating `src/cmd/shll/install_test.go` <!-- R5, R6, R7 -->
-- [x] T007 Rewrite `shll update` in `src/cmd/shll/update.go` to drop the `hasBrew` gate, resolve + download/verify missing/outdated/migrating direct tools + `shll` self + managed `tmux >= 3.8` in parallel, atomically swap binaries, invoke `hexokit`'s `PostUpdate` hook (`hexokit update --post-swap` with `hexokit daemon restart --if-running` fallback), perform best-effort legacy Homebrew `brew uninstall --ignore-dependencies sahil87/tap/<tool>` cleanup when `brew` is present, add `--setup`/`--no-shell-setup`/`--no-agent-setup`, and preserve `--dry-run`, digest, and progress UX, updating `src/cmd/shll/update_test.go` <!-- R5, R6, R8 -->
+- [x] T007 Rewrite `shll update` in `src/cmd/shll/update.go` to drop the `hasBrew` gate, resolve + download/verify missing/outdated/migrating direct tools + `shll` self + managed `tmux >= 3.8` in parallel, atomically swap binaries, invoke `hexokit`'s `PostUpdate` hook (`hexokit update --post-swap` with `hexokit daemon restart --if-running` fallback), perform best-effort legacy Homebrew `brew uninstall --ignore-dependencies sahil87/tap/<tool>` cleanup when `brew` is present, add `--setup`/`--no-shell-setup`/`--no-agent-setup`, and preserve `--dry-run`, digest, and progress UX, updating `src/cmd/shll/update_test.go` <!-- R5, R6, R8 --> <!-- rework: run refreshPlacedAgentSkills on manual shll update when total == 0 && len(legacyCleanups) == 0 -->
 - [x] T008 Update `shll uninstall` in `src/cmd/shll/uninstall.go` to drop the mandatory `hasBrew` gate, remove direct-managed `bin/` + `libexec/` entries (including managed `tmux` and `shll`), and uninstall any legacy `sahil87/tap/*` Homebrew formulas when `brew` is present, updating `src/cmd/shll/uninstall_test.go` <!-- R9 -->
 
 ### Phase 3: Integration Commands & Shell Ordering
@@ -193,7 +193,7 @@
 
 ### Phase 4: Bootstrap Script, CI Workflows & Standards
 
-- [x] T013 Rewrite `scripts/install.sh` to the ~90-line Brew-free, `sudo`-free direct POSIX installer (`curl` + `tar` preflight, SHA256 verification against `checksums.txt`, atomic install into `shll/bin/shll`, `exec "$SHLL_BIN" update --setup "$@"`, preserving verbatim `main "$@"` last line), update installer tests (`scripts/test-install-rc.sh` / `scripts/test-install-trust.sh`), and update `.github/workflows/installer.yml` <!-- R11, R12 -->
+- [x] T013 Rewrite `scripts/install.sh` to the ~90-line Brew-free, `sudo`-free direct POSIX installer (`curl` + `tar` preflight, SHA256 verification against `checksums.txt`, atomic install into `shll/bin/shll`, `exec "$SHLL_BIN" update --setup "$@"`, preserving verbatim `main "$@"` last line), update installer tests (`scripts/test-install-rc.sh` / `scripts/test-install-trust.sh`), and update `.github/workflows/installer.yml` <!-- R11, R12 --> <!-- rework: fix greedy sed version extraction on line 115 for multi-digit major versions -->
 - [x] T014 [P] Update `.github/workflows/release.yml` to generate and upload `dist/checksums.txt` alongside `dist/*.tar.gz` while keeping the Homebrew tap update step intact <!-- R12 -->
 - [x] T015 [P] Update `docs/site/standards/update.md` and `docs/site/standards/install-composition.md` for Option 2 direct installs, flipped delegation, `PostUpdate` hooks, `checksums.txt`, managed `tmux >= 3.8`, and headless Linux `rk-desktop` skip; run `./scripts/sync-standards.sh` to sync `src/cmd/shll/standards/*.md` and update descriptions in `src/cmd/shll/standards.go` <!-- R13 -->
 - [x] T017 Implement `--allow-major` refusal guard (HexoKit major boundary `major(latest) > major(installed)` + live `< 3.8` tmux server socket discovery via `internal/proc` with test seam), best-effort pre-cycle layout snapshot, and detached `SysProcAttr{Setsid: true}` session-cycle helper (`shll _cycle-tmux`, `Hidden: true`, launched via `proc.StartDetached`) in `src/cmd/shll/cycle_tmux.go`, `src/cmd/shll/update.go`, `src/cmd/shll/root.go`, and `src/internal/releases/tmux.go` with unit tests in `src/cmd/shll/cycle_tmux_test.go` and `src/cmd/shll/update_test.go` <!-- R14 -->
@@ -211,67 +211,72 @@
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `src/internal/releases/layout.go` resolves `SHLL_HOME` / `${XDG_DATA_HOME:-$HOME/.local/share}/shll`, installs into `libexec/<tool>/<ver>/` with relative `current` and `bin/<cmd>` symlinks, derives installed version from `current`, and prunes old versions without creating any state/DB file
-- [ ] A-002 R2: `src/internal/releases/releases.go` queries GitHub Releases API (with `GITHUB_TOKEN`/`GH_TOKEN` when set) and falls back to `versions.FetchManifest` + direct release download URLs when the API fails
-- [ ] A-003 R3: `src/internal/releases/releases.go` enforces fail-closed SHA256 verification (asset `digest` → `checksums.txt` → `SHA256SUMS`), 30s header / 5m body timeouts, and up to 3 exponential-backoff retries on transient errors
-- [ ] A-004 R4: `src/internal/releases/extract.go` and `releases.go` extract `.tar.gz` safely in pure Go (rejecting path traversal / escaping symlinks, preserving multi-file bundles like `tu`), swap symlinks atomically via `rename(2)`, and run parallel downloads with concurrency 4
-- [ ] A-005 R5: `src/cmd/shll/tools.go` declares the exact packaging specs for `shll` and all 7 direct roster tools (`Roster` order and length 8 preserved) and `isRkDesktopRefusal` matches both macOS-only and headless Linux refusal tokens
-- [ ] A-006 R6: `shll install` and `shll update` provision managed `tmux 3.8a` from `tmux-v3.8a` whenever no `tmux >= 3.8` exists (reusing existing `>= 3.8` without downloading), and `shll doctor` reports `tmux` version + source (`system` vs `shll-managed`)
-- [ ] A-007 R7: `shll install` installs missing tools + managed `tmux >= 3.8` without requiring `brew`, accepts `--no-trust` as no-op, skips refused `rk-desktop`, supports `--dry-run`, and runs post-install shell + agent setup
-- [ ] A-008 R8: `shll update` updates/installs/migrates direct tools + `shll` self without requiring `brew`, executes `hexokit`'s `PostUpdate` hook (`hexokit update --post-swap` with `daemon restart --if-running` fallback), cleans up legacy `sahil87/tap/*` Homebrew formulas when `brew` is present, and supports `--setup`/`--no-shell-setup`/`--no-agent-setup`
-- [ ] A-009 R9: `shll uninstall`, `shll check-updates`, `shll changelog`, and `shll doctor` operate cleanly without `brew` on direct-managed installations while still handling legacy Homebrew formulas when `brew` is present
-- [ ] A-010 R10: `shll shell-init <shell>` and `shll setup shell` idempotently prepend `shll/bin` to `PATH` while keeping `${XDG_DATA_HOME:-$HOME/.local/share}/rk/shims` ahead of `shll/bin` whenever present
-- [ ] A-011 R11: `scripts/install.sh` is a direct POSIX `sh` bootstrap (~90 lines, `curl` + `tar` preflight only, SHA256 verification against `checksums.txt`, atomic install into `shll/bin/shll`, `exec "$SHLL_BIN" update --setup "$@"`) whose last non-empty line is verbatim `main "$@"`
-- [ ] A-012 R12: `.github/workflows/release.yml` generates and uploads `dist/checksums.txt` alongside `dist/*.tar.gz`, and `.github/workflows/installer.yml` + shell test scripts validate the direct Brew-free, `sudo`-free installer
-- [ ] A-013 R13: `docs/site/standards/update.md` and `docs/site/standards/install-composition.md` reflect Option 2 direct installs, flipped delegation, `PostUpdate` hooks, `checksums.txt`, managed `tmux >= 3.8`, and `--allow-major` session-cycle protection, and are byte-identical to `src/cmd/shll/standards/*.md`
-- [ ] A-034 R14: `shll update` refuses without mutating any binary (exit non-zero, prompt-free stderr naming `--allow-major`) when `hexokit` would cross a major version boundary (`major(latest) > major(installed)`) or when installing managed `tmux >= 3.8` while live `< 3.8` tmux servers exist, and does NOT trigger on a fresh machine with no existing `hexokit` and no live `< 3.8` tmux servers
-- [ ] A-035 R14: `shll update --allow-major` performs a best-effort pre-cycle layout snapshot when the HexoKit daemon is running, swaps managed `tmux >= 3.8` + binaries atomically, and spawns detached `shll _cycle-tmux` via `proc.StartDetached` (`SysProcAttr{Setsid: true}`) when live `< 3.8` tmux servers exist
-- [ ] A-036 R14: `shll _cycle-tmux` is `Hidden: true` (excluded from `--help` and `shll help-dump`), kills non-`rk-daemon` `< 3.8` tmux servers before stopping `rk-daemon`, and restarts `hexokit daemon start --if-not-running` with `<shll-home>/bin` prepended to `PATH`
-- [ ] A-037 R14: Unit tests verify major-version boundary detection (`3.44.0 → 4.0.0` vs `3.43.4 → 3.44.0` vs fresh `"" → 4.0.0`), live `< 3.8` tmux server refusal without `--allow-major`, `--allow-major` pre-cycle snapshot + detached spawn argv, and `runCycleTmux` ordering (non-`rk-daemon` first, `rk-daemon` last, daemon restart with `shll/bin` on `PATH`)
+- [x] A-001 R1: `src/internal/releases/layout.go` resolves `SHLL_HOME` / `${XDG_DATA_HOME:-$HOME/.local/share}/shll`, installs into `libexec/<tool>/<ver>/` with relative `current` and `bin/<cmd>` symlinks, derives installed version from `current`, and prunes old versions without creating any state/DB file
+- [x] A-002 R2: `src/internal/releases/releases.go` queries GitHub Releases API (with `GITHUB_TOKEN`/`GH_TOKEN` when set) and falls back to `versions.FetchManifest` + direct release download URLs when the API fails
+- [x] A-003 R3: `src/internal/releases/releases.go` enforces fail-closed SHA256 verification (asset `digest` → `checksums.txt` → `SHA256SUMS`), 30s header / 5m body timeouts, and up to 3 exponential-backoff retries on transient errors
+- [x] A-004 R4: `src/internal/releases/extract.go` and `releases.go` extract `.tar.gz` safely in pure Go (rejecting path traversal / escaping symlinks, preserving multi-file bundles like `tu`), swap symlinks atomically via `rename(2)`, and run parallel downloads with concurrency 4
+- [x] A-005 R5: `src/cmd/shll/tools.go` declares the exact packaging specs for `shll` and all 7 direct roster tools (`Roster` order and length 8 preserved) and `isRkDesktopRefusal` matches both macOS-only and headless Linux refusal tokens
+- [x] A-006 R6: `shll install` and `shll update` provision managed `tmux 3.8a` from `tmux-v3.8a` whenever no `tmux >= 3.8` exists (reusing existing `>= 3.8` without downloading), and `shll doctor` reports `tmux` version + source (`system` vs `shll-managed`)
+- [x] A-007 R7: `shll install` installs missing tools + managed `tmux >= 3.8` without requiring `brew`, accepts `--no-trust` as no-op, skips refused `rk-desktop`, supports `--dry-run`, and runs post-install shell + agent setup
+- [x] A-008 R8: `shll update` updates/installs/migrates direct tools + `shll` self without requiring `brew`, executes `hexokit`'s `PostUpdate` hook (`hexokit update --post-swap` with `daemon restart --if-running` fallback), cleans up legacy `sahil87/tap/*` Homebrew formulas when `brew` is present, and supports `--setup`/`--no-shell-setup`/`--no-agent-setup`
+- [x] A-009 R9: `shll uninstall`, `shll check-updates`, `shll changelog`, and `shll doctor` operate cleanly without `brew` on direct-managed installations while still handling legacy Homebrew formulas when `brew` is present
+- [x] A-010 R10: `shll shell-init <shell>` and `shll setup shell` idempotently prepend `shll/bin` to `PATH` while keeping `${XDG_DATA_HOME:-$HOME/.local/share}/rk/shims` ahead of `shll/bin` whenever present
+- [x] A-011 R11: `scripts/install.sh` is a direct POSIX `sh` bootstrap (~90 lines, `curl` + `tar` preflight only, SHA256 verification against `checksums.txt`, atomic install into `shll/bin/shll`, `exec "$SHLL_BIN" update --setup "$@"`) whose last non-empty line is verbatim `main "$@"`
+- [x] A-012 R12: `.github/workflows/release.yml` generates and uploads `dist/checksums.txt` alongside `dist/*.tar.gz`, and `.github/workflows/installer.yml` + shell test scripts validate the direct Brew-free, `sudo`-free installer
+- [x] A-013 R13: `docs/site/standards/update.md` and `docs/site/standards/install-composition.md` reflect Option 2 direct installs, flipped delegation, `PostUpdate` hooks, `checksums.txt`, managed `tmux >= 3.8`, and `--allow-major` session-cycle protection, and are byte-identical to `src/cmd/shll/standards/*.md`
+- [x] A-034 R14: `shll update` refuses without mutating any binary (exit non-zero, prompt-free stderr naming `--allow-major`) when `hexokit` would cross a major version boundary (`major(latest) > major(installed)`) or when installing managed `tmux >= 3.8` while live `< 3.8` tmux servers exist, and does NOT trigger on a fresh machine with no existing `hexokit` and no live `< 3.8` tmux servers
+- [x] A-035 R14: `shll update --allow-major` performs a best-effort pre-cycle layout snapshot when the HexoKit daemon is running, swaps managed `tmux >= 3.8` + binaries atomically, and spawns detached `shll _cycle-tmux` via `proc.StartDetached` (`SysProcAttr{Setsid: true}`) when live `< 3.8` tmux servers exist
+- [x] A-036 R14: `shll _cycle-tmux` is `Hidden: true` (excluded from `--help` and `shll help-dump`), kills non-`rk-daemon` `< 3.8` tmux servers before stopping `rk-daemon`, and restarts `hexokit daemon start --if-not-running` with `<shll-home>/bin` prepended to `PATH`
+- [x] A-037 R14: Unit tests verify major-version boundary detection (`3.44.0 → 4.0.0` vs `3.43.4 → 3.44.0` vs fresh `"" → 4.0.0`), live `< 3.8` tmux server refusal without `--allow-major`, `--allow-major` pre-cycle snapshot + detached spawn argv, and `runCycleTmux` ordering (non-`rk-daemon` first, `rk-daemon` last, daemon restart with `shll/bin` on `PATH`)
 
 ### Behavioral Correctness
 
-- [ ] A-014 R8: `shll update hexokit` runs `hexokit update --post-swap` when `--post-swap` is advertised in `hexokit update --help`, and falls back to `hexokit daemon restart --if-running` on older `hexokit` binaries
-- [ ] A-015 R8: Manual `shll update` (without `--setup`) preserves the opt-in agent-skill invariant (only refreshes already-placed skills), whereas `shll update --setup` runs full `runPostInstallSetup`
-- [ ] A-016 R10: Sourcing `eval "$(shll shell-init zsh)"` or `eval "$(shll shell-init bash)"` twice does not duplicate `shll/bin` in `PATH` and keeps `rk/shims` earlier than `shll/bin`
+- [x] A-014 R8: `shll update hexokit` runs `hexokit update --post-swap` when `--post-swap` is advertised in `hexokit update --help`, and falls back to `hexokit daemon restart --if-running` on older `hexokit` binaries
+- [x] A-015 R8: Manual `shll update` (without `--setup`) preserves the opt-in agent-skill invariant (only refreshes already-placed skills), whereas `shll update --setup` runs full `runPostInstallSetup`
+- [x] A-016 R10: Sourcing `eval "$(shll shell-init zsh)"` or `eval "$(shll shell-init bash)"` twice does not duplicate `shll/bin` in `PATH` and keeps `rk/shims` earlier than `shll/bin`
 
 ### Removal Verification
 
-- [ ] A-017 R7: No mandatory `hasBrew` failure path remains in `shll install`, `shll update`, `shll uninstall`, `shll check-updates`, or `shll changelog`
-- [ ] A-018 R11: All Homebrew bootstrap, `sudo` preflight, `apt-get` prerequisite install, and CLT/shellenv logic is removed from `scripts/install.sh`
+- [x] A-017 R7: No mandatory `hasBrew` failure path remains in `shll install`, `shll update`, `shll uninstall`, `shll check-updates`, or `shll changelog`
+- [x] A-018 R11: All Homebrew bootstrap, `sudo` preflight, `apt-get` prerequisite install, and CLT/shellenv logic is removed from `scripts/install.sh`
 
 ### Scenario Coverage
 
-- [ ] A-019 R2: Unit tests verify GitHub API happy path, `GITHUB_TOKEN`/`GH_TOKEN` header injection, and automatic fallback to `versions.json` + direct download URLs on API 403/500
-- [ ] A-020 R3: Unit tests verify SHA256 verification via API `digest`, `checksums.txt`, and `SHA256SUMS`, fail-closed behavior on mismatch/missing digest, and retry backoff on 503/network error
-- [ ] A-021 R4: Unit tests verify multi-file bundle preservation (`tu` with `vendor/` + `tu.default.conf`), atomic symlink swap leaving old version pruned, parallel worker concurrency bound, and path-traversal rejection
-- [ ] A-022 R5: Unit tests verify headless Linux `rk-desktop` refusal causes clean skip-with-note in both `shll install` and `shll update`
-- [ ] A-023 R6: Unit tests verify `tmux >= 3.8` system reuse, managed `tmux 3.8a` download when system `tmux < 3.8` or absent, and `shll doctor` `tmux` text + `--json` output
-- [ ] A-024 R8: Unit tests verify legacy Homebrew `brew uninstall --ignore-dependencies sahil87/tap/<tool>` cleanup on migration and non-fatal warning when legacy brew uninstall fails
-- [ ] A-025 R11: Shell tests verify `scripts/install.sh` preflight (`curl`/`tar`), OS/arch detection, SHA256 pass and fail-closed mismatch, flag forwarding, ignored-tool-names notice, and `main "$@"` last-line anchor under `sh` and `dash`
+- [x] A-019 R2: Unit tests verify GitHub API happy path, `GITHUB_TOKEN`/`GH_TOKEN` header injection, and automatic fallback to `versions.json` + direct download URLs on API 403/500
+- [x] A-020 R3: Unit tests verify SHA256 verification via API `digest`, `checksums.txt`, and `SHA256SUMS`, fail-closed behavior on mismatch/missing digest, and retry backoff on 503/network error
+- [x] A-021 R4: Unit tests verify multi-file bundle preservation (`tu` with `vendor/` + `tu.default.conf`), atomic symlink swap leaving old version pruned, parallel worker concurrency bound, and path-traversal rejection
+- [x] A-022 R5: Unit tests verify headless Linux `rk-desktop` refusal causes clean skip-with-note in both `shll install` and `shll update`
+- [x] A-023 R6: Unit tests verify `tmux >= 3.8` system reuse, managed `tmux 3.8a` download when system `tmux < 3.8` or absent, and `shll doctor` `tmux` text + `--json` output
+- [x] A-024 R8: Unit tests verify legacy Homebrew `brew uninstall --ignore-dependencies sahil87/tap/<tool>` cleanup on migration and non-fatal warning when legacy brew uninstall fails
+- [x] A-025 R11: Shell tests verify `scripts/install.sh` preflight (`curl`/`tar`), OS/arch detection, SHA256 pass and fail-closed mismatch, flag forwarding, ignored-tool-names notice, and `main "$@"` last-line anchor under `sh` and `dash`
 
 ### Edge Cases & Error Handling
 
-- [ ] A-026 R3: A partial or failed download for one tool in a parallel batch does not corrupt other tools or leave dangling symlinks in `bin/` or `libexec/`
-- [ ] A-027 R9: `shll uninstall` refuses non-TTY stdin without `--yes` and cleans up cleanly even when `shll` removes its own `bin/shll` symlink and `libexec/shll/` directory
+- [x] A-026 R3: A partial or failed download for one tool in a parallel batch does not corrupt other tools or leave dangling symlinks in `bin/` or `libexec/`
+- [x] A-027 R9: `shll uninstall` refuses non-TTY stdin without `--yes` and cleans up cleanly even when `shll` removes its own `bin/shll` symlink and `libexec/shll/` directory
 
 ### Code Quality
 
-- [ ] A-028 Pattern consistency: New Go code and tests follow existing `shll` naming, error-handling, named-constant, and test-seam conventions (`internal/proc`, `internal/changelog`, `internal/versions`)
-- [ ] A-029 No unnecessary duplication: Version comparison reuses `internal/changelog.CompareVer`/`NormalizeVer` and manifest fallback reuses `internal/versions.FetchManifest`
-- [ ] A-030 Subprocess isolation (Constitution I): Every external command invocation in `src/cmd/shll/` routes through `internal/proc`; `TestCmdShllNoNetHTTP` passes (no `os/exec` or `net/http` imports in non-test `src/cmd/shll/*.go`)
-- [ ] A-031 Named constants & focused functions: No magic strings/timeouts or monolithic >50-line god functions without clear justification; no hardcoded `/opt/homebrew` or `/usr/local` paths
-- [ ] A-032 Full test suite green: `just test` (both `src/` and `src/telemetry/`), `gofmt -l`, `go vet`, `TestStandardsEmbedMatchesCanonical`, and `TestDemoFakeToolsCoverRoster` all pass
+- [x] A-028 Pattern consistency: New Go code and tests follow existing `shll` naming, error-handling, named-constant, and test-seam conventions (`internal/proc`, `internal/changelog`, `internal/versions`)
+- [x] A-029 No unnecessary duplication: Version comparison reuses `internal/changelog.CompareVer`/`NormalizeVer` and manifest fallback reuses `internal/versions.FetchManifest`
+- [x] A-030 Subprocess isolation (Constitution I): Every external command invocation in `src/cmd/shll/` routes through `internal/proc`; `TestCmdShllNoNetHTTP` passes (no `os/exec` or `net/http` imports in non-test `src/cmd/shll/*.go`)
+- [x] A-031 Named constants & focused functions: No magic strings/timeouts or monolithic >50-line god functions without clear justification; no hardcoded `/opt/homebrew` or `/usr/local` paths
+- [x] A-032 Full test suite green: `just test` (both `src/` and `src/telemetry/`), `gofmt -l`, `go vet`, `TestStandardsEmbedMatchesCanonical`, and `TestDemoFakeToolsCoverRoster` all pass
 
 ### Security
 
-- [ ] A-033 R3, R4: All downloaded archives are SHA256-verified (fail closed) prior to extraction, tar extraction rejects `..`/absolute/escaping-symlink entries, and `scripts/install.sh` verifies `shll` SHA256 before executing it
+- [x] A-033 R3, R4: All downloaded archives are SHA256-verified (fail closed) prior to extraction, tar extraction rejects `..`/absolute/escaping-symlink entries, and `scripts/install.sh` verifies `shll` SHA256 before executing it
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `src/cmd/shll/install.go:333-338` (`installArgv`) — former Homebrew/delegated install argv helper now has zero call sites after `shll install` moved to direct releases
+- `src/cmd/shll/update.go:21,660-680` (`skipBrewUpdateFlag`, `toolSupportsSkipFlag`, `appendArg`) — former `--skip-brew-update` capability probe and slice-copy helper now have zero call sites after `shll update` moved to direct releases
 
 ## Assumptions
 

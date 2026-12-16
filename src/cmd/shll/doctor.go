@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/sahil87/shll/internal/proc"
+	"github.com/sahil87/shll/internal/releases"
 )
 
 // Marker labels printed for each tool's worst-applicable check. Plain ASCII so
@@ -151,7 +152,7 @@ func runDoctor(ctx context.Context, jsonOut bool, env func(string) string, stdou
 		ctx = context.Background()
 	}
 
-	home, _ := managedHomeFromEnv(env)
+	home, _ := releases.ManagedHomeWithEnv(env)
 	fact := resolveWiringFact(env)
 	trust := resolveTrustFact(ctx)
 

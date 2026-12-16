@@ -134,6 +134,41 @@ else
     fail "missing checksum entry (status=$status)"; cat "$work/err3" >&2
 fi
 
+# 4. Multi-digit major version (v10.2.3) is extracted intact without stripping leading digits.
+cat >"$work/src/shll" <<'EOF'
+#!/bin/sh
+if [ "${1:-}" = "--version" ]; then
+    printf 'shll v10.2.3\n'
+    exit 0
+fi
+printf 'shll %s\n' "$*" >>"$INSTALL_CALL_LOG"
+EOF
+chmod 755 "$work/src/shll"
+tar -czf "$repo/$asset" -C "$work/src" shll
+if command -v sha256sum >/dev/null 2>&1; then
+    digest10=$(sha256sum "$repo/$asset" | awk '{print $1}')
+else
+    digest10=$(shasum -a 256 "$repo/$asset" | awk '{print $1}')
+fi
+printf '%s  %s\n' "$digest10" "$asset" >"$repo/checksums.txt"
+home4="$work/home4"
+shll_home4="$work/shll4"
+mkdir -p "$home4"
+: >"$work/calls4"
+status=0
+PATH="$stub_bin" HOME="$home4" SHELL=/bin/bash SHLL_HOME="$shll_home4" \
+    SHLL_RELEASE_BASE_URL="https://example.invalid/releases/latest/download" \
+    MOCK_RELEASE_DIR="$repo" INSTALL_CALL_LOG="$work/calls4" \
+    "$test_sh" "$here/install.sh" >"$work/out4" 2>"$work/err4" || status=$?
+if [ "$status" -eq 0 ] &&
+    [ "$(readlink "$shll_home4/libexec/shll/current")" = "10.2.3" ] &&
+    [ -x "$shll_home4/libexec/shll/10.2.3/shll" ]; then
+    pass "multi-digit major version: extracts 10.2.3 intact"
+else
+    fail "multi-digit major version (status=$status, link=$(readlink "$shll_home4/libexec/shll/current" 2>/dev/null || true))"
+    cat "$work/err4" >&2
+fi
+
 if [ "$fails" -ne 0 ]; then
     exit 1
 fi

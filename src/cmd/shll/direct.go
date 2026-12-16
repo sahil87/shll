@@ -27,23 +27,6 @@ const (
 // can exercise Homebrew /Cellar/ path detection without creating /Cellar/ on disk.
 var evalSymlinksFunc = filepath.EvalSymlinks
 
-// managedHomeFromEnv resolves the managed shll root using env (falling back
-// to releases.ManagedHome when env is nil or returns empty for all keys).
-func managedHomeFromEnv(env func(string) string) (string, error) {
-	if env != nil {
-		if v := strings.TrimSpace(env(releases.EnvShllHome)); v != "" {
-			return filepath.Clean(v), nil
-		}
-		if xdg := strings.TrimSpace(env("XDG_DATA_HOME")); xdg != "" {
-			return filepath.Join(filepath.Clean(xdg), "shll"), nil
-		}
-		if h := strings.TrimSpace(env("HOME")); h != "" {
-			return filepath.Join(filepath.Clean(h), ".local", "share", "shll"), nil
-		}
-	}
-	return releases.ManagedHome()
-}
-
 func isUnderDir(path, dir string) bool {
 	if path == "" || dir == "" {
 		return false
@@ -162,7 +145,7 @@ func runPostUpdateHook(ctx context.Context, home string, stdout, stderr io.Write
 		}
 	}
 
-	code, err := runStreamedChild(ctx, stdout, stderr, argv...)
+	code, err := runStreamedChildEnv(ctx, stdout, stderr, prependPathEnv(home), argv...)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: "+postUpdateHookWarnFmt+"\n", cmdPrefix, t.Name, err)
 		return
