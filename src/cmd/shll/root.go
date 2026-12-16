@@ -11,7 +11,7 @@ so you have one entry point for cross-toolkit concerns.
 
 Subcommands:
   shll doctor                 verify every shll tool and tmux >= 3.8 are installed, runnable, and wired (read-only)
-  shll install                install every shll tool that isn't already installed (direct GitHub Releases, plus managed tmux >= 3.8)
+  shll install                install every shll tool that isn't already installed (direct GitHub Releases, plus managed sahil87/tmux)
   shll update                 install missing tools and upgrade shll + the toolkit from GitHub Releases
   shll check-updates          check which shll tools have updates available (read-only)
   shll uninstall              remove the managed toolkit (and any legacy Homebrew formulas), including shll

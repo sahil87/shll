@@ -141,13 +141,15 @@ func SetPlatformForTest(goos, goarch string) (restore func()) {
 
 // ToolSpec describes how a tool is packaged and linked under <shll-home>.
 type ToolSpec struct {
-	Name           string
-	Repo           string
-	Tag            string // optional pinned tag (e.g. "tmux-v3.8a"); empty uses /releases/latest
-	Version        string // optional explicit version when Tag is pinned (e.g. "3.8a")
-	TarballPattern string // e.g. "hexokit-{os}-{arch}.tar.gz"
-	Binaries       []string
-	Symlinks       []SymlinkSpec
+	Name            string
+	Repo            string
+	Tag             string // optional pinned tag; empty uses /releases/latest
+	Version         string // optional explicit version when Tag is pinned
+	FallbackTag     string // optional fallback tag when GitHub API fails and manifest lacks entry
+	FallbackVersion string // optional explicit version paired with FallbackTag
+	TarballPattern  string // e.g. "hexokit-{os}-{arch}.tar.gz" or "tmux-{version}-{os}-{arch}.tar.gz"
+	Binaries        []string
+	Symlinks        []SymlinkSpec
 }
 
 // ResolvedRelease carries the resolved release tag, normalized version, asset
@@ -200,6 +202,13 @@ func PlatformTarball(pattern string) string {
 	return r.Replace(pattern)
 }
 
+// PlatformVersionTarball substitutes {version}, {os}, and {arch} in pattern
+// using version and the active platform values.
+func PlatformVersionTarball(pattern, version string) string {
+	r := strings.NewReplacer("{version}", version, "{os}", goosFunc(), "{arch}", goarchFunc())
+	return r.Replace(pattern)
+}
+
 type ghReleaseAsset struct {
 	Name               string `json:"name"`
 	BrowserDownloadURL string `json:"browser_download_url"`
@@ -217,43 +226,56 @@ func ResolveRelease(ctx context.Context, spec ToolSpec) (ResolvedRelease, error)
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	tarballName := PlatformTarball(spec.TarballPattern)
-	if tarballName == "" {
+	if strings.TrimSpace(spec.TarballPattern) == "" {
 		return ResolvedRelease{}, fmt.Errorf("%w: empty tarball pattern for %s", ErrReleaseUnavailable, spec.Name)
 	}
 
-	rel, apiErr := resolveViaGitHubAPI(ctx, spec, tarballName)
+	rel, apiErr := resolveViaGitHubAPI(ctx, spec)
 	if apiErr == nil {
 		return rel, nil
 	}
 
-	// Pinned tags (e.g. tmux-v3.8a) already know their exact tag/version and do
-	// not appear in versions.json, so fall back straight to direct download URLs.
+	// Pinned tags already know their exact tag/version and do not appear in
+	// versions.json, so fall back straight to direct download URLs.
 	if spec.Tag != "" {
 		ver := spec.Version
 		if ver == "" {
 			ver = strings.TrimPrefix(spec.Tag, "v")
 		}
+		tarballName := PlatformVersionTarball(spec.TarballPattern, ver)
 		return directReleaseURLs(spec, spec.Tag, ver, tarballName), nil
 	}
 
 	m, manErr := manifestFetcher(ctx)
+	if manErr == nil {
+		entry, ok := m.Tools[spec.Name]
+		if !ok && spec.Repo != "" {
+			entry, ok = m.Tools[spec.Repo]
+		}
+		if ok && strings.TrimSpace(entry.Latest) != "" {
+			ver := strings.TrimPrefix(strings.TrimSpace(entry.Latest), "v")
+			tag := "v" + ver
+			tarballName := PlatformVersionTarball(spec.TarballPattern, ver)
+			return directReleaseURLs(spec, tag, ver, tarballName), nil
+		}
+	}
+
+	if spec.FallbackTag != "" {
+		ver := spec.FallbackVersion
+		if ver == "" {
+			ver = strings.TrimPrefix(spec.FallbackTag, "v")
+		}
+		tarballName := PlatformVersionTarball(spec.TarballPattern, ver)
+		return directReleaseURLs(spec, spec.FallbackTag, ver, tarballName), nil
+	}
+
 	if manErr != nil {
 		return ResolvedRelease{}, fmt.Errorf("%w: github api (%v); manifest (%v)", ErrReleaseUnavailable, apiErr, manErr)
 	}
-	entry, ok := m.Tools[spec.Name]
-	if !ok && spec.Repo != "" {
-		entry, ok = m.Tools[spec.Repo]
-	}
-	if !ok || strings.TrimSpace(entry.Latest) == "" {
-		return ResolvedRelease{}, fmt.Errorf("%w: github api (%v); %s missing from versions manifest", ErrReleaseUnavailable, apiErr, spec.Name)
-	}
-	ver := strings.TrimPrefix(strings.TrimSpace(entry.Latest), "v")
-	tag := "v" + ver
-	return directReleaseURLs(spec, tag, ver, tarballName), nil
+	return ResolvedRelease{}, fmt.Errorf("%w: github api (%v); %s missing from versions manifest", ErrReleaseUnavailable, apiErr, spec.Name)
 }
 
-func resolveViaGitHubAPI(ctx context.Context, spec ToolSpec, tarballName string) (ResolvedRelease, error) {
+func resolveViaGitHubAPI(ctx context.Context, spec ToolSpec) (ResolvedRelease, error) {
 	endpoint := fmt.Sprintf("%s/repos/%s/%s/releases/latest", apiBaseURL, githubOwner, spec.Repo)
 	if spec.Tag != "" {
 		endpoint = fmt.Sprintf("%s/repos/%s/%s/releases/tags/%s", apiBaseURL, githubOwner, spec.Repo, spec.Tag)
@@ -279,6 +301,7 @@ func resolveViaGitHubAPI(ctx context.Context, spec ToolSpec, tarballName string)
 	if ver == "" {
 		ver = strings.TrimPrefix(strings.TrimSpace(gh.TagName), "v")
 	}
+	tarballName := PlatformVersionTarball(spec.TarballPattern, ver)
 	out := directReleaseURLs(spec, gh.TagName, ver, tarballName)
 	var matchedAsset bool
 	for _, a := range gh.Assets {

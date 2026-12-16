@@ -21,7 +21,14 @@ const (
 	legacyBrewCleanWarn   = "warning: could not uninstall legacy Homebrew formula %s (continuing)"
 	postUpdateHookWarnFmt = "%s: post-update hook failed: %v (continuing)"
 	postUpdateHookExitFmt = "%s: post-update hook exited %d (continuing)"
+
+	tmuxProbeDirPattern = "shll-tmux-probe-*"
+	tmuxProbeSockName   = "probe.sock"
+	tmuxNullConfig      = "/dev/null"
+	tmuxFeaturesFormat  = "#{hexokit_features}"
 )
+
+var tmuxProbeScrubEnv = []string{"TMUX=", "TMUX_PANE="}
 
 // evalSymlinksFunc is a package-level seam for filepath.EvalSymlinks so tests
 // can exercise Homebrew /Cellar/ path detection without creating /Cellar/ on disk.
@@ -39,20 +46,39 @@ func isUnderDir(path, dir string) bool {
 // tmuxStatus captures the detected tmux installation and whether it satisfies
 // the >= 3.8 floor.
 type tmuxStatus struct {
-	Installed  bool
-	Version    string
-	MeetsFloor bool
-	Source     string // releases.TmuxSourceSystem | releases.TmuxSourceManaged | ""
-	BinPath    string
+	Installed       bool
+	Managed         bool   // true when <home>/libexec/tmux/current/tmux is installed
+	Version         string // active tmux version (managed preferred over system)
+	ManagedVersion  string // version from managed libexec/tmux/current when Managed == true
+	MeetsFloor      bool
+	Source          string // releases.TmuxSourceManaged | releases.TmuxSourceSystem | ""
+	BinPath         string
+	HexokitFeatures []string // parsed comma-separated #{hexokit_features} (nil on stock tmux)
 }
 
-// probeTmuxStatus inspects system PATH tmux and shll-managed tmux (under home).
-// If a non-managed tmux on PATH already satisfies >= 3.8, it is preferred as
-// "system". Otherwise an already-installed managed tmux >= 3.8 is reported as
-// "shll-managed". If only a < 3.8 system tmux exists, it is reported with
-// MeetsFloor=false so callers install managed tmux 3.8a.
+// probeTmuxStatus inspects shll-managed tmux (under home) first and falls back
+// to non-managed PATH tmux when no managed tmux is installed.
 func probeTmuxStatus(ctx context.Context, home string) tmuxStatus {
-	var belowFloorSys tmuxStatus
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	if managedVer, ok := releases.InstalledVersion(home, releases.TmuxBinaryName, releases.TmuxBinaryName); ok {
+		managedBin := filepath.Join(releases.BinDir(home), releases.TmuxBinaryName)
+		ver, meets := probeTmuxBinaryVersion(ctx, managedBin, managedVer)
+		if ver != "" {
+			return tmuxStatus{
+				Installed:       true,
+				Managed:         true,
+				Version:         ver,
+				ManagedVersion:  managedVer,
+				MeetsFloor:      meets,
+				Source:          releases.TmuxSourceManaged,
+				BinPath:         managedBin,
+				HexokitFeatures: probeTmuxFeatures(ctx, managedBin),
+			}
+		}
+	}
 
 	if sysPath := proc.Path(releases.TmuxBinaryName); sysPath != "" && !isUnderDir(sysPath, home) {
 		subCtx, cancel := context.WithTimeout(ctx, versionTimeout)
@@ -61,60 +87,89 @@ func probeTmuxStatus(ctx context.Context, home string) tmuxStatus {
 		if err == nil {
 			ver, meets := releases.TmuxVersionMeetsFloor(string(out))
 			if ver != "" {
-				st := tmuxStatus{
-					Installed:  true,
-					Version:    ver,
-					MeetsFloor: meets,
-					Source:     releases.TmuxSourceSystem,
-					BinPath:    sysPath,
-				}
-				if meets {
-					return st
-				}
-				belowFloorSys = st
-			}
-		}
-	}
-
-	if managedVer, ok := releases.InstalledVersion(home, releases.TmuxBinaryName, releases.TmuxBinaryName); ok {
-		managedBin := filepath.Join(releases.BinDir(home), releases.TmuxBinaryName)
-		subCtx, cancel := context.WithTimeout(ctx, versionTimeout)
-		out, err := proc.Run(subCtx, managedBin, "-V")
-		cancel()
-		if err == nil {
-			ver, meets := releases.TmuxVersionMeetsFloor(string(out))
-			if ver == "" {
-				ver, meets = releases.TmuxVersionMeetsFloor(releases.TmuxBinaryName + " " + managedVer)
-			}
-			if ver != "" {
 				return tmuxStatus{
-					Installed:  true,
-					Version:    ver,
-					MeetsFloor: meets,
-					Source:     releases.TmuxSourceManaged,
-					BinPath:    managedBin,
-				}
-			}
-		} else if errors.Is(err, proc.ErrNotFound) {
-			// Managed binary exists on disk (InstalledVersion verified it) even if
-			// a fake proc.Runner in unit tests only knows bare commands.
-			ver, meets := releases.TmuxVersionMeetsFloor(releases.TmuxBinaryName + " " + managedVer)
-			if ver != "" {
-				return tmuxStatus{
-					Installed:  true,
-					Version:    ver,
-					MeetsFloor: meets,
-					Source:     releases.TmuxSourceManaged,
-					BinPath:    managedBin,
+					Installed:       true,
+					Managed:         false,
+					Version:         ver,
+					MeetsFloor:      meets,
+					Source:          releases.TmuxSourceSystem,
+					BinPath:         sysPath,
+					HexokitFeatures: probeTmuxFeatures(ctx, sysPath),
 				}
 			}
 		}
 	}
 
-	if belowFloorSys.Installed {
-		return belowFloorSys
-	}
 	return tmuxStatus{}
+}
+
+func probeTmuxBinaryVersion(ctx context.Context, binPath, fallbackVer string) (ver string, meets bool) {
+	subCtx, cancel := context.WithTimeout(ctx, versionTimeout)
+	out, err := proc.Run(subCtx, binPath, "-V")
+	cancel()
+	if err == nil {
+		ver, meets = releases.TmuxVersionMeetsFloor(string(out))
+		if ver != "" {
+			return ver, meets
+		}
+	} else if !errors.Is(err, proc.ErrNotFound) {
+		return "", false
+	}
+	return releases.TmuxVersionMeetsFloor(releases.TmuxBinaryName + " " + fallbackVer)
+}
+
+// probeTmuxFeatures queries #{hexokit_features} on binPath using an isolated
+// ephemeral socket inside a temporary directory so live tmux servers are never
+// touched and no socket files remain in /tmp/tmux-<uid>/. Degrades to nil on
+// error, timeout, or stock tmux (empty output).
+func probeTmuxFeatures(ctx context.Context, binPath string) []string {
+	if binPath == "" {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	tmpDir, err := os.MkdirTemp("", tmuxProbeDirPattern)
+	if err != nil {
+		return nil
+	}
+	defer os.RemoveAll(tmpDir)
+
+	sockPath := filepath.Join(tmpDir, tmuxProbeSockName)
+	subCtx, cancel := context.WithTimeout(ctx, versionTimeout)
+	defer cancel()
+
+	stdout, _, code, runErr := proc.RunCapturedEnv(
+		subCtx,
+		tmuxProbeScrubEnv,
+		binPath,
+		"-S", sockPath,
+		"-f", tmuxNullConfig,
+		"start-server", ";",
+		"display-message", "-p", tmuxFeaturesFormat, ";",
+		"kill-server",
+	)
+	if runErr != nil || code != 0 {
+		return nil
+	}
+	return parseTmuxFeatures(string(stdout))
+}
+
+func parseTmuxFeatures(raw string) []string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	var features []string
+	for _, tok := range strings.Split(trimmed, ",") {
+		if f := strings.TrimSpace(tok); f != "" {
+			features = append(features, f)
+		}
+	}
+	if len(features) == 0 {
+		return nil
+	}
+	return features
 }
 
 // runPostUpdateHook executes a direct tool's PostUpdate hook after an atomic

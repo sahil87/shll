@@ -18,6 +18,8 @@ import (
 
 const installToolNamesRejected = "shll install: tool names are no longer accepted — the toolkit installs as a whole; run 'shll install'"
 
+const tmuxPreviewRepo = "sahil87/" + releases.TmuxRepo
+
 func newInstallCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "install",
@@ -25,8 +27,9 @@ func newInstallCmd() *cobra.Command {
 		Long: `Install every roster tool that isn't already installed.
 
 shll install iterates the roster (` + "`hexokit`, `rk-desktop`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`" + `),
-plus ensures a managed ` + "`tmux >= 3.8`" + ` runtime is available whenever no ` + "`tmux >= 3.8`" + ` is
-already on PATH. Direct CLI tools are downloaded in parallel from GitHub Releases,
+and installs custom ` + "`sahil87/tmux`" + ` unconditionally into ` + "`libexec/tmux/<ver>/`" + ` + ` + "`bin/tmux`" + `
+(so HexoKit's ` + "`hexokit_features`" + ` extensions are active even when stock system ` + "`tmux >= 3.8`" + ` is
+already on PATH). Direct CLI tools are downloaded in parallel from GitHub Releases,
 SHA256-verified (fail closed), and atomically swapped into ` + "`${XDG_DATA_HOME:-$HOME/.local/share}/shll/`" + `
 with zero Homebrew or sudo required.
 
@@ -101,7 +104,7 @@ func runInstall(ctx context.Context, env func(string) string, stdout, stderr io.
 	fmt.Fprintln(stdout, shllSelfInstallNote)
 
 	tmuxSt := probeTmuxStatus(ctx, home)
-	needsTmux := !tmuxSt.MeetsFloor
+	needsTmux := !tmuxSt.Managed
 
 	var directMissing []Tool
 	var delegatedMissing []Tool
@@ -262,7 +265,7 @@ func installDirectPreviewRows(needsTmux bool, directMissing, delegatedMissing []
 	if needsTmux {
 		rows = append(rows, previewRow{
 			label: releases.TmuxBinaryName,
-			cmd:   fmt.Sprintf("download %s (%s)", releases.PlatformTarball(releases.TmuxTarballPattern), releases.TmuxReleaseTag),
+			cmd:   fmt.Sprintf("download %s (%s)", releases.PlatformVersionTarball(releases.TmuxTarballPattern, releases.TmuxReleaseVersion), tmuxPreviewRepo),
 		})
 	}
 	for _, t := range directMissing {

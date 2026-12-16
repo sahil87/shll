@@ -1026,41 +1026,77 @@ func TestDoctor_DirectManagedSkipsBrewTrustWarn(t *testing.T) {
 }
 
 func TestDoctor_TmuxRow_SystemManagedAndBelowFloor(t *testing.T) {
-	t.Run("system tmux 3.8a OK", func(t *testing.T) {
+	t.Run("system tmux 3.8a without features OK in text and JSON", func(t *testing.T) {
 		dir := writeWiredRC(t)
 		installFakeRunner(t, doctorFake(nil))
+
 		var stdout, stderr bytes.Buffer
 		if err := runDoctor(context.Background(), true, rcEnv(dir), &stdout, &stderr); err != nil {
-			t.Fatalf("runDoctor err = %v", err)
+			t.Fatalf("runDoctor json err = %v", err)
+		}
+		if strings.Contains(stdout.String(), `"hexokit_features"`) {
+			t.Errorf("JSON must omit hexokit_features when empty:\n%s", stdout.String())
 		}
 		var results []doctorResult
 		if err := json.Unmarshal(stdout.Bytes(), &results); err != nil {
 			t.Fatal(err)
 		}
 		tm := resultByTool(results)["tmux"]
-		if tm.Status != markerOK || tm.Version != "3.8a" || tm.Source != releases.TmuxSourceSystem {
-			t.Errorf("tmux json = %+v, want OK / 3.8a / system", tm)
+		if tm.Status != markerOK || tm.Version != "3.8a" || tm.Source != releases.TmuxSourceSystem || len(tm.HexokitFeatures) != 0 {
+			t.Errorf("tmux json = %+v, want OK / 3.8a / system / nil features", tm)
+		}
+
+		stdout.Reset()
+		stderr.Reset()
+		if err := runDoctor(context.Background(), false, rcEnv(dir), &stdout, &stderr); err != nil {
+			t.Fatalf("runDoctor text err = %v", err)
+		}
+		if !lineHas(stdout.String(), "tmux", "system") || strings.Contains(stdout.String(), "hexokit_features") {
+			t.Errorf("expected plain 'system' without hexokit_features in text:\n%s", stdout.String())
 		}
 	})
 
-	t.Run("shll-managed tmux 3.8a OK", func(t *testing.T) {
-		dir := writeWiredRC(t)
-		installTmuxPathFake(t, "") // no system tmux
+	t.Run("shll-managed tmux 3.8a-hk1 with hexokit_features takes precedence over system tmux", func(t *testing.T) {
+		dir := writeWiredRC(t) // sets system /usr/bin/tmux on PATH
 		home := filepath.Join(dir, "shll-home")
-		seedDirectInstall(t, home, "tmux", "3.8a", map[string]string{"tmux": "tmux"}, releases.TmuxSpec().Symlinks)
-		installFakeRunner(t, doctorFake(nil))
+		seedDirectInstall(t, home, "tmux", "3.8a-hk1", map[string]string{"tmux": "tmux"}, releases.TmuxSpec().Symlinks)
+		managedBin := filepath.Join(releases.BinDir(home), "tmux")
+
+		base := doctorFake(nil)
+		inner := base.respond
+		base.respond = func(req proc.Request) proc.Result {
+			if req.Name == managedBin && len(req.Args) == 1 && req.Args[0] == "-V" {
+				return proc.Result{Stdout: []byte("tmux 3.8a-hk1\n")}
+			}
+			if req.Name == managedBin && len(req.Args) >= 2 && req.Args[0] == "-S" {
+				return proc.Result{Stdout: []byte("option-notify,no-target,no-pty\n")}
+			}
+			return inner(req)
+		}
+		installFakeRunner(t, base)
 
 		var stdout, stderr bytes.Buffer
 		if err := runDoctor(context.Background(), true, rcEnv(dir), &stdout, &stderr); err != nil {
-			t.Fatalf("runDoctor err = %v", err)
+			t.Fatalf("runDoctor json err = %v", err)
 		}
 		var results []doctorResult
 		if err := json.Unmarshal(stdout.Bytes(), &results); err != nil {
 			t.Fatal(err)
 		}
 		tm := resultByTool(results)["tmux"]
-		if tm.Status != markerOK || tm.Version != "3.8a" || tm.Source != releases.TmuxSourceManaged {
-			t.Errorf("tmux json = %+v, want OK / 3.8a / shll-managed", tm)
+		wantFeatures := []string{"option-notify", "no-target", "no-pty"}
+		if tm.Status != markerOK || tm.Version != "3.8a-hk1" || tm.Source != releases.TmuxSourceManaged || strings.Join(tm.HexokitFeatures, ",") != strings.Join(wantFeatures, ",") {
+			t.Errorf("tmux json = %+v, want OK / 3.8a-hk1 / shll-managed / %v", tm, wantFeatures)
+		}
+
+		stdout.Reset()
+		stderr.Reset()
+		if err := runDoctor(context.Background(), false, rcEnv(dir), &stdout, &stderr); err != nil {
+			t.Fatalf("runDoctor text err = %v", err)
+		}
+		wantDetail := "shll-managed (hexokit_features: option-notify,no-target,no-pty)"
+		if !lineHas(stdout.String(), "tmux", wantDetail) {
+			t.Errorf("expected %q on tmux line:\n%s", wantDetail, stdout.String())
 		}
 	})
 

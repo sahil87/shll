@@ -10,11 +10,14 @@ const (
 	TmuxMinMajor = 3
 	TmuxMinMinor = 8
 
-	// TmuxReleaseTag is the pinned release tag on sahil87/shll holding the
-	// static tmux 3.8a tarballs.
-	TmuxReleaseTag     = "tmux-v3.8a"
-	TmuxReleaseVersion = "3.8a"
-	TmuxTarballPattern = "tmux-3.8a-{os}-{arch}.tar.gz"
+	// TmuxRepo is the GitHub repository under sahil87 hosting custom tmux builds.
+	TmuxRepo = "tmux"
+
+	// TmuxReleaseTag and TmuxReleaseVersion define the fallback release on
+	// sahil87/tmux used when GitHub Releases API resolution is unavailable.
+	TmuxReleaseTag     = "v3.8a-hk1"
+	TmuxReleaseVersion = "3.8a-hk1"
+	TmuxTarballPattern = "tmux-{version}-{os}-{arch}.tar.gz"
 	TmuxBinaryName     = "tmux"
 
 	TmuxSourceSystem  = "system"
@@ -24,13 +27,13 @@ const (
 // TmuxSpec returns the release packaging spec for shll-managed tmux.
 func TmuxSpec() ToolSpec {
 	return ToolSpec{
-		Name:           TmuxBinaryName,
-		Repo:           "shll",
-		Tag:            TmuxReleaseTag,
-		Version:        TmuxReleaseVersion,
-		TarballPattern: TmuxTarballPattern,
-		Binaries:       []string{TmuxBinaryName},
-		Symlinks:       []SymlinkSpec{{LinkName: TmuxBinaryName, TargetBin: TmuxBinaryName}},
+		Name:            TmuxBinaryName,
+		Repo:            TmuxRepo,
+		FallbackTag:     TmuxReleaseTag,
+		FallbackVersion: TmuxReleaseVersion,
+		TarballPattern:  TmuxTarballPattern,
+		Binaries:        []string{TmuxBinaryName},
+		Symlinks:        []SymlinkSpec{{LinkName: TmuxBinaryName, TargetBin: TmuxBinaryName}},
 	}
 }
 
@@ -104,4 +107,101 @@ func leadingInt(s string) (int, error) {
 		return 0, strconv.ErrSyntax
 	}
 	return strconv.Atoi(s[:end])
+}
+
+type tmuxComparableVersion struct {
+	major  int
+	minor  int
+	letter string
+	hk     int
+}
+
+func parseTmuxComparableVersion(raw string) (tmuxComparableVersion, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return tmuxComparableVersion{}, false
+	}
+	s = strings.TrimPrefix(s, "v")
+	s = strings.TrimPrefix(s, "next-")
+
+	base, hkStr, hasHK := strings.Cut(s, "-hk")
+	hk := 0
+	if hasHK {
+		n, err := leadingInt(hkStr)
+		if err != nil {
+			return tmuxComparableVersion{}, false
+		}
+		hk = n
+	}
+
+	majStr, rest, hasDot := strings.Cut(base, ".")
+	maj, err := strconv.Atoi(majStr)
+	if err != nil {
+		return tmuxComparableVersion{}, false
+	}
+
+	min := 0
+	letter := ""
+	if hasDot {
+		end := 0
+		for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
+			end++
+		}
+		if end == 0 {
+			return tmuxComparableVersion{}, false
+		}
+		min, err = strconv.Atoi(rest[:end])
+		if err != nil {
+			return tmuxComparableVersion{}, false
+		}
+		letter = rest[end:]
+	}
+
+	return tmuxComparableVersion{
+		major:  maj,
+		minor:  min,
+		letter: letter,
+		hk:     hk,
+	}, true
+}
+
+// CompareTmuxVersion compares two tmux version strings formatted as
+// <major>.<minor><letter>[-hk<N>] (with optional leading "v" or "next-"),
+// returning -1 if a < b, 0 if a == b, and +1 if a > b.
+func CompareTmuxVersion(a, b string) int {
+	va, okA := parseTmuxComparableVersion(a)
+	vb, okB := parseTmuxComparableVersion(b)
+	switch {
+	case !okA && !okB:
+		return 0
+	case !okA:
+		return -1
+	case !okB:
+		return 1
+	}
+	if va.major != vb.major {
+		if va.major < vb.major {
+			return -1
+		}
+		return 1
+	}
+	if va.minor != vb.minor {
+		if va.minor < vb.minor {
+			return -1
+		}
+		return 1
+	}
+	if va.letter != vb.letter {
+		if va.letter < vb.letter {
+			return -1
+		}
+		return 1
+	}
+	if va.hk != vb.hk {
+		if va.hk < vb.hk {
+			return -1
+		}
+		return 1
+	}
+	return 0
 }

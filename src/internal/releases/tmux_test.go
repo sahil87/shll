@@ -11,6 +11,8 @@ func TestParseTmuxVersion_And_Floor(t *testing.T) {
 	}{
 		{"tmux 3.8\n", "3.8", true, true},
 		{"tmux 3.8a\n", "3.8a", true, true},
+		{"tmux 3.8a-hk1\n", "3.8a-hk1", true, true},
+		{"tmux 3.8a-hk2\n", "3.8a-hk2", true, true},
 		{"tmux 3.9\n", "3.9", true, true},
 		{"tmux 3.10\n", "3.10", true, true},
 		{"tmux 4.0\n", "4.0", true, true},
@@ -48,6 +50,7 @@ func TestTmuxSocketVersionMeetsFloor(t *testing.T) {
 		wantMeets  bool
 		wantParsed bool
 	}{
+		{"3.8a-hk1\n", "3.8a-hk1", true, true},
 		{"3.8a\n", "3.8a", true, true},
 		{"3.8\n", "3.8", true, true},
 		{"3.5a\n", "3.5a", false, true},
@@ -62,5 +65,71 @@ func TestTmuxSocketVersionMeetsFloor(t *testing.T) {
 			t.Errorf("TmuxSocketVersionMeetsFloor(%q) = (%q, %v, %v), want (%q, %v, %v)",
 				tc.out, ver, meets, parsed, tc.wantVer, tc.wantMeets, tc.wantParsed)
 		}
+	}
+}
+
+func TestCompareTmuxVersion(t *testing.T) {
+	ordered := []string{
+		"3.7",
+		"3.8",
+		"3.8a",
+		"3.8a-hk1",
+		"3.8a-hk2",
+		"3.8a-hk10",
+		"3.8b-hk1",
+		"3.9-hk1",
+	}
+	for i := 0; i < len(ordered); i++ {
+		if got := CompareTmuxVersion(ordered[i], ordered[i]); got != 0 {
+			t.Errorf("CompareTmuxVersion(%q, %q) = %d, want 0", ordered[i], ordered[i], got)
+		}
+		for j := i + 1; j < len(ordered); j++ {
+			if got := CompareTmuxVersion(ordered[i], ordered[j]); got != -1 {
+				t.Errorf("CompareTmuxVersion(%q, %q) = %d, want -1", ordered[i], ordered[j], got)
+			}
+			if got := CompareTmuxVersion(ordered[j], ordered[i]); got != 1 {
+				t.Errorf("CompareTmuxVersion(%q, %q) = %d, want 1", ordered[j], ordered[i], got)
+			}
+		}
+	}
+
+	equalPairs := [][2]string{
+		{"v3.8a-hk1", "3.8a-hk1"},
+		{"next-3.9", "3.9"},
+		{" 3.8a-hk2 ", "v3.8a-hk2"},
+		{"", ""},
+	}
+	for _, pair := range equalPairs {
+		if got := CompareTmuxVersion(pair[0], pair[1]); got != 0 {
+			t.Errorf("CompareTmuxVersion(%q, %q) = %d, want 0", pair[0], pair[1], got)
+		}
+	}
+	if got := CompareTmuxVersion("3.8a-hk1", ""); got != 1 {
+		t.Errorf("CompareTmuxVersion(3.8a-hk1, '') = %d, want 1", got)
+	}
+	if got := CompareTmuxVersion("", "3.8a-hk1"); got != -1 {
+		t.Errorf("CompareTmuxVersion('', 3.8a-hk1) = %d, want -1", got)
+	}
+}
+
+func TestTmuxSpec(t *testing.T) {
+	spec := TmuxSpec()
+	if spec.Name != "tmux" {
+		t.Errorf("Name = %q, want tmux", spec.Name)
+	}
+	if spec.Repo != "tmux" {
+		t.Errorf("Repo = %q, want tmux", spec.Repo)
+	}
+	if spec.Tag != "" {
+		t.Errorf("Tag = %q, want empty (uses /releases/latest)", spec.Tag)
+	}
+	if spec.FallbackTag != "v3.8a-hk1" {
+		t.Errorf("FallbackTag = %q, want v3.8a-hk1", spec.FallbackTag)
+	}
+	if spec.FallbackVersion != "3.8a-hk1" {
+		t.Errorf("FallbackVersion = %q, want 3.8a-hk1", spec.FallbackVersion)
+	}
+	if spec.TarballPattern != "tmux-{version}-{os}-{arch}.tar.gz" {
+		t.Errorf("TarballPattern = %q, want tmux-{version}-{os}-{arch}.tar.gz", spec.TarballPattern)
 	}
 }

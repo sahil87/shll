@@ -98,7 +98,7 @@ type fakeAssetSpec struct {
 }
 
 // startReleaseServer serves GitHub Releases API + asset downloads for the given
-// repo -> fakeAssetSpec map (plus optional tmux-v3.8a release on repo "shll").
+// repo -> fakeAssetSpec map (plus optional tmux release on repo "tmux").
 func startReleaseServer(t *testing.T, assets map[string]fakeAssetSpec, tmuxAsset *fakeAssetSpec, failAsset string) *httptest.Server {
 	t.Helper()
 	tarCache := map[string][]byte{}
@@ -122,28 +122,14 @@ func startReleaseServer(t *testing.T, assets map[string]fakeAssetSpec, tmuxAsset
 		register("shll-linux-amd64.tar.gz", spec.files)
 	}
 	if tmuxAsset != nil {
-		register("tmux-3.8a-linux-amd64.tar.gz", tmuxAsset.files)
+		ver := strings.TrimPrefix(tmuxAsset.version, "v")
+		tarName := "tmux-" + ver + "-linux-amd64.tar.gz"
+		register(tarName, tmuxAsset.files)
 	}
 
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case strings.HasSuffix(r.URL.Path, "/releases/tags/"+releases.TmuxReleaseTag):
-			if tmuxAsset == nil {
-				http.NotFound(w, r)
-				return
-			}
-			tarName := "tmux-3.8a-linux-amd64.tar.gz"
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"tag_name": releases.TmuxReleaseTag,
-				"assets": []map[string]any{
-					{
-						"name":                 tarName,
-						"browser_download_url": srv.URL + "/download/" + tarName,
-						"digest":               "sha256:" + digestCache[tarName],
-					},
-				},
-			})
 		case strings.HasSuffix(r.URL.Path, "/releases/latest"):
 			parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 			if len(parts) < 4 {
@@ -151,6 +137,25 @@ func startReleaseServer(t *testing.T, assets map[string]fakeAssetSpec, tmuxAsset
 				return
 			}
 			repo := parts[2]
+			if repo == releases.TmuxRepo {
+				if tmuxAsset == nil {
+					http.NotFound(w, r)
+					return
+				}
+				ver := strings.TrimPrefix(tmuxAsset.version, "v")
+				tarName := "tmux-" + ver + "-linux-amd64.tar.gz"
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"tag_name": "v" + ver,
+					"assets": []map[string]any{
+						{
+							"name":                 tarName,
+							"browser_download_url": srv.URL + "/download/" + tarName,
+							"digest":               "sha256:" + digestCache[tarName],
+						},
+					},
+				})
+				return
+			}
 			spec, ok := assets[repo]
 			if !ok {
 				http.NotFound(w, r)
@@ -230,7 +235,7 @@ func installTmuxPathFake(t *testing.T, path string) {
 
 func TestInstall_DirectBrewFreeFreshInstall(t *testing.T) {
 	startReleaseServer(t, defaultDirectAssets(), &fakeAssetSpec{
-		version: "3.8a",
+		version: releases.TmuxReleaseVersion,
 		files:   map[string]string{"tmux": "tmux-bin"},
 	}, "")
 	installTmuxPathFake(t, "") // no system tmux
@@ -295,10 +300,10 @@ func TestInstall_DirectBrewFreeFreshInstall(t *testing.T) {
 	}
 }
 
-func TestInstall_ReusesSystemTmux38WithoutDownload(t *testing.T) {
+func TestInstall_InstallsManagedTmuxUnconditionallyOverSystem38(t *testing.T) {
 	startReleaseServer(t, defaultDirectAssets(), &fakeAssetSpec{
-		version: "3.8a",
-		files:   map[string]string{"tmux": "tmux-bin"},
+		version: releases.TmuxReleaseVersion,
+		files:   map[string]string{"tmux": "tmux-hk1"},
 	}, "")
 	installTmuxPathFake(t, "/usr/bin/tmux")
 
@@ -307,7 +312,7 @@ func TestInstall_ReusesSystemTmux38WithoutDownload(t *testing.T) {
 
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
 		if req.Name == "/usr/bin/tmux" && len(req.Args) == 1 && req.Args[0] == "-V" {
-			return proc.Result{Stdout: []byte("tmux 3.8\n")}
+			return proc.Result{Stdout: []byte("tmux 3.8a\n")}
 		}
 		if filepath.Base(req.Name) == rkBinary && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "status" {
 			return rkDesktopStatusResult(true)
@@ -323,16 +328,43 @@ func TestInstall_ReusesSystemTmux38WithoutDownload(t *testing.T) {
 	if err := runInstall(context.Background(), env, &stdout, &stderr, false, false, false, true, nil); err != nil {
 		t.Fatalf("runInstall err = %v, stderr: %s", err, stderr.String())
 	}
-	if _, err := os.Lstat(filepath.Join(releases.BinDir(home), "tmux")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("managed tmux must NOT be installed when system tmux >= 3.8 exists")
+	if ver, ok := releases.InstalledVersion(home, "tmux", "tmux"); !ok || ver != releases.TmuxReleaseVersion {
+		t.Fatalf("managed tmux InstalledVersion = (%q, %v), want %q", ver, ok, releases.TmuxReleaseVersion)
+	}
+	if _, err := os.Lstat(filepath.Join(releases.BinDir(home), "tmux")); err != nil {
+		t.Fatalf("missing bin/tmux symlink: %v", err)
+	}
+
+	// Re-run with managed tmux now installed: idempotent, all roster tools present.
+	f2 := &fakeRunner{respond: func(req proc.Request) proc.Result {
+		if filepath.Base(req.Name) == "tmux" && len(req.Args) == 1 && req.Args[0] == "-V" {
+			return proc.Result{Stdout: []byte("tmux " + releases.TmuxReleaseVersion + "\n")}
+		}
+		if filepath.Base(req.Name) == rkBinary && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "status" {
+			return rkDesktopStatusResult(true)
+		}
+		return proc.Result{}
+	}}
+	installFakeRunner(t, f2)
+	stdout.Reset()
+	stderr.Reset()
+	if err := runInstall(context.Background(), env, &stdout, &stderr, false, false, false, true, nil); err != nil {
+		t.Fatalf("second runInstall err = %v", err)
+	}
+	if !strings.Contains(stdout.String(), allInstalledMsg) {
+		t.Errorf("second runInstall should be idempotent (%q), got:\n%s", allInstalledMsg, stdout.String())
 	}
 }
 
 func TestInstall_AllAlreadyInstalled(t *testing.T) {
 	installTmuxPathFake(t, "/usr/bin/tmux")
+	env, dir := installWiredEnvDir(t)
+	home := filepath.Join(dir, "shll-home")
+	seedDirectInstall(t, home, "tmux", releases.TmuxReleaseVersion, map[string]string{"tmux": "tmux"}, releases.TmuxSpec().Symlinks)
+
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
-		if req.Name == "/usr/bin/tmux" && len(req.Args) == 1 && req.Args[0] == "-V" {
-			return proc.Result{Stdout: []byte("tmux 3.8a\n")}
+		if filepath.Base(req.Name) == "tmux" && len(req.Args) == 1 && req.Args[0] == "-V" {
+			return proc.Result{Stdout: []byte("tmux " + releases.TmuxReleaseVersion + "\n")}
 		}
 		if isRkDesktopProbe(req) {
 			return rkDesktopStatusResult(true)
@@ -342,7 +374,7 @@ func TestInstall_AllAlreadyInstalled(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	if err := runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, false, false, false, true, nil); err != nil {
+	if err := runInstall(context.Background(), env, &stdout, &stderr, false, false, false, true, nil); err != nil {
 		t.Fatalf("runInstall err = %v, want nil", err)
 	}
 	if got, want := stdout.String(), shllSelfInstallNote+"\nAll shll tools already installed.\n"+nextStepsAgentOnly; got != want {
@@ -351,10 +383,11 @@ func TestInstall_AllAlreadyInstalled(t *testing.T) {
 }
 
 func TestInstall_OneDownloadFailsContinuesOthers(t *testing.T) {
-	startReleaseServer(t, defaultDirectAssets(), nil, "fab-kit")
 	// Fail brew-linux-amd64.tar.gz specifically.
-	srv := startReleaseServer(t, defaultDirectAssets(), nil, "brew-linux-amd64.tar.gz")
-	_ = srv
+	startReleaseServer(t, defaultDirectAssets(), &fakeAssetSpec{
+		version: releases.TmuxReleaseVersion,
+		files:   map[string]string{"tmux": "tmux-bin"},
+	}, "brew-linux-amd64.tar.gz")
 	installTmuxPathFake(t, "/usr/bin/tmux")
 
 	env, dir := installWiredEnvDir(t)
@@ -381,14 +414,14 @@ func TestInstall_OneDownloadFailsContinuesOthers(t *testing.T) {
 	if !errors.Is(err, errSilent) {
 		t.Fatalf("runInstall err = %v, want errSilent", err)
 	}
-	// fab-kit failed, the other 6 direct tools + rk-desktop succeeded.
+	// fab-kit failed, the other 6 direct tools + tmux + rk-desktop succeeded.
 	if _, err := os.Lstat(filepath.Join(releases.BinDir(home), "wt")); err != nil {
 		t.Errorf("wt should be installed despite fab-kit failure: %v", err)
 	}
 	if _, err := os.Lstat(filepath.Join(releases.BinDir(home), "fab-kit")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("fab-kit should not be linked after download failure")
 	}
-	if !strings.Contains(stdout.String(), "7 succeeded, 1 failed in 15s") {
+	if !strings.Contains(stdout.String(), "8 succeeded, 1 failed in 15s") {
 		t.Errorf("stdout missing partial summary:\n%s", stdout.String())
 	}
 }
@@ -418,7 +451,7 @@ func TestInstall_DryRunPreviewAndNoWrites(t *testing.T) {
 	out := stdout.String()
 	for _, want := range []string{
 		"Would install 9 tools:",
-		"tmux-3.8a-linux-amd64.tar.gz",
+		"tmux-3.8a-hk1-linux-amd64.tar.gz (sahil87/tmux)",
 		"hexokit-linux-amd64.tar.gz",
 		"rk desktop install",
 	} {
@@ -468,9 +501,12 @@ func TestInstall_RkDesktopRefusalsSkipWithNote(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			env, dir := installWiredEnvDir(t)
+			seedDirectInstall(t, filepath.Join(dir, "shll-home"), "tmux", releases.TmuxReleaseVersion, map[string]string{"tmux": "tmux"}, releases.TmuxSpec().Symlinks)
+
 			f := &fakeRunner{respond: func(req proc.Request) proc.Result {
-				if req.Name == "/usr/bin/tmux" {
-					return proc.Result{Stdout: []byte("tmux 3.8a\n")}
+				if filepath.Base(req.Name) == "tmux" {
+					return proc.Result{Stdout: []byte("tmux " + releases.TmuxReleaseVersion + "\n")}
 				}
 				if isRkDesktopProbe(req) {
 					return proc.Result{Stderr: []byte(tc.refusal), ExitCode: 1}
@@ -480,7 +516,7 @@ func TestInstall_RkDesktopRefusalsSkipWithNote(t *testing.T) {
 			installFakeRunner(t, f)
 
 			var stdout, stderr bytes.Buffer
-			if err := runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, false, true /*noTrust*/, false, true, nil); err != nil {
+			if err := runInstall(context.Background(), env, &stdout, &stderr, false, true /*noTrust*/, false, true, nil); err != nil {
 				t.Fatalf("runInstall err = %v, want nil", err)
 			}
 			if !strings.Contains(stdout.String(), "rk-desktop") || !strings.Contains(stdout.String(), tc.wantToken) {
@@ -495,9 +531,12 @@ func TestInstall_RkDesktopRefusalsSkipWithNote(t *testing.T) {
 
 func TestInstall_NoTrustCompatibilityNoOp(t *testing.T) {
 	installTmuxPathFake(t, "/usr/bin/tmux")
+	env, dir := installWiredEnvDir(t)
+	seedDirectInstall(t, filepath.Join(dir, "shll-home"), "tmux", releases.TmuxReleaseVersion, map[string]string{"tmux": "tmux"}, releases.TmuxSpec().Symlinks)
+
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
-		if req.Name == "/usr/bin/tmux" {
-			return proc.Result{Stdout: []byte("tmux 3.8a\n")}
+		if filepath.Base(req.Name) == "tmux" {
+			return proc.Result{Stdout: []byte("tmux " + releases.TmuxReleaseVersion + "\n")}
 		}
 		if isRkDesktopProbe(req) {
 			return rkDesktopStatusResult(true)
@@ -507,7 +546,7 @@ func TestInstall_NoTrustCompatibilityNoOp(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	if err := runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, false, true, false, true, nil); err != nil {
+	if err := runInstall(context.Background(), env, &stdout, &stderr, false, true, false, true, nil); err != nil {
 		t.Fatalf("runInstall --no-trust err = %v", err)
 	}
 	for _, c := range f.recordedCalls() {
@@ -519,7 +558,7 @@ func TestInstall_NoTrustCompatibilityNoOp(t *testing.T) {
 
 func TestInstall_ProgressEmissionOrder(t *testing.T) {
 	startReleaseServer(t, defaultDirectAssets(), &fakeAssetSpec{
-		version: "3.8a",
+		version: releases.TmuxReleaseVersion,
 		files:   map[string]string{"tmux": "tmux-bin"},
 	}, "")
 	installTmuxPathFake(t, "")
@@ -594,6 +633,7 @@ func TestInstall_PostInstallSetupTests(t *testing.T) {
 		f := allInstalledHexokitState(false)
 		installFakeRunner(t, f)
 		env, dir := installEnvDir(t, "/bin/zsh", "export FOO=bar\n")
+		seedDirectInstall(t, filepath.Join(dir, "shll-home"), "tmux", releases.TmuxReleaseVersion, map[string]string{"tmux": "tmux"}, releases.TmuxSpec().Symlinks)
 		var stdout, stderr bytes.Buffer
 		if err := runInstall(context.Background(), env, &stdout, &stderr, false, false, true, true, nil); err != nil {
 			t.Fatalf("runInstall err = %v", err)
@@ -612,6 +652,7 @@ func TestInstall_PostInstallSetupTests(t *testing.T) {
 		f := allInstalledHexokitState(false)
 		installFakeRunner(t, f)
 		env, dir := installEnvDir(t, "/bin/zsh", "export FOO=bar\n")
+		seedDirectInstall(t, filepath.Join(dir, "shll-home"), "tmux", releases.TmuxReleaseVersion, map[string]string{"tmux": "tmux"}, releases.TmuxSpec().Symlinks)
 		var stdout, stderr bytes.Buffer
 		if err := runInstall(context.Background(), env, &stdout, &stderr, false, false, false, true, nil); err != nil {
 			t.Fatalf("runInstall err = %v", err)
@@ -631,6 +672,7 @@ func TestInstall_PostInstallSetupTests(t *testing.T) {
 		forceClaudeGate(t, true)
 
 		env, dir := installWiredEnvDir(t)
+		seedDirectInstall(t, filepath.Join(dir, "shll-home"), "tmux", releases.TmuxReleaseVersion, map[string]string{"tmux": "tmux"}, releases.TmuxSpec().Symlinks)
 		var stdout, stderr bytes.Buffer
 		if err := runInstall(context.Background(), env, &stdout, &stderr, false, false, false, false, nil); err != nil {
 			t.Fatalf("runInstall err = %v", err)
