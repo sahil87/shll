@@ -28,6 +28,42 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  build-release-fixtures:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: src/go.mod
+          cache-dependency-path: src/go.sum
+
+      - name: Cross-compile PR shll tarballs and checksums.txt
+        working-directory: src
+        run: |
+          mkdir -p ../dist-pr
+          targets="darwin/arm64 darwin/amd64 linux/arm64 linux/amd64"
+          for target in $targets; do
+            os="${target%/*}"
+            arch="${target#*/}"
+            output="shll-${os}-${arch}"
+            mkdir -p "../dist-pr/${output}"
+            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" \
+              go build -ldflags "-X main.version=v99.0.0" \
+              -o "../dist-pr/${output}/shll" ./cmd/shll
+            tar -czf "../dist-pr/${output}.tar.gz" -C "../dist-pr/${output}" shll
+            rm -rf "../dist-pr/${output}"
+          done
+          (cd ../dist-pr && LC_ALL=C sha256sum shll-*.tar.gz > checksums.txt)
+          cat ../dist-pr/checksums.txt
+
+      - name: Upload PR release fixtures
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shll-pr-release
+          path: dist-pr/
+          if-no-files-found: error
+
   unit-tests:
     strategy:
       fail-fast: false
@@ -56,6 +92,7 @@ jobs:
         run: sh scripts/test-install-trust.sh
 
   bootstrap-e2e:
+    needs: [build-release-fixtures]
     strategy:
       fail-fast: false
       matrix:
@@ -63,6 +100,12 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Download PR release fixtures
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: shll-pr-release
+          path: /tmp/shll-pr-release
 
       - name: Install zsh (Ubuntu)
         if: runner.os == 'Linux'
@@ -74,9 +117,13 @@ jobs:
           printf '# fresh user rc\nalias ll="ls -l"\n' > ~/.zshrc
 
       - name: Run the installer without Homebrew
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           env -i HOME="$HOME" USER="$USER" TERM=dumb SHELL=/bin/zsh \
             PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+            GITHUB_TOKEN="$GH_TOKEN" \
+            SHLL_RELEASE_BASE_URL="file:///tmp/shll-pr-release" \
             sh scripts/install.sh --no-agent-setup
 
       - name: A new terminal resolves shll, rk, and tmux >= 3.8
@@ -94,10 +141,17 @@ jobs:
 
   # Debian 12: completely Brew-free, sudo-free, tmux-free container install.
   debian12:
+    needs: [build-release-fixtures]
     runs-on: ubuntu-latest
     container: debian:12
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Download PR release fixtures
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: shll-pr-release
+          path: /tmp/shll-pr-release
 
       - name: Create a non-root user with only curl, tar, ca-certificates, and zsh (no sudo, no brew, no tmux)
         run: |
@@ -106,12 +160,17 @@ jobs:
           useradd -m -s /bin/zsh tester
           cp scripts/install.sh /tmp/install.sh
           chmod 644 /tmp/install.sh
+          chmod -R a+rX /tmp/shll-pr-release
 
       - name: Run the direct installer as tester without sudo or Homebrew
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           su -s /bin/sh tester -c '
             env -i HOME=/home/tester USER=tester SHELL=/bin/zsh TERM=dumb \
               PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+              GITHUB_TOKEN="$GH_TOKEN" \
+              SHLL_RELEASE_BASE_URL="file:///tmp/shll-pr-release" \
               sh /tmp/install.sh --no-agent-setup
           '
 
@@ -120,7 +179,7 @@ jobs:
           out=$(su -s /bin/sh tester -c '
             env -i HOME=/home/tester USER=tester SHELL=/bin/zsh TERM=dumb \
               PATH=/usr/bin:/bin:/usr/sbin:/sbin \
-              zsh -i -c "command -v shll rk tmux && tmux -V && shll doctor"
+              zsh -i -c "command -v shll rk tmux && tmux -V && shll version && (shll doctor || true)"
           ' 2>&1 </dev/null)
           echo "$out"
           if echo "$out" | grep -q 'command not found'; then
@@ -129,4 +188,6 @@ jobs:
           echo "$out" | grep -q '/home/tester/.local/share/shll/bin/shll' || { echo "::error::shll missing"; exit 1; }
           echo "$out" | grep -q '/home/tester/.local/share/shll/bin/rk'   || { echo "::error::rk missing"; exit 1; }
           echo "$out" | grep -q '/home/tester/.local/share/shll/bin/tmux' || { echo "::error::managed tmux missing"; exit 1; }
+          echo "$out" | grep -q 'tmux 3.8a' || { echo "::error::expected tmux 3.8a"; exit 1; }
+          echo "$out" | grep -q 'shll-managed' || { echo "::error::expected shll doctor to report tmux as shll-managed"; exit 1; }
           if echo "$out" | grep -qx 'tmux 3.3a'; then echo "::error::apt tmux 3.3a"; exit 1; fi

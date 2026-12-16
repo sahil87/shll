@@ -34,8 +34,9 @@ Gated by `.github/workflows/installer.yml` (runs on changes to `scripts/install.
   - `shellcheck -s sh -S warning scripts/install.sh scripts/test-install-rc.sh scripts/test-install-trust.sh` (Ubuntu)
   - `sh scripts/test-install-rc.sh` and `TEST_SH=dash sh scripts/test-install-rc.sh` — preflight, OS/arch mapping, unsupported arch rejection, `ensure_path` + real `bash`/`zsh` `rk/shims` ordering, `main "$@"` anchor.
   - `sh scripts/test-install-trust.sh` (and `dash`) — mock release archive SHA256 pass, fail-closed mismatch, missing checksum entry, atomic `SHLL_HOME` symlink layout, multi-digit `v10.2.3` version extraction, fresh `.zshrc` creation, flag forwarding to `shll update --setup`, ignored-tool-names notice.
-- **`bootstrap-e2e` (`ubuntu-latest`, `macos-latest`)**: runs `scripts/install.sh --no-agent-setup` without Homebrew and verifies a new interactive `zsh` resolves `shll/bin/shll` and `shll/bin/rk` plus `tmux >= 3.8`.
-- **`debian12` (`container: debian:12`)**: non-root user with only `curl`, `tar`, `ca-certificates`, and `zsh` (no `sudo`, no Homebrew, no `tmux`) runs `sh /tmp/install.sh --no-agent-setup` and verifies `shll`, `rk`, managed `tmux 3.8a` (not apt `3.3a`), and `shll doctor` pass.
+- **`build-release-fixtures` (`ubuntu-latest`)**: cross-compiles the PR's `shll` binary (stamped `v99.0.0`) into `shll-{os}-{arch}.tar.gz` + `checksums.txt` and uploads them as an artifact so E2E jobs test the PR's own `shll` binary and `checksums.txt` via `SHLL_RELEASE_BASE_URL=file://...`.
+- **`bootstrap-e2e` (`ubuntu-latest`, `macos-latest`)**: runs `scripts/install.sh --no-agent-setup` against the PR release fixtures without Homebrew and verifies a new interactive `zsh` resolves `shll/bin/shll` and `shll/bin/rk` plus `tmux >= 3.8`.
+- **`debian12` (`container: debian:12`)**: non-root user with only `curl`, `tar`, `ca-certificates`, and `zsh` (no `sudo`, no Homebrew, no `tmux`) runs `sh /tmp/install.sh --no-agent-setup` against the PR release fixtures and verifies `shll`, `rk`, managed `tmux 3.8a` (not apt `3.3a`), `shll version`, and `shll doctor` reporting `tmux` as `shll-managed`.
 
 ## Design Decisions
 
