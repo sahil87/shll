@@ -147,52 +147,60 @@ Whole-roster `shll update` (no positional args) MUST always resolve `releases.Tm
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `releases.TmuxSpec()` targets `sahil87/tmux` `/releases/latest` with `TarballPattern: "tmux-{version}-{os}-{arch}.tar.gz"`, `PlatformVersionTarball` substitutes `{version}`/`{os}`/`{arch}`, and GitHub API failure falls back to `v3.8a-hk1` / `3.8a-hk1` with fail-closed `checksums.txt` SHA256 verification
-- [ ] A-002 R2: `releases.CompareTmuxVersion` orders `<major>.<minor><letter>[-hk<N>]` accurately (`3.8 < 3.8a < 3.8a-hk1 < 3.8a-hk2 < 3.8a-hk10 < 3.8b-hk1 < 3.9-hk1`) and `ParseTmuxVersion`/`TmuxVersionMeetsFloor`/`TmuxSocketVersionMeetsFloor` accept `-hkN` versions
-- [ ] A-003 R3: `probeTmuxStatus` checks managed `<home>/libexec/tmux/current/tmux` before system `PATH` `tmux` and probes `#{hexokit_features}` via `internal/proc` using an isolated temp socket (`-S <tmpDir>/probe.sock`, scrubbed `TMUX`/`TMUX_PANE`, cleaned up via `defer os.RemoveAll`)
-- [ ] A-004 R4: `shll install` installs `sahil87/tmux` unconditionally into `libexec/tmux/<ver>/` + `current` + `bin/tmux` when `!tmuxSt.Managed`, even when stock system `tmux >= 3.8` is on `PATH`, and stays idempotent when already managed
-- [ ] A-005 R5: Whole-roster `shll update` (and targeted major `hexokit` update) installs `sahil87/tmux` when unmanaged, upgrades managed `tmux` via `CompareTmuxVersion` when a newer `sahil87/tmux` release exists, skips swap when already up to date, and keeps the `--allow-major` guard scoped to live `< 3.8` servers and `hexokit` major crossings
-- [ ] A-006 R6: `shll doctor` renders `<source> (hexokit_features: option-notify,no-target,no-pty)` in text mode and `"hexokit_features": ["option-notify", "no-target", "no-pty"]` in `--json` mode when features are present, and omits features while keeping `OK` (exit 0) for stock system `tmux >= 3.8`
-- [ ] A-007 R7: `.github/workflows/installer.yml` asserts managed `sahil87/tmux` + `hexokit_features`, and `docs/site/standards/install-composition.md` matches `src/cmd/shll/standards/install-composition.md` byte-for-byte with updated unconditional `sahil87/tmux` prose
+- [x] A-001 R1: `releases.TmuxSpec()` targets `sahil87/tmux` `/releases/latest` with `TarballPattern: "tmux-{version}-{os}-{arch}.tar.gz"`, `PlatformVersionTarball` substitutes `{version}`/`{os}`/`{arch}`, and GitHub API failure falls back to `v3.8a-hk1` / `3.8a-hk1` with fail-closed `checksums.txt` SHA256 verification
+- [x] A-002 R2: `releases.CompareTmuxVersion` orders `<major>.<minor><letter>[-hk<N>]` accurately (`3.8 < 3.8a < 3.8a-hk1 < 3.8a-hk2 < 3.8a-hk10 < 3.8b-hk1 < 3.9-hk1`) and `ParseTmuxVersion`/`TmuxVersionMeetsFloor`/`TmuxSocketVersionMeetsFloor` accept `-hkN` versions
+- [x] A-003 R3: `probeTmuxStatus` checks managed `<home>/libexec/tmux/current/tmux` before system `PATH` `tmux` and probes `#{hexokit_features}` via `internal/proc` using an isolated temp socket (`-S <tmpDir>/probe.sock`, scrubbed `TMUX`/`TMUX_PANE`, cleaned up via `defer os.RemoveAll`)
+- [x] A-004 R4: `shll install` installs `sahil87/tmux` unconditionally into `libexec/tmux/<ver>/` + `current` + `bin/tmux` when `!tmuxSt.Managed`, even when stock system `tmux >= 3.8` is on `PATH`, and stays idempotent when already managed
+- [x] A-005 R5: Whole-roster `shll update` (and targeted major `hexokit` update) installs `sahil87/tmux` when unmanaged, upgrades managed `tmux` via `CompareTmuxVersion` when a newer `sahil87/tmux` release exists, skips swap when already up to date, and keeps the `--allow-major` guard scoped to live `< 3.8` servers and `hexokit` major crossings
+- [x] A-006 R6: `shll doctor` renders `<source> (hexokit_features: option-notify,no-target,no-pty)` in text mode and `"hexokit_features": ["option-notify", "no-target", "no-pty"]` in `--json` mode when features are present, and omits features while keeping `OK` (exit 0) for stock system `tmux >= 3.8`
+- [x] A-007 R7: `.github/workflows/installer.yml` asserts managed `sahil87/tmux` + `hexokit_features`, and `docs/site/standards/install-composition.md` matches `src/cmd/shll/standards/install-composition.md` byte-for-byte with updated unconditional `sahil87/tmux` prose
 
 ### Behavioral Correctness
 
-- [ ] A-008 R4: Stock system `tmux >= 3.8` no longer suppresses managed `tmux` installation during `shll install` or `shll update`
-- [ ] A-009 R5: Upgrading from `3.8a` to `3.8a-hk1` or from `3.8a-hk1` to `3.8a-hk2` triggers an atomic swap in `shll update` (unlike `changelog.CompareVer` which compared them as equal)
-- [ ] A-010 R3: When both managed `tmux` and stock system `tmux >= 3.8` exist, `probeTmuxStatus` and `shll doctor` report `shll-managed` (not `system`)
+- [x] A-008 R4: Stock system `tmux >= 3.8` no longer suppresses managed `tmux` installation during `shll install` or `shll update`
+- [x] A-009 R5: Upgrading from `3.8a` to `3.8a-hk1` or from `3.8a-hk1` to `3.8a-hk2` triggers an atomic swap in `shll update` (unlike `changelog.CompareVer` which compared them as equal)
+- [x] A-010 R3: When both managed `tmux` and stock system `tmux >= 3.8` exist, `probeTmuxStatus` and `shll doctor` report `shll-managed` (not `system`)
 
 ### Removal Verification
 
-- [ ] A-011 R7: `.github/workflows/tmux-build.yml`, `scripts/build-tmux-linux.sh`, `scripts/build-tmux-darwin.sh`, `scripts/tmux-deps.sh`, and `scripts/test-tmux-build.sh` are deleted and no live code or workflow references `tmux-v3.8a` or `tmux-build.yml`
+- [x] A-011 R7: `.github/workflows/tmux-build.yml`, `scripts/build-tmux-linux.sh`, `scripts/build-tmux-darwin.sh`, `scripts/tmux-deps.sh`, and `scripts/test-tmux-build.sh` are deleted and no live code or workflow references `tmux-v3.8a` or `tmux-build.yml`
 
 ### Scenario Coverage
 
-- [ ] A-012 R1: Unit tests exercise `ResolveRelease` for `sahil87/tmux` `/releases/latest` (including `v3.8a-hk1` and `v3.8a-hk2`) and API-failure fallback to `v3.8a-hk1` + `checksums.txt`
-- [ ] A-013 R4: Unit tests in `install_test.go` verify unconditional managed `tmux` install over stock system `tmux 3.8a` and idempotent re-run when already managed
-- [ ] A-014 R5: Unit tests in `update_test.go` verify unconditional install over stock `3.8a` without `--allow-major`, upgrade `3.8a` → `3.8a-hk1` and `3.8a-hk1` → `3.8a-hk2`, up-to-date no-op, and `--allow-major` refusal when live `< 3.8` servers exist
-- [ ] A-015 R6: Unit tests in `doctor_test.go` verify text and JSON rendering for managed `tmux` with `hexokit_features`, managed precedence over system `tmux`, and stock system `tmux 3.8a` without features
+- [x] A-012 R1: Unit tests exercise `ResolveRelease` for `sahil87/tmux` `/releases/latest` (including `v3.8a-hk1` and `v3.8a-hk2`) and API-failure fallback to `v3.8a-hk1` + `checksums.txt`
+- [x] A-013 R4: Unit tests in `install_test.go` verify unconditional managed `tmux` install over stock system `tmux 3.8a` and idempotent re-run when already managed
+- [x] A-014 R5: Unit tests in `update_test.go` verify unconditional install over stock `3.8a` without `--allow-major`, upgrade `3.8a` → `3.8a-hk1` and `3.8a-hk1` → `3.8a-hk2`, up-to-date no-op, and `--allow-major` refusal when live `< 3.8` servers exist
+- [x] A-015 R6: Unit tests in `doctor_test.go` verify text and JSON rendering for managed `tmux` with `hexokit_features`, managed precedence over system `tmux`, and stock system `tmux 3.8a` without features
 
 ### Edge Cases & Error Handling
 
-- [ ] A-016 R3: `probeTmuxFeatures` degrades gracefully to `nil` on subprocess failure, non-zero exit, timeout, or empty output without failing `shll doctor` or leaving temp socket files behind
-- [ ] A-017 R1: Missing or mismatched SHA256 digest during `sahil87/tmux` download fails closed without mutating `libexec/tmux/current` or `bin/tmux`
+- [x] A-016 R3: `probeTmuxFeatures` degrades gracefully to `nil` on subprocess failure, non-zero exit, timeout, or empty output without failing `shll doctor` or leaving temp socket files behind
+- [x] A-017 R1: Missing or mismatched SHA256 digest during `sahil87/tmux` download fails closed without mutating `libexec/tmux/current` or `bin/tmux`
 
 ### Code Quality
 
-- [ ] A-018 Pattern consistency: New code follows naming, error-handling, and structural patterns of `internal/releases` and `cmd/shll`, with `gofmt` clean and `go vet ./...` + `go test -race ./...` green in both `src` and `src/telemetry`
-- [ ] A-019 No unnecessary duplication: Existing `internal/proc`, `internal/releases` layout/extraction/verification, and `doctor.go` rendering helpers are reused without duplication
-- [ ] A-020 Named constants: Repo slug, fallback tag/version, tarball pattern, and doctor detail strings use named constants (no magic strings or hardcoded `/opt/homebrew`/`/usr/local` paths)
-- [ ] A-021 Focused functions: New/edited functions stay concise and single-purpose without god functions (>50 lines without clear reason)
+- [x] A-018 Pattern consistency: New code follows naming, error-handling, and structural patterns of `internal/releases` and `cmd/shll`, with `gofmt` clean and `go vet ./...` + `go test -race ./...` green in both `src` and `src/telemetry`
+- [x] A-019 No unnecessary duplication: Existing `internal/proc`, `internal/releases` layout/extraction/verification, and `doctor.go` rendering helpers are reused without duplication
+- [x] A-020 Named constants: Repo slug, fallback tag/version, tarball pattern, and doctor detail strings use named constants (no magic strings or hardcoded `/opt/homebrew`/`/usr/local` paths)
+- [x] A-021 Focused functions: New/edited functions stay concise and single-purpose without god functions (>50 lines without clear reason)
 
 ### Security
 
-- [ ] A-022 R3: All new subprocess calls (`probeTmuxFeatures`) route exclusively through `internal/proc` using `exec.CommandContext` with explicit argument slices and bounded timeouts — zero raw `os/exec` or shell strings in `src/cmd/shll/`, and zero `net/http` imports in `src/cmd/shll/` (`TestCmdShllNoNetHTTP` passes)
+- [x] A-022 R3: All new subprocess calls (`probeTmuxFeatures`) route exclusively through `internal/proc` using `exec.CommandContext` with explicit argument slices and bounded timeouts — zero raw `os/exec` or shell strings in `src/cmd/shll/`, and zero `net/http` imports in `src/cmd/shll/` (`TestCmdShllNoNetHTTP` passes)
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `src/internal/releases/releases.go:146-147` (`ToolSpec.Tag`, `ToolSpec.Version`, plus their branches at `240-247`, `280-282`, and `300-302`) — originally introduced solely for `TmuxSpec()`'s pinned `tmux-v3.8a` tag; now that `TmuxSpec()` resolves `/releases/latest` with `FallbackTag`/`FallbackVersion`, no production code or test sets `ToolSpec.Tag` or `ToolSpec.Version`.
+
+## Deferred Findings
+
+- should-fix — `docs/memory/cli/commands.md:97` — still references `tmux-v3.8a` for managed `tmux` (not listed in `intake.md` `## Affected Memory`); update alongside the listed memory files during hydrate.
 
 ## Assumptions
 
