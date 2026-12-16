@@ -657,4 +657,25 @@ func TestInstall_PostInstallSetupTests(t *testing.T) {
 			t.Errorf("hexokit calls = %q, want %q", got, want)
 		}
 	})
+
+	t.Run("post-install setup upgrades pre-migration eval-only block", func(t *testing.T) {
+		f := allInstalledHexokitState(false)
+		installFakeRunner(t, f)
+		preMigration := "export FOO=bar\n# >>> shll >>>\neval \"$(shll shell-init zsh)\"\n# <<< shll <<<\n"
+		env, dir := installEnvDir(t, "/bin/zsh", preMigration)
+
+		var stdout, stderr bytes.Buffer
+		runPostInstallSetup(context.Background(), env, &stdout, &stderr, false, false, true)
+		rc, err := os.ReadFile(filepath.Join(dir, ".zshrc"))
+		if err != nil {
+			t.Fatalf("read .zshrc: %v", err)
+		}
+		want := "export FOO=bar\n" + tNewBlockZsh
+		if string(rc) != want {
+			t.Fatalf("expected pre-migration block to be upgraded:\ngot:\n%q\nwant:\n%q", string(rc), want)
+		}
+		if !strings.Contains(stdout.String(), "exec $SHELL") {
+			t.Fatalf("expected exec $SHELL reminder after upgrade:\n%s", stdout.String())
+		}
+	})
 }

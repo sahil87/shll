@@ -203,21 +203,32 @@ func runDoctor(ctx context.Context, jsonOut bool, env func(string) string, stdou
 // unresolved $SHELL value, carried for the explanatory suggestion.
 type wiringFact struct {
 	shellResolved bool
-	wired         bool
+	// wired is true only when the rc file holds a canonical `# >>> shll >>>`
+	// block with BOTH shllPathInitBlock() ahead of the eval line AND no
+	// lingering legacy sentinel block.
+	wired bool
+	// outdatedWiring is true when !wired && !corrupt and the rc file already
+	// contains an older/incomplete shll wiring (a pre-migration eval-only
+	// `# >>> shll >>>` block, a legacy `# >>> shll shell-init >>>` block, or a
+	// bare top-level `eval "$(shll shell-init ...)"` line) that needs upgrading
+	// so shll/bin is added to PATH before eval runs.
+	outdatedWiring bool
 	// corrupt is true when the rc file holds an shll block with an opening
 	// sentinel but no matching close (locateBlock's partial signal). shell setup
 	// refuses to touch such a block, so doctor surfaces a distinct WARN rather
 	// than the plain "not wired, run shll setup shell" hint that would mislead.
 	corrupt  bool
 	rawShell string
+	shell    string
+	rcPath   string
 }
 
 // resolveWiringFact computes the shared wiring fact: resolve the shell from $SHELL,
-// derive the rc path, read it, and report whether shll's composed eval block is
-// present (blockMatch.hasEval — covers both the new and legacy sentinels). It is
-// strictly READ-ONLY (os.ReadFile only); doctor never writes to the rc file. A
-// missing/unreadable rc file is treated as "not wired" (shellResolved stays true —
-// the shell resolved fine, the wiring simply isn't there yet).
+// derive the rc path, read it, and report whether shll's canonical PATH + eval
+// block is present. It is strictly READ-ONLY (os.ReadFile only); doctor never
+// writes to the rc file. A missing/unreadable rc file is treated as "not wired"
+// (shellResolved stays true — the shell resolved fine, the wiring simply isn't
+// there yet).
 func resolveWiringFact(env func(string) string) wiringFact {
 	shell, err := resolveShell([]string{}, env)
 	if err != nil {
@@ -228,16 +239,24 @@ func resolveWiringFact(env func(string) string) wiringFact {
 	if readErr != nil {
 		// No rc file (or unreadable) → no wiring detected, but the shell resolved,
 		// so this is a plain "not wired" rather than the unresolvable-shell case.
-		return wiringFact{shellResolved: true, wired: false}
+		return wiringFact{shellResolved: true, wired: false, shell: shell, rcPath: rcPath}
 	}
-	m, newOK, legacyM, legacyOK, partial := locateBlock(content)
+	m, newOK, _, legacyOK, partial := locateBlock(content)
 	if partial {
 		// Open-without-close sentinel — shell setup would refuse to modify it, so
 		// "not wired, run shll setup shell" would send the user down a dead end.
-		return wiringFact{shellResolved: true, corrupt: true}
+		return wiringFact{shellResolved: true, corrupt: true, shell: shell, rcPath: rcPath}
 	}
-	wired := (newOK && m.hasEval) || (legacyOK && legacyM.hasEval)
-	return wiringFact{shellResolved: true, wired: wired}
+	wired := newOK && !legacyOK && m.hasPathInit && m.hasEval
+	_, _, hasBareEval := findBareEvalLine(content)
+	outdated := !wired && (newOK || legacyOK || hasBareEval)
+	return wiringFact{
+		shellResolved:  true,
+		wired:          wired,
+		outdatedWiring: outdated,
+		shell:          shell,
+		rcPath:         rcPath,
+	}
 }
 
 // trustFact pairs the shared trust state with its availability. Doctor skips

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -25,6 +26,17 @@ const shllSelfLabel = "shll (self)"
 const noToolsInstalledMsg = "No shll tools installed."
 
 const updatePreviewSkillRefreshFmt = "Then: %s (" + agentRefreshPurpose + ")"
+
+const (
+	updatePreviewShellSetupLine   = "Then: shll setup shell (persist shll/bin on PATH)"
+	updateShellSetupAutoRunWarn   = "shll update: automatic shell setup failed (continuing)"
+	updateShellSetupUnresolvedFmt = "shll update: cannot wire shell rc automatically ($SHELL=%q is unsupported; continuing)"
+	updateShellSetupCorruptFmt    = "shll update: %s has a corrupted shll sentinel block (continuing)"
+	updateExecShellReloadRcFmt    = "  %s exec $SHELL         # reload your shell so %s is on PATH (or: source %s)"
+	updateExecShellReloadFmt      = "  %s exec $SHELL         # reload your shell so %s is on PATH"
+	updateExportPathHintFmt       = "  %s export PATH=\"%s:$PATH\"   # add shll tools to PATH in your shell rc file, then: exec $SHELL"
+	updateShellSetupCmdNudgeFmt   = "  %s %s setup shell      # wire %s into your rc file, then: exec $SHELL"
+)
 
 const updateYesUsage = "accepted for compatibility; has no effect (the end-of-run shll setup agent refresh always forwards --yes)"
 
@@ -72,7 +84,9 @@ detached so the daemon restarts cleanly on tmux >= 3.8.
 After swapping hexokit, shll invokes its post-swap hook (` + "`hexokit update --post-swap`" + `
 or ` + "`hexokit daemon restart --if-running`" + ` fallback). When legacy Homebrew tap
 formulas (` + "`sahil87/tap/*`" + `) are present alongside direct installs, shll cleans them
-up best-effort with ` + "`brew uninstall --ignore-dependencies`" + `.
+up best-effort with ` + "`brew uninstall --ignore-dependencies`" + `, runs shell setup
+automatically (unless ` + "`--no-shell-setup`" + ` is passed) so ` + "`shll/bin`" + ` is persisted
+on ` + "`PATH`" + ` ahead of ` + "`eval \"$(shll shell-init ...)\"`" + `, and prints a shell-reload hint.
 
 rk-desktop delegates to ` + "`rk desktop install`" + ` or ` + "`rk desktop update`" + ` and is skipped
 cleanly with a note when unsupported or on headless Linux hosts.
@@ -118,6 +132,7 @@ type updateDirectTarget struct {
 	formula    string
 	beforeVer  string
 	hasDirect  bool
+	fromBrew   bool
 	isSelf     bool
 	isTmux     bool
 	resolved   releases.ResolvedRelease
@@ -161,7 +176,7 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 	hexokitInDirect := false
 
 	if wholeRoster || selfSelected {
-		before, hasDirect := directOrLegacyBeforeVersion(ctx, home, brewPresent, shllSelf, shllFormula, true)
+		before, hasDirect, fromBrew := directOrLegacyBeforeVersion(ctx, home, brewPresent, shllSelf, shllFormula, true)
 		directCandidates = append(directCandidates, updateDirectTarget{
 			tool:      shllSelf,
 			spec:      shllSelf.releaseSpec(),
@@ -169,6 +184,7 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 			formula:   shllFormula,
 			beforeVer: before,
 			hasDirect: hasDirect,
+			fromBrew:  fromBrew,
 			isSelf:    true,
 		})
 	}
@@ -191,7 +207,7 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 			if t.Name == hexokitToolName {
 				hexokitInDirect = true
 			}
-			before, hasDirect := directOrLegacyBeforeVersion(ctx, home, brewPresent, t, t.Formula, false)
+			before, hasDirect, fromBrew := directOrLegacyBeforeVersion(ctx, home, brewPresent, t, t.Formula, false)
 			directCandidates = append(directCandidates, updateDirectTarget{
 				tool:      t,
 				spec:      t.releaseSpec(),
@@ -199,6 +215,7 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 				formula:   t.Formula,
 				beforeVer: before,
 				hasDirect: hasDirect,
+				fromBrew:  fromBrew,
 			})
 		} else {
 			delegatedTargets = append(delegatedTargets, t)
@@ -328,10 +345,13 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 
 	total := len(resolveFailures) + len(swaps) + len(actionableDelegated)
 	if total == 0 && len(legacyCleanups) == 0 {
+		color := colorEnabled(stdout)
 		if opts.setup {
-			runPostInstallSetup(ctx, env, stdout, stderr, colorEnabled(stdout), opts.noShellSetup, opts.noAgentSetup)
+			runPostInstallSetup(ctx, env, stdout, stderr, color, opts.noShellSetup, opts.noAgentSetup)
 		} else {
+			nextSteps := ensureUpdateShellWiring(env, home, stdout, stderr, color, opts, false, false)
 			refreshPlacedAgentSkills(ctx, env, stdout, stderr)
+			printUpdateNextSteps(stdout, nextSteps)
 		}
 		return nil
 	}
@@ -364,6 +384,8 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 	var changes []versionChange
 	hexokitSwapped := false
 	tmuxSwapFailed := false
+	swappedFromBrew := false
+	selfFirstDirect := false
 	deferCycleHook := len(oldTmuxServers) > 0 && opts.allowMajor
 	if len(swaps) > 0 {
 		reqs := make([]releases.InstallRequest, len(swaps))
@@ -420,6 +442,12 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 				}
 			}
 
+			if sw.fromBrew {
+				swappedFromBrew = true
+			}
+			if sw.isSelf && !sw.hasDirect {
+				selfFirstDirect = true
+			}
 			if sw.tool.Name == hexokitToolName {
 				hexokitSwapped = true
 			}
@@ -430,6 +458,7 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 	}
 
 	// Best-effort legacy Homebrew cleanup for every target now verified under <home>/libexec/.
+	var uninstalledLegacy []string
 	if brewPresent {
 		var verifiedFormulas []string
 		for _, c := range directCandidates {
@@ -440,8 +469,9 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 				verifiedFormulas = append(verifiedFormulas, c.formula)
 			}
 		}
-		cleanupLegacyBrewFormulas(ctx, home, stdout, stderr, "shll update", verifiedFormulas)
+		uninstalledLegacy = cleanupLegacyBrewFormulas(ctx, home, stdout, stderr, "shll update", verifiedFormulas)
 	}
+	migratedFromBrew := swappedFromBrew || len(uninstalledLegacy) > 0
 
 	for _, t := range actionableDelegated {
 		probe := delegatedInstallStateForHome(ctx, home, t)
@@ -495,9 +525,15 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 		}
 	}
 
+	var nextSteps []string
 	if opts.setup {
+		wBefore := resolveWiringFact(env)
 		runPostInstallSetup(ctx, env, stdout, stderr, color, opts.noShellSetup, opts.noAgentSetup)
+		if wBefore.wired && (migratedFromBrew || selfFirstDirect) && !pathContainsDir(env("PATH"), releases.BinDir(home)) {
+			nextSteps = append(nextSteps, updateReloadStep(color, releases.BinDir(home), wBefore))
+		}
 	} else {
+		nextSteps = ensureUpdateShellWiring(env, home, stdout, stderr, color, opts, migratedFromBrew, selfFirstDirect)
 		refreshPlacedAgentSkills(ctx, env, stdout, stderr)
 	}
 
@@ -506,6 +542,7 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 		printSummaryTail(stdout, succeeded, total, nowFunc().Sub(start), color)
 	}
 	printUpdateDigest(ctx, stdout, changes, color)
+	printUpdateNextSteps(stdout, nextSteps)
 
 	if deferCycleHook && !tmuxSwapFailed {
 		spawnDetachedTmuxCycle(home, oldTmuxServers, hexokitSwapped, stdout, stderr)
@@ -553,27 +590,110 @@ func spawnDetachedTmuxCycle(home string, servers []string, hexokitSwapped bool, 
 	fmt.Fprintf(stdout, detachedCycleNoteFmt+"\n", strings.Join(servers, ", "))
 }
 
-func directOrLegacyBeforeVersion(ctx context.Context, home string, brewPresent bool, t Tool, formula string, isSelf bool) (before string, hasDirect bool) {
+func directOrLegacyBeforeVersion(ctx context.Context, home string, brewPresent bool, t Tool, formula string, isSelf bool) (before string, hasDirect, fromBrew bool) {
 	if ver, ok := releases.InstalledVersion(home, t.Name, t.primaryBinary()); ok {
-		return changelog.NormalizeVer(ver), true
+		return changelog.NormalizeVer(ver), true, false
 	}
 	if brewPresent && formula != "" {
-		if installed, ver := probeInstalledVersion(ctx, formula); installed && ver != "" {
-			return changelog.NormalizeVer(ver), false
+		if installed, ver := probeInstalledVersion(ctx, formula); installed {
+			if ver != "" {
+				return changelog.NormalizeVer(ver), false, true
+			}
+			fromBrew = true
 		}
 	}
 	if isSelf {
 		if v := shllSelfVersion(); v != "" && !strings.EqualFold(v, "dev") {
-			return changelog.NormalizeVer(v), false
+			return changelog.NormalizeVer(v), false, fromBrew
 		}
-		return "", false
+		return "", false, fromBrew
 	}
 	if out, err := probeToolVersion(ctx, t); err == nil {
 		if v := normalizeVersion(string(out)); v != "" {
-			return changelog.NormalizeVer(v), false
+			return changelog.NormalizeVer(v), false, fromBrew
 		}
 	}
-	return "", false
+	return "", false, fromBrew
+}
+
+// ensureUpdateShellWiring persists or upgrades shll's rc-file PATH + eval block
+// during `shll update` (non-`--setup`) whenever a Homebrew migration occurred,
+// shll itself was direct-installed for the first time, or an existing shll rc
+// wiring is outdated (missing shllPathInitBlock() ahead of eval). Returns any
+// `Next steps:` lines to print at the bottom of output (most importantly a
+// shell-reload hint when rc wiring changed or `<home>/bin` is not yet on PATH).
+func ensureUpdateShellWiring(env func(string) string, home string, stdout, stderr io.Writer, color bool, opts updateOptions, migratedFromBrew, selfFirstDirect bool) []string {
+	binDir := releases.BinDir(home)
+	onPath := pathContainsDir(env("PATH"), binDir)
+	w := resolveWiringFact(env)
+	glyph := arrow(color)
+
+	shllCmd := shllTargetToken
+	if !onPath {
+		candidate := filepath.Join(binDir, shllTargetToken)
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			shllCmd = candidate
+		}
+	}
+
+	shouldWire := !w.wired && (migratedFromBrew || selfFirstDirect || w.outdatedWiring)
+	if opts.noShellSetup {
+		if (migratedFromBrew || selfFirstDirect) && !onPath {
+			if !w.wired {
+				return []string{fmt.Sprintf(updateShellSetupCmdNudgeFmt, glyph, shllCmd, binDir)}
+			}
+			return []string{updateReloadStep(color, binDir, w)}
+		}
+		return nil
+	}
+
+	if shouldWire {
+		switch {
+		case !w.shellResolved:
+			fmt.Fprintf(stderr, updateShellSetupUnresolvedFmt+"\n", w.rawShell)
+			return []string{fmt.Sprintf(updateExportPathHintFmt, glyph, binDir)}
+		case w.corrupt:
+			fmt.Fprintf(stderr, updateShellSetupCorruptFmt+"\n", w.rcPath)
+			return []string{fmt.Sprintf(updateShellSetupCmdNudgeFmt, glyph, shllCmd, binDir)}
+		default:
+			if err := runShellSetupDefault(w.shell, w.rcPath, false, stdout, stderr); err != nil {
+				var ec *errExitCode
+				if errors.As(err, &ec) && ec.msg != "" {
+					fmt.Fprintln(stderr, ec.msg)
+				}
+				fmt.Fprintln(stderr, updateShellSetupAutoRunWarn)
+				return []string{
+					fmt.Sprintf(updateShellSetupCmdNudgeFmt, glyph, shllCmd, binDir),
+					fmt.Sprintf(updateExportPathHintFmt, glyph, binDir),
+				}
+			}
+			return []string{updateReloadStep(color, binDir, w)}
+		}
+	}
+
+	if (migratedFromBrew || selfFirstDirect) && !onPath {
+		return []string{updateReloadStep(color, binDir, w)}
+	}
+	return nil
+}
+
+func updateReloadStep(color bool, binDir string, w wiringFact) string {
+	glyph := arrow(color)
+	if w.shellResolved && w.rcPath != "" {
+		return fmt.Sprintf(updateExecShellReloadRcFmt, glyph, binDir, w.rcPath)
+	}
+	return fmt.Sprintf(updateExecShellReloadFmt, glyph, binDir)
+}
+
+func printUpdateNextSteps(stdout io.Writer, lines []string) {
+	if len(lines) == 0 {
+		return
+	}
+	fmt.Fprintln(stdout)
+	fmt.Fprintln(stdout, nextStepsHeader)
+	for _, ln := range lines {
+		fmt.Fprintln(stdout, ln)
+	}
 }
 
 func delegatedAfterVersion(ctx context.Context, home string, t Tool) string {
@@ -638,8 +758,26 @@ func previewDirectUpdate(ctx context.Context, env func(string) string, stdout, s
 	}
 	if opts.setup {
 		fmt.Fprintf(stdout, "Then: shll setup shell + shll setup agent --yes\n")
-	} else if placed, _ := agentSkillPlacementState(env); placed {
-		fmt.Fprintf(stdout, updatePreviewSkillRefreshFmt+"\n", argvString(refreshArgv()...))
+	} else {
+		if !opts.noShellSetup {
+			selfFirst := false
+			fromBrew := len(legacyCleanups) > 0
+			for _, sw := range swaps {
+				if sw.isSelf && !sw.hasDirect {
+					selfFirst = true
+				}
+				if sw.fromBrew {
+					fromBrew = true
+				}
+			}
+			w := resolveWiringFact(env)
+			if !w.wired && (fromBrew || selfFirst || w.outdatedWiring) {
+				fmt.Fprintln(stdout, updatePreviewShellSetupLine)
+			}
+		}
+		if placed, _ := agentSkillPlacementState(env); placed {
+			fmt.Fprintf(stdout, updatePreviewSkillRefreshFmt+"\n", argvString(refreshArgv()...))
+		}
 	}
 }
 

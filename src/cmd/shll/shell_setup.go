@@ -182,17 +182,16 @@ func buildBlockBody(lines []string) []byte {
 }
 
 // wantLines computes the canonical set of managed lines a block should contain
-// after this invocation. shell-setup is pure rc-wiring, so the only managed line
-// is the eval line — it is always desired (so a block that somehow lacked it
-// gains it, and a stale block that carried only the now-unmanaged export line is
-// rewritten to the eval line).
+// after this invocation: the idempotent shll/bin PATH + rk/shims ordering
+// snippet followed immediately by the eval line. Prepending shll/bin before
+// eval prevents the chicken-and-egg failure where eval "$(shll shell-init ...)"
+// cannot find `shll` on PATH after migrating off Homebrew.
 //
 // existing is accepted for signature symmetry with the merge call sites but is
-// unused: the eval line is unconditional and there are no other managed lines to
-// carry forward. A pre-existing block's no-longer-managed lines (e.g. a stale
-// `export HOMEBREW_REQUIRE_TAP_TRUST=1` from a former --trust-tap install) are
-// NOT recognized by findBlockWith and so are dropped when the block is rewritten
-// — the active stale-line cleanup.
+// unused: both managed sections are unconditional and there are no other
+// managed lines to carry forward. Any stale lines (e.g. a former
+// `export HOMEBREW_REQUIRE_TAP_TRUST=1` from --trust-tap) are dropped when the
+// block is rewritten.
 func wantLines(_ blockMatch, shell string) []string {
 	lines := make([]string, 0, len(shllPathInitLines)+1)
 	lines = append(lines, shllPathInitLines...)
@@ -214,20 +213,25 @@ type blockMatch struct {
 	start, end int
 	// hasEval reports whether the existing block carries the eval line.
 	hasEval bool
+	// hasPathInit reports whether the existing block carries shllPathInitBlock()
+	// ahead of the eval line (required so direct installs under shll/bin are on
+	// PATH before `eval "$(shll shell-init ...)"` executes).
+	hasPathInit bool
 }
 
 // findBlockWith locates the inclusive byte range of a sentinel block delimited by
-// the given open/close sentinels, and extracts whether it contains the eval line.
+// the given open/close sentinels, and extracts whether it contains the eval line
+// and the leading shll/bin PATH init snippet.
 //
 // Returns ok=false when the open sentinel is absent. Returns partial=true when
 // the open sentinel is present but the matching close sentinel is not — an
 // unclosed/corrupted block that the caller MUST refuse to auto-repair (guessing
 // its bounds risks corrupting the rc file).
 //
-// Only the eval line is recognized as a managed line. Any other body line (e.g. a
-// stale `export HOMEBREW_REQUIRE_TAP_TRUST=1` from a former --trust-tap install)
-// is ignored here, so a rewrite that reconstructs the block from wantLines drops
-// it — the stale-line cleanup.
+// Only the managed PATH snippet and eval line are recognized. Any other body
+// line (e.g. a stale `export HOMEBREW_REQUIRE_TAP_TRUST=1` from a former
+// --trust-tap install) is ignored here, so a rewrite that reconstructs the
+// block from wantLines drops it — the active stale-line cleanup.
 func findBlockWith(content []byte, open, close string) (m blockMatch, ok, partial bool) {
 	openBytes := []byte(open)
 	closeBytes := []byte(close)
@@ -247,14 +251,65 @@ func findBlockWith(content []byte, open, close string) (m blockMatch, ok, partia
 	if e < len(content) && content[e] == '\n' {
 		e++
 	}
+	body := content[bodyStart:bodyEnd]
 	m = blockMatch{start: s, end: e}
-	for _, ln := range bytes.Split(content[bodyStart:bodyEnd], []byte("\n")) {
+	evalIdx := -1
+	offset := 0
+	for _, ln := range bytes.Split(body, []byte("\n")) {
 		trimmed := string(bytes.TrimSpace(ln))
 		if strings.HasPrefix(trimmed, evalLinePrefix) {
+			if evalIdx < 0 {
+				evalIdx = offset
+			}
 			m.hasEval = true
 		}
+		offset += len(ln) + 1
+	}
+	if pathIdx := bytes.Index(body, []byte(shllPathInitBlock())); pathIdx >= 0 && (evalIdx < 0 || pathIdx < evalIdx) {
+		m.hasPathInit = true
 	}
 	return m, true, false
+}
+
+// findBareEvalLine locates the first top-level (non-indented, non-commented)
+// unmanaged `eval "$(shll shell-init ...)"` line in content. Used to adopt a
+// hand-written eval line in place so prepending shll/bin to PATH happens before
+// that eval executes (eliminating the chicken-and-egg `shll: command not found`
+// failure after migrating off Homebrew). Indented lines (e.g. inside an `if`
+// block) and compound lines with chained commands are intentionally left alone.
+func findBareEvalLine(content []byte) (start, end int, ok bool) {
+	offset := 0
+	for offset < len(content) {
+		nl := bytes.IndexByte(content[offset:], '\n')
+		lineEnd := len(content)
+		rawEnd := len(content)
+		if nl >= 0 {
+			rawEnd = offset + nl
+			lineEnd = rawEnd + 1
+		}
+		line := string(content[offset:rawEnd])
+		if isBareEvalLine(line) {
+			return offset, lineEnd, true
+		}
+		offset = lineEnd
+	}
+	return 0, 0, false
+}
+
+// isBareEvalLine reports whether line is a standalone, top-level (no leading
+// indentation or comment) `eval "$(shll shell-init <shell>)"` invocation,
+// allowing optional trailing whitespace and an optional `# ...` comment.
+func isBareEvalLine(line string) bool {
+	if !strings.HasPrefix(line, evalLinePrefix) {
+		return false
+	}
+	rest := line[len(evalLinePrefix):]
+	closeIdx := strings.Index(rest, `)"`)
+	if closeIdx < 0 {
+		return false
+	}
+	trailing := strings.TrimSpace(rest[closeIdx+2:])
+	return trailing == "" || strings.HasPrefix(trailing, "#")
 }
 
 // evalLinePrefix is the shell-agnostic prefix shared by every eval body line
@@ -362,15 +417,62 @@ func runShellSetupDefault(shell, rcPath string, userProvidedPath bool, stdout, s
 
 	switch {
 	case !newOK && !legacyOK:
+		// If the user hand-wrote a bare top-level `eval "$(shll shell-init ...)"`
+		// line, adopt it in place so shllPathInitLines runs BEFORE that eval
+		// instead of appending a second block at EOF.
+		if bareStart, bareEnd, hasBare := findBareEvalLine(content); hasBare {
+			return replaceBareEvalLine(rcPath, content, desired, bareStart, bareEnd, stdout, stderr)
+		}
 		// No existing block — append a fresh one (plain O_APPEND, symlink-safe).
 		return appendBlock(rcPath, content, desired, stdout, stderr)
 	default:
 		// One or both blocks exist — rewrite in place. Splice out every existing
-		// shll block and insert the eval-only block at the earliest block position.
-		// Any stale lines (e.g. a former export line) in the removed range are
-		// dropped — the rebuilt block contains only the eval line.
+		// shll block and insert the canonical PATH + eval block at the earliest
+		// block position. Any stale lines (e.g. a former export line) in the
+		// removed range are dropped.
 		return rewriteBlocks(rcPath, content, desired, newM, newOK, legacyM, legacyOK, stdout, stderr)
 	}
+}
+
+// replaceBareEvalLine replaces a hand-written top-level `eval "$(shll shell-init ...)"`
+// line in place with the canonical sentinel-wrapped PATH + eval block using the
+// symlink-preserving EvalSymlinks → O_TRUNC write strategy.
+func replaceBareEvalLine(rcPath string, content, block []byte, start, end int, stdout, stderr io.Writer) error {
+	merged := make([]byte, 0, len(content)-(end-start)+len(block))
+	merged = append(merged, content[:start]...)
+	merged = append(merged, block...)
+	merged = append(merged, content[end:]...)
+	if err := writeFilePreservingSymlink(rcPath, merged, stderr); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "Installed shll shell integration to %s. Restart your shell or run: source %s\n", rcPath, rcPath)
+	return nil
+}
+
+// writeFilePreservingSymlink resolves any symlink chain at rcPath and writes
+// data via O_TRUNC to the underlying real file so dotfile-manager symlinks stay
+// intact.
+func writeFilePreservingSymlink(rcPath string, data []byte, stderr io.Writer) error {
+	resolved, err := filepath.EvalSymlinks(rcPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "shll setup shell: resolve symlink %s: %v\n", rcPath, err)
+		return errSilent
+	}
+	f, err := os.OpenFile(resolved, os.O_WRONLY|os.O_TRUNC, 0)
+	if err != nil {
+		fmt.Fprintf(stderr, "shll setup shell: open %s: %v\n", resolved, err)
+		return errSilent
+	}
+	if _, werr := f.Write(data); werr != nil {
+		_ = f.Close()
+		fmt.Fprintf(stderr, "shll setup shell: write %s: %v\n", resolved, werr)
+		return errSilent
+	}
+	if cerr := f.Close(); cerr != nil {
+		fmt.Fprintf(stderr, "shll setup shell: close %s: %v\n", resolved, cerr)
+		return errSilent
+	}
+	return nil
 }
 
 // appendBlock writes a fresh block to the end of the rc file using plain O_APPEND
@@ -448,24 +550,8 @@ func rewriteBlocks(rcPath string, content, block []byte, newM blockMatch, newOK 
 		return nil
 	}
 
-	resolved, err := filepath.EvalSymlinks(rcPath)
-	if err != nil {
-		fmt.Fprintf(stderr, "shll setup shell: resolve symlink %s: %v\n", rcPath, err)
-		return errSilent
-	}
-	f, err := os.OpenFile(resolved, os.O_WRONLY|os.O_TRUNC, 0)
-	if err != nil {
-		fmt.Fprintf(stderr, "shll setup shell: open %s: %v\n", resolved, err)
-		return errSilent
-	}
-	if _, werr := f.Write(merged); werr != nil {
-		_ = f.Close()
-		fmt.Fprintf(stderr, "shll setup shell: write %s: %v\n", resolved, werr)
-		return errSilent
-	}
-	if cerr := f.Close(); cerr != nil {
-		fmt.Fprintf(stderr, "shll setup shell: close %s: %v\n", resolved, cerr)
-		return errSilent
+	if err := writeFilePreservingSymlink(rcPath, merged, stderr); err != nil {
+		return err
 	}
 	fmt.Fprintf(stdout, "Installed shll shell integration to %s. Restart your shell or run: source %s\n", rcPath, rcPath)
 	return nil
@@ -541,24 +627,8 @@ func runShellSetupUninstall(shell, rcPath string, stdout, stderr io.Writer) erro
 		spliced = append(spliced, modified[r.end:]...)
 		modified = spliced
 	}
-	resolved, err := filepath.EvalSymlinks(rcPath)
-	if err != nil {
-		fmt.Fprintf(stderr, "shll setup shell: resolve symlink %s: %v\n", rcPath, err)
-		return errSilent
-	}
-	f, err := os.OpenFile(resolved, os.O_WRONLY|os.O_TRUNC, 0)
-	if err != nil {
-		fmt.Fprintf(stderr, "shll setup shell: open %s: %v\n", resolved, err)
-		return errSilent
-	}
-	if _, werr := f.Write(modified); werr != nil {
-		_ = f.Close()
-		fmt.Fprintf(stderr, "shll setup shell: write %s: %v\n", resolved, werr)
-		return errSilent
-	}
-	if cerr := f.Close(); cerr != nil {
-		fmt.Fprintf(stderr, "shll setup shell: close %s: %v\n", resolved, cerr)
-		return errSilent
+	if err := writeFilePreservingSymlink(rcPath, modified, stderr); err != nil {
+		return err
 	}
 	fmt.Fprintf(stdout, "Removed shll shell integration from %s.\n", rcPath)
 	return nil

@@ -57,19 +57,22 @@ Subcommands:
 // setupShellLong is the full help for `shll setup shell` — the shell-setup
 // surface under its new spelling (the hidden `shll shell-setup` keeps a
 // one-line rename pointer instead).
-const setupShellLong = `Append a sentinel-wrapped eval block that wires shll shell-init into your
-shell rc file. Idempotent — re-running is a no-op when the block is already
-present. Plain O_APPEND so dotfile-manager symlinks are preserved.
+const setupShellLong = `Append a sentinel-wrapped block that prepends shll's bin directory to PATH
+(keeping rk/shims ahead when present) and wires ` + "`eval \"$(shll shell-init <shell>)\"`" + `
+into your shell rc file. Idempotent — re-running is a no-op when the block is
+already up to date, upgrades older eval-only or legacy sentinel blocks in place,
+and adopts a bare top-level ` + "`eval \"$(shll shell-init ...)\"`" + ` line in place.
+Plain O_APPEND on fresh installs and symlink-preserving rewrites on upgrades so
+dotfile-manager symlinks stay intact.
 
 Modes:
-  shll setup shell [shell]             install the block (default mode)
+  shll setup shell [shell]             install or upgrade the block (default mode)
   shll setup shell --print [shell]     print the block to stdout, do not modify
   shll setup shell --uninstall [shell] remove the block from the rc file
 
-shll setup shell is pure rc-wiring — it maintains only the
-` + "`eval \"$(shll shell-init <shell>)\"`" + ` line and touches no Homebrew state.
-(Tap trust is established by ` + "`shll install`" + `, which trusts each formula it
-installs; see ` + "`shll install --help`" + `.)
+shll setup shell is pure rc-wiring — it maintains the shll/bin PATH setup and
+` + "`eval \"$(shll shell-init <shell>)\"`" + ` line inside ` + "`# >>> shll >>>`" + ` / ` + "`# <<< shll <<<`" + `
+and touches no Homebrew state.
 
 When [shell] is omitted, shll infers it from $SHELL. Supported shells: zsh, bash.
 
