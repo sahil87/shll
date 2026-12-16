@@ -5,11 +5,29 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/sahil87/shll/internal/proc"
 )
+
+// shllPathInitLines is the eval-safe, idempotent POSIX shell snippet that
+// prepends <shll-home>/bin to PATH while keeping <xdg-data>/rk/shims ahead of
+// shll/bin whenever rk/shims is present in PATH (preserving rk doctor's tmux
+// guard shim invariant). Shared by `shll shell-init` and `shll setup shell`.
+var shllPathInitLines = []string{
+	`_shll_bin="${SHLL_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/shll}/bin"`,
+	`case ":${PATH}:" in *":${_shll_bin}:"*) ;; *) PATH="${_shll_bin}${PATH:+:${PATH}}" ;; esac`,
+	`_rk_shims="${XDG_DATA_HOME:-$HOME/.local/share}/rk/shims"`,
+	`case ":${PATH}:" in ":${_rk_shims}:"*) ;; *":${_rk_shims}:"*) _p=":${PATH}:"; _pre="${_p%%:${_rk_shims}:*}"; _post="${_p#*:${_rk_shims}:}"; _pre="${_pre#:}"; _post="${_post%:}"; _rest="${_pre}${_pre:+${_post:+:}}${_post}"; PATH="${_rk_shims}${_rest:+:${_rest}}"; unset _p _pre _post _rest ;; esac`,
+	`export PATH`,
+	`unset _shll_bin _rk_shims`,
+}
+
+func shllPathInitBlock() string {
+	return strings.Join(shllPathInitLines, "\n") + "\n"
+}
 
 // supportedShells lists the shells `shll shell-init` accepts. Matches hop's
 // supported set (Constitution: graceful degradation; spec: zsh and bash only).
@@ -74,6 +92,12 @@ func isSupportedShell(shell string) bool {
 func runShellInit(ctx context.Context, shell string, stdout, stderr io.Writer) error {
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if _, werr := fmt.Fprintln(stdout, toolComment(shllSelf.Name)); werr != nil {
+		return fmt.Errorf("shll shell-init: write: %w", werr)
+	}
+	if _, werr := io.WriteString(stdout, shllPathInitBlock()); werr != nil {
+		return fmt.Errorf("shll shell-init: write: %w", werr)
 	}
 	anyFailed := false
 	for _, tool := range Roster {

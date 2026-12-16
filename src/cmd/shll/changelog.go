@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/sahil87/shll/internal/changelog"
+	"github.com/sahil87/shll/internal/releases"
 	"github.com/sahil87/shll/internal/versions"
 )
 
@@ -97,22 +98,8 @@ func runChangelog(ctx context.Context, stdout, stderr io.Writer, args []string) 
 		specs = defaultChangelogSpecs()
 	}
 
-	// The no-range forms (bare sweep, or a `tool`-only spec) need brew to anchor
-	// the installed→latest range, so brew must be present. Explicit `tool@old..new`
-	// specs never consult brew, so a run made up ENTIRELY of explicit ranges skips
-	// the precondition (mirroring how `shll install`/`update` gate on brew only
-	// when they will actually read it).
-	if specsNeedBrew(specs) && !hasBrew(ctx) {
-		fmt.Fprintln(stderr, brewMissingHint)
-		return errSilent
-	}
-
-	// Resolve every spec CONCURRENTLY (mirroring FetchAll / probeRoster): each
-	// explicit spec fetches its range once; each no-range spec probes brew for the
-	// installed anchor then fetches the repo's releases ONCE (LatestTag) and filters
-	// locally — never a second FetchAll round-trip. Results stay in spec order
-	// (roster order, shll first) by indexing.
-	resolved := resolveChangelog(ctx, specs, bare)
+	home, _ := releases.ManagedHome()
+	resolved := resolveChangelog(ctx, home, specs, bare)
 
 	// Named-but-not-installed is an error only for no-range forms; collect all such
 	// names (in spec/roster order) and report them at once before rendering.
@@ -176,18 +163,6 @@ func defaultChangelogSpecs() []changelogSpec {
 		specs = append(specs, changelogSpec{name: t.Name, rosterIx: i})
 	}
 	return specs
-}
-
-// specsNeedBrew reports whether any spec is a no-range form (which anchors its
-// range on the brew-installed version). A run of only explicit `tool@old..new`
-// specs needs no brew.
-func specsNeedBrew(specs []changelogSpec) bool {
-	for _, s := range specs {
-		if !s.explicit {
-			return true
-		}
-	}
-	return false
 }
 
 // parseChangelogSpecs parses the positional args into changelogSpecs, validating
@@ -304,34 +279,29 @@ type resolvedChangelog struct {
 // returned list LOCALLY into (installed, latest], never a second network fetch.
 // bare reports the implicit whole-roster sweep (uninstalled tools skip silently
 // rather than erroring).
-func resolveChangelog(ctx context.Context, specs []changelogSpec, bare bool) []resolvedChangelog {
+func resolveChangelog(ctx context.Context, home string, specs []changelogSpec, bare bool) []resolvedChangelog {
 	out := make([]resolvedChangelog, len(specs))
 	var wg sync.WaitGroup
 	for i, s := range specs {
 		wg.Add(1)
 		go func(i int, s changelogSpec) {
 			defer wg.Done()
-			out[i] = resolveOneSpec(ctx, s, bare)
+			out[i] = resolveOneSpec(ctx, home, s, bare)
 		}(i, s)
 	}
 	wg.Wait()
 	return out
 }
 
-// resolveOneSpec resolves a single spec (see resolveChangelog). It is the unit of
-// the concurrent fan-out and makes at most one brew read + one GitHub fetch.
-func resolveOneSpec(ctx context.Context, s changelogSpec, bare bool) resolvedChangelog {
+func resolveOneSpec(ctx context.Context, home string, s changelogSpec, bare bool) resolvedChangelog {
 	repo := repoForSpec(s)
 	if s.explicit {
-		// Explicit range: never consults brew; normalize the displayed bounds to a
-		// single (v-stripped) form so a `tu@v0.6.2..v0.6.4` spec renders identically
-		// to the unprefixed form and never echoes the user's raw `v` prefix.
 		old, new := changelog.NormalizeVer(s.old), changelog.NormalizeVer(s.new)
 		return resolvedChangelog{name: s.name, result: changelog.FetchRange(ctx, changelog.RangeReq{Tool: s.name, Repo: repo, Old: old, New: new})}
 	}
 
 	// No-range: installed → latest.
-	installed := installedVersionForSpec(ctx, s)
+	installed := installedVersionForSpec(ctx, home, s)
 	if installed == "" {
 		// Not installed. Bare sweep → skip silently (graceful degradation);
 		// explicitly named → error.
@@ -391,11 +361,12 @@ func repoForSpec(s changelogSpec) string {
 // delegated Probe spec (`rk desktop status`) for a non-brew one (never a brew
 // read on a formula-less entry). "" means not installed (or the probe could not
 // report it).
-func installedVersionForSpec(ctx context.Context, s changelogSpec) string {
+func installedVersionForSpec(ctx context.Context, home string, s changelogSpec) string {
 	if s.self {
-		return installedVersion(ctx, shllFormula)
+		_, v := probeInstalledVersionAny(ctx, home, shllSelf)
+		return v
 	}
-	_, v := probeToolInstalledVersion(ctx, Roster[s.rosterIx])
+	_, v := probeInstalledVersionAny(ctx, home, Roster[s.rosterIx])
 	return v
 }
 

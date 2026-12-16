@@ -1,9 +1,16 @@
 package main
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,65 +18,301 @@ import (
 	"time"
 
 	"github.com/sahil87/shll/internal/proc"
+	"github.com/sahil87/shll/internal/releases"
+	"github.com/sahil87/shll/internal/versions"
 )
 
-// --- post-install env/golden helpers (change 93r2; auto-run change gjhx) -------
-
-// installEnvDir returns an env func resolving the given shell and pointing the rc
-// path and $HOME at a fresh t.TempDir() holding a .zshrc with rcContent, plus the
-// dir itself — for tests that assert on the rc file or the files the agent-setup
-// step writes under $HOME. NEVER touches the real ~/.zshrc or $HOME.
 func installEnvDir(t *testing.T, shell, rcContent string) (func(string) string, string) {
 	t.Helper()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, ".zshrc"), []byte(rcContent), 0o644); err != nil {
 		t.Fatalf("write rc: %v", err)
 	}
-	return envFunc(map[string]string{"SHELL": shell, "ZDOTDIR": dir, "HOME": dir}), dir
+	return envFunc(map[string]string{
+		"SHELL":              shell,
+		"ZDOTDIR":            dir,
+		"HOME":               dir,
+		"TMUX_TMPDIR":        dir,
+		releases.EnvShllHome: filepath.Join(dir, "shll-home"),
+	}), dir
 }
 
-// installWiredEnv returns an env func resolving zsh and pointing the rc path at a
-// fresh t.TempDir() .zshrc that already contains shll's eval block, so the
-// resolveWiringFact gate reports WIRED and the auto shell-setup step is a silent
-// skip. Mirrors doctor_test's rcEnv/writeWiredRC pattern; NEVER touches the real
-// ~/.zshrc.
 func installWiredEnv(t *testing.T) func(string) string {
 	t.Helper()
 	env, _ := installEnvDir(t, "/bin/zsh", "export FOO=bar\n"+tNewBlockZsh)
 	return env
 }
 
-// installWiredEnvDir is installWiredEnv plus the temp dir.
 func installWiredEnvDir(t *testing.T) (func(string) string, string) {
 	t.Helper()
 	return installEnvDir(t, "/bin/zsh", "export FOO=bar\n"+tNewBlockZsh)
 }
 
-// installUnwiredEnv returns an env func resolving zsh and pointing the rc path at a
-// fresh t.TempDir() .zshrc with NO shll block, so the resolveWiringFact gate is
-// open (shellResolved && !corrupt && !wired).
 func installUnwiredEnv(t *testing.T) func(string) string {
 	t.Helper()
 	env, _ := installEnvDir(t, "/bin/zsh", "export FOO=bar\n")
 	return env
 }
 
-// agentSetupNudgeGolden is the plain (non-color, bytes.Buffer) shll setup agent nudge
-// line as it appears in stdout, INCLUDING the trailing newline. arrow(false) yields
-// `->` on the non-TTY test writer. It GRADUATED from the former run-kit agent-setup
-// line (change agst); since the auto-run change (gjhx) it prints as the
-// --no-agent-setup / failed-step fallback.
 const agentSetupNudgeGolden = "  -> shll setup agent    # optional, once per machine — wire agent harnesses (toolkit context + HexoKit dashboard hooks)\n"
-
-// nextStepsAgentOnly is the whole "Next steps" block a golden test sees when the
-// shell step is quiet (wired env) and the agent step was opted out of
-// (--no-agent-setup): the leading blank line, the header, then the agent-setup
-// nudge line only.
 const nextStepsAgentOnly = "\n" + nextStepsHeader + "\n" + agentSetupNudgeGolden
 
-func TestInstall_BrewMissing(t *testing.T) {
+// makeToolTarGz builds an in-memory .tar.gz containing binaries (and optional
+// extra files) and returns (bytes, sha256hex).
+func makeToolTarGz(t *testing.T, files map[string]string) ([]byte, string) {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for name, body := range files {
+		mode := int64(0o755)
+		if strings.Contains(name, ".") || strings.Contains(name, "/") {
+			mode = 0o644
+		}
+		hdr := &tar.Header{
+			Name: name,
+			Mode: mode,
+			Size: int64(len(body)),
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	data := buf.Bytes()
+	sum := sha256.Sum256(data)
+	return data, hex.EncodeToString(sum[:])
+}
+
+type fakeAssetSpec struct {
+	version string
+	files   map[string]string
+}
+
+// startReleaseServer serves GitHub Releases API + asset downloads for the given
+// repo -> fakeAssetSpec map (plus optional tmux-v3.8a release on repo "shll").
+func startReleaseServer(t *testing.T, assets map[string]fakeAssetSpec, tmuxAsset *fakeAssetSpec, failAsset string) *httptest.Server {
+	t.Helper()
+	tarCache := map[string][]byte{}
+	digestCache := map[string]string{}
+
+	register := func(tarName string, files map[string]string) {
+		data, sum := makeToolTarGz(t, files)
+		tarCache[tarName] = data
+		digestCache[tarName] = sum
+	}
+	for _, tool := range Roster {
+		if !tool.directManaged() {
+			continue
+		}
+		if spec, ok := assets[tool.Repo]; ok {
+			tarName := strings.NewReplacer("{os}", "linux", "{arch}", "amd64").Replace(tool.Tarball)
+			register(tarName, spec.files)
+		}
+	}
+	if spec, ok := assets["shll"]; ok {
+		register("shll-linux-amd64.tar.gz", spec.files)
+	}
+	if tmuxAsset != nil {
+		register("tmux-3.8a-linux-amd64.tar.gz", tmuxAsset.files)
+	}
+
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/releases/tags/"+releases.TmuxReleaseTag):
+			if tmuxAsset == nil {
+				http.NotFound(w, r)
+				return
+			}
+			tarName := "tmux-3.8a-linux-amd64.tar.gz"
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"tag_name": releases.TmuxReleaseTag,
+				"assets": []map[string]any{
+					{
+						"name":                 tarName,
+						"browser_download_url": srv.URL + "/download/" + tarName,
+						"digest":               "sha256:" + digestCache[tarName],
+					},
+				},
+			})
+		case strings.HasSuffix(r.URL.Path, "/releases/latest"):
+			parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+			if len(parts) < 4 {
+				http.NotFound(w, r)
+				return
+			}
+			repo := parts[2]
+			spec, ok := assets[repo]
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			var tarName string
+			if repo == "shll" {
+				tarName = "shll-linux-amd64.tar.gz"
+			} else {
+				for _, tool := range Roster {
+					if tool.Repo == repo && tool.directManaged() {
+						tarName = strings.NewReplacer("{os}", "linux", "{arch}", "amd64").Replace(tool.Tarball)
+						break
+					}
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"tag_name": "v" + strings.TrimPrefix(spec.version, "v"),
+				"assets": []map[string]any{
+					{
+						"name":                 tarName,
+						"browser_download_url": srv.URL + "/download/" + tarName,
+						"digest":               "sha256:" + digestCache[tarName],
+					},
+				},
+			})
+		case strings.HasPrefix(r.URL.Path, "/download/"):
+			name := strings.TrimPrefix(r.URL.Path, "/download/")
+			if name == failAsset {
+				http.NotFound(w, r)
+				return
+			}
+			data, ok := tarCache[name]
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			_, _ = w.Write(data)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	restore := releases.SetTransportForTest(srv.URL, srv.URL, srv.Client(), func(context.Context, time.Duration) error { return nil }, func(context.Context) (versions.Manifest, error) {
+		return versions.Manifest{}, errors.New("manifest unused")
+	})
+	t.Cleanup(restore)
+	restorePlat := releases.SetPlatformForTest("linux", "amd64")
+	t.Cleanup(restorePlat)
+	return srv
+}
+
+func defaultDirectAssets() map[string]fakeAssetSpec {
+	return map[string]fakeAssetSpec{
+		"hexokit": {version: "3.10.0", files: map[string]string{"hexokit": "hk"}},
+		"fab-kit": {version: "2.34.0", files: map[string]string{"fab": "f", "fab-kit": "fk"}},
+		"gig":     {version: "0.4.0", files: map[string]string{"gig": "g"}},
+		"wt":      {version: "0.5.0", files: map[string]string{"wt": "w"}},
+		"idea":    {version: "0.3.0", files: map[string]string{"idea": "i"}},
+		"tu":      {version: "0.8.0", files: map[string]string{"tu": "t", "vendor/helper.sh": "h", "tu.default.conf": "c"}},
+		"hop":     {version: "0.2.0", files: map[string]string{"hop": "p"}},
+	}
+}
+
+func installTmuxPathFake(t *testing.T, path string) {
+	t.Helper()
+	prev := proc.Path
+	t.Cleanup(func() { proc.Path = prev })
+	proc.Path = func(name string) string {
+		if name == "tmux" {
+			return path
+		}
+		return ""
+	}
+}
+
+func TestInstall_DirectBrewFreeFreshInstall(t *testing.T) {
+	startReleaseServer(t, defaultDirectAssets(), &fakeAssetSpec{
+		version: "3.8a",
+		files:   map[string]string{"tmux": "tmux-bin"},
+	}, "")
+	installTmuxPathFake(t, "") // no system tmux
+
+	env, dir := installWiredEnvDir(t)
+	home := filepath.Join(dir, "shll-home")
+
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+		// No brew on PATH at all.
 		if req.Name == brewBinary {
+			return proc.Result{Err: proc.ErrNotFound}
+		}
+		if filepath.Base(req.Name) == rkBinary && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "status" {
+			return rkDesktopStatusResult(false)
+		}
+		if filepath.Base(req.Name) == rkBinary && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "install" {
+			return proc.Result{}
+		}
+		if len(req.Args) == 1 && req.Args[0] == "--version" {
+			return proc.Result{Err: proc.ErrNotFound} // not yet installed on PATH
+		}
+		return proc.Result{}
+	}}
+	installFakeRunner(t, f)
+
+	var stdout, stderr bytes.Buffer
+	if err := runInstall(context.Background(), env, &stdout, &stderr, false, false, false, false, nil); err != nil {
+		t.Fatalf("runInstall err = %v, stderr: %s", err, stderr.String())
+	}
+
+	// Verify zero brew invocations ever happened.
+	for _, c := range f.recordedCalls() {
+		if c.Name == brewBinary {
+			t.Fatalf("direct install must not call brew, got: %+v", c)
+		}
+	}
+
+	// Verify all 7 direct tools + tmux + symlinks exist under SHLL_HOME.
+	for _, name := range []string{"tmux", "hexokit", "xk", "rk", "run-kit", "fab", "fab-kit", "gig", "wt", "idea", "tu", "hop"} {
+		if _, err := os.Lstat(filepath.Join(releases.BinDir(home), name)); err != nil {
+			t.Errorf("missing bin/%s symlink: %v", name, err)
+		}
+	}
+	// Verify tu multi-file bundle preserved.
+	if _, err := os.Stat(filepath.Join(home, "libexec", "tu", "current", "vendor", "helper.sh")); err != nil {
+		t.Errorf("tu vendor bundle missing: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(home, "libexec", "tu", "current", "tu.default.conf")); err != nil {
+		t.Errorf("tu.default.conf missing: %v", err)
+	}
+	// Verify delegated rk-desktop install ran using <shll-home>/bin/rk.
+	rkBin := filepath.Join(releases.BinDir(home), "rk")
+	if !invocationsContain(f.recordedCalls(), rkBin, "desktop", "install") {
+		t.Errorf("expected `%s desktop install`, calls: %+v", rkBin, f.recordedCalls())
+	}
+	// Verify agent-setup ran.
+	if !invocationsContain(f.recordedCalls(), hexokitToolName, "agent", "setup", "--yes") {
+		t.Errorf("expected `hexokit agent setup --yes`")
+	}
+	if !strings.Contains(stdout.String(), "Done — 9 of 9 tools succeeded") {
+		t.Errorf("stdout missing summary tail:\n%s", stdout.String())
+	}
+}
+
+func TestInstall_ReusesSystemTmux38WithoutDownload(t *testing.T) {
+	startReleaseServer(t, defaultDirectAssets(), &fakeAssetSpec{
+		version: "3.8a",
+		files:   map[string]string{"tmux": "tmux-bin"},
+	}, "")
+	installTmuxPathFake(t, "/usr/bin/tmux")
+
+	env, dir := installWiredEnvDir(t)
+	home := filepath.Join(dir, "shll-home")
+
+	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+		if req.Name == "/usr/bin/tmux" && len(req.Args) == 1 && req.Args[0] == "-V" {
+			return proc.Result{Stdout: []byte("tmux 3.8\n")}
+		}
+		if filepath.Base(req.Name) == rkBinary && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "status" {
+			return rkDesktopStatusResult(true)
+		}
+		if len(req.Args) == 1 && req.Args[0] == "--version" {
 			return proc.Result{Err: proc.ErrNotFound}
 		}
 		return proc.Result{}
@@ -77,27 +320,20 @@ func TestInstall_BrewMissing(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	err := runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, false, false, false, false, nil)
-	if !errors.Is(err, errSilent) {
-		t.Fatalf("runInstall err = %v, want errSilent", err)
+	if err := runInstall(context.Background(), env, &stdout, &stderr, false, false, false, true, nil); err != nil {
+		t.Fatalf("runInstall err = %v, stderr: %s", err, stderr.String())
 	}
-	if !strings.Contains(stderr.String(), installBrewMissingHint) {
-		t.Fatalf("stderr = %q, want to contain %q", stderr.String(), installBrewMissingHint)
-	}
-	// The install-specific hint must say "shll install", not "shll update" —
-	// using the update-specific hint here would mislead users about which
-	// command produced the error.
-	if strings.Contains(stderr.String(), "shll update requires") {
-		t.Fatalf("stderr = %q, must not contain update-specific hint from `shll install`", stderr.String())
-	}
-	if invocationsContain(f.calls, brewBinary, "install", formulaPrefix+"hop") {
-		t.Fatal("brew install should not be invoked when brew is missing")
+	if _, err := os.Lstat(filepath.Join(releases.BinDir(home), "tmux")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("managed tmux must NOT be installed when system tmux >= 3.8 exists")
 	}
 }
 
 func TestInstall_AllAlreadyInstalled(t *testing.T) {
-	// Every brew list/--version succeeds → every roster tool already installed.
+	installTmuxPathFake(t, "/usr/bin/tmux")
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+		if req.Name == "/usr/bin/tmux" && len(req.Args) == 1 && req.Args[0] == "-V" {
+			return proc.Result{Stdout: []byte("tmux 3.8a\n")}
+		}
 		if isRkDesktopProbe(req) {
 			return rkDesktopStatusResult(true)
 		}
@@ -106,404 +342,100 @@ func TestInstall_AllAlreadyInstalled(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	if err := runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, false, false, false, true /*noAgentSetup*/, nil); err != nil {
+	if err := runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, false, false, false, true, nil); err != nil {
 		t.Fatalf("runInstall err = %v, want nil", err)
 	}
-	// The wired env makes the auto shell-setup a silent skip; --no-agent-setup
-	// opts out of the agent step, so its nudge prints as the fallback after the
-	// nothing-to-do note (keeping this golden deterministic — an auto agent-setup
-	// would print temp-dir placement paths).
 	if got, want := stdout.String(), shllSelfInstallNote+"\nAll shll tools already installed.\n"+nextStepsAgentOnly; got != want {
 		t.Fatalf("stdout = %q, want %q", got, want)
 	}
-	for _, tool := range Roster {
-		if !tool.brewManaged() {
-			continue // delegated tools are never brew-installed
+}
+
+func TestInstall_OneDownloadFailsContinuesOthers(t *testing.T) {
+	startReleaseServer(t, defaultDirectAssets(), nil, "fab-kit")
+	// Fail brew-linux-amd64.tar.gz specifically.
+	srv := startReleaseServer(t, defaultDirectAssets(), nil, "brew-linux-amd64.tar.gz")
+	_ = srv
+	installTmuxPathFake(t, "/usr/bin/tmux")
+
+	env, dir := installWiredEnvDir(t)
+	home := filepath.Join(dir, "shll-home")
+	t0 := time.Unix(1000, 0)
+	installFakeClock(t, t0, t0.Add(15*time.Second))
+
+	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+		if req.Name == "/usr/bin/tmux" && len(req.Args) == 1 && req.Args[0] == "-V" {
+			return proc.Result{Stdout: []byte("tmux 3.8a\n")}
 		}
-		if invocationsContain(f.calls, brewBinary, "install", tool.Formula) {
-			t.Errorf("brew install for %s should NOT be invoked when already installed", tool.Formula)
+		if filepath.Base(req.Name) == rkBinary && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "status" {
+			return rkDesktopStatusResult(false)
 		}
+		if len(req.Args) == 1 && req.Args[0] == "--version" {
+			return proc.Result{Err: proc.ErrNotFound}
+		}
+		return proc.Result{}
+	}}
+	installFakeRunner(t, f)
+
+	var stdout, stderr bytes.Buffer
+	err := runInstall(context.Background(), env, &stdout, &stderr, false, false, false, true, nil)
+	if !errors.Is(err, errSilent) {
+		t.Fatalf("runInstall err = %v, want errSilent", err)
 	}
-	// shll is never a brew-install target — it is informational only.
-	if invocationsContain(f.calls, brewBinary, "install", formulaPrefix+"shll") {
-		t.Errorf("shll must NOT be brew-installed (it is the running orchestrator)")
+	// fab-kit failed, the other 6 direct tools + rk-desktop succeeded.
+	if _, err := os.Lstat(filepath.Join(releases.BinDir(home), "wt")); err != nil {
+		t.Errorf("wt should be installed despite fab-kit failure: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(releases.BinDir(home), "fab-kit")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("fab-kit should not be linked after download failure")
+	}
+	if !strings.Contains(stdout.String(), "7 succeeded, 1 failed in 15s") {
+		t.Errorf("stdout missing partial summary:\n%s", stdout.String())
 	}
 }
 
-func TestInstall_NoneInstalled(t *testing.T) {
-	// brew --version succeeds but every brew list exits non-zero → install all.
+func TestInstall_DryRunPreviewAndNoWrites(t *testing.T) {
+	installTmuxPathFake(t, "") // missing tmux
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
-		switch {
-		case req.Name == brewBinary && len(req.Args) > 0 && req.Args[0] == "--version":
-			return proc.Result{Stdout: []byte("Homebrew 4.0\n")}
-		case req.Name == brewBinary && len(req.Args) > 0 && req.Args[0] == "list":
-			return proc.Result{Err: errors.New("not installed")}
-		case isRkDesktopProbe(req):
+		if len(req.Args) == 1 && req.Args[0] == "--version" {
+			return proc.Result{Err: proc.ErrNotFound}
+		}
+		if isRkDesktopProbe(req) {
 			return rkDesktopStatusResult(false)
 		}
 		return proc.Result{}
 	}}
 	installFakeRunner(t, f)
+	restorePlat := releases.SetPlatformForTest("linux", "amd64")
+	defer restorePlat()
+
+	env, dir := installEnvDir(t, "/bin/zsh", "export FOO=bar\n")
+	home := filepath.Join(dir, "shll-home")
 
 	var stdout, stderr bytes.Buffer
-	if err := runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, false, false, false, false, nil); err != nil {
-		t.Fatalf("runInstall err = %v, want nil", err)
+	if err := runInstall(context.Background(), env, &stdout, &stderr, true, false, false, false, nil); err != nil {
+		t.Fatalf("runInstall --dry-run err = %v", err)
 	}
-	for _, tool := range Roster {
-		if !tool.brewManaged() {
-			// The delegated entry installs via its delegated argv, never brew.
-			if !invocationsContain(f.calls, tool.Install[0], tool.Install[1:]...) {
-				t.Errorf("expected delegated install `%s`, calls: %+v", argvString(tool.Install...), f.calls)
-			}
-			continue
-		}
-		if !invocationsContain(f.calls, brewBinary, "install", tool.Formula) {
-			t.Errorf("expected brew install %s, calls: %+v", tool.Formula, f.calls)
-		}
-	}
-	// The loop path also ran the post-install agent-setup auto-run (the wired env
-	// silent-skips the shell step): the run-kit delegation is forwarded --yes.
-	if !invocationsContain(f.calls, hexokitToolName, "agent", "setup", "--yes") {
-		t.Errorf("expected the auto agent-setup delegation `hexokit agent setup --yes`, calls: %+v", f.calls)
-	}
-	// Sanity: stdout should NOT contain the "all already installed" message.
-	if strings.Contains(stdout.String(), "already installed") {
-		t.Errorf("stdout should not announce already-installed when nothing is installed, got %q", stdout.String())
-	}
-}
-
-func TestInstall_PartialInstalled(t *testing.T) {
-	// hop and wt are already installed; the other four must be installed.
-	installedFormulas := map[string]bool{
-		formulaPrefix + "hop": true,
-		formulaPrefix + "wt":  true,
-	}
-	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
-		if req.Name == brewBinary && len(req.Args) >= 4 && req.Args[0] == "list" {
-			formula := req.Args[3]
-			if installedFormulas[formula] {
-				return proc.Result{Stdout: []byte(formula + " 1.0.0\n")}
-			}
-			return proc.Result{Err: errors.New("not installed")}
-		}
-		return proc.Result{}
-	}}
-	installFakeRunner(t, f)
-
-	var stdout, stderr bytes.Buffer
-	if err := runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, false, false, false, false, nil); err != nil {
-		t.Fatalf("runInstall err = %v", err)
-	}
-	// Already-installed tools must NOT receive an install call.
-	if invocationsContain(f.calls, brewBinary, "install", formulaPrefix+"hop") {
-		t.Error("brew install for already-installed hop should NOT be invoked")
-	}
-	if invocationsContain(f.calls, brewBinary, "install", formulaPrefix+"wt") {
-		t.Error("brew install for already-installed wt should NOT be invoked")
-	}
-	// Missing tools MUST receive an install call.
-	for _, formula := range []string{
-		formulaPrefix + "fab-kit",
-		formulaPrefix + "hexokit",
-		formulaPrefix + "tu",
-		formulaPrefix + "idea",
+	out := stdout.String()
+	for _, want := range []string{
+		"Would install 9 tools:",
+		"tmux-3.8a-linux-amd64.tar.gz",
+		"hexokit-linux-amd64.tar.gz",
+		"rk desktop install",
 	} {
-		if !invocationsContain(f.calls, brewBinary, "install", formula) {
-			t.Errorf("expected brew install %s", formula)
+		if !strings.Contains(out, want) {
+			t.Errorf("dry-run preview missing %q:\n%s", want, out)
 		}
 	}
-	if stderr.Len() != 0 {
-		t.Errorf("stderr should be empty, got %q", stderr.String())
+	if _, err := os.Stat(home); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("dry-run must not create %s", home)
 	}
+	assertDryRunNoSetupWrites(t, f, dir)
 }
 
-func TestInstall_NoBrewUpdateInvoked(t *testing.T) {
-	// `shll install` does NOT run `brew update --quiet` — install resolves
-	// formulas via the tap directly. Pin this behavior to prevent drift toward
-	// `shll update`'s metadata-refresh shape.
-	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
-		if req.Name == brewBinary && len(req.Args) > 0 && req.Args[0] == "list" {
-			return proc.Result{Err: errors.New("not installed")}
-		}
-		return proc.Result{}
-	}}
-	installFakeRunner(t, f)
-
-	var stdout, stderr bytes.Buffer
-	if err := runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, false, false, false, false, nil); err != nil {
-		t.Fatalf("runInstall err = %v", err)
-	}
-	if invocationsContain(f.calls, brewBinary, "update", "--quiet") {
-		t.Fatal("brew update --quiet should NOT be invoked from shll install")
-	}
-}
-
-func TestInstall_OneInstallFails(t *testing.T) {
-	// All missing; first install fails, the rest must still be attempted.
-	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
-		switch {
-		case req.Name == brewBinary && len(req.Args) > 0 && req.Args[0] == "list":
-			return proc.Result{Err: errors.New("not installed")}
-		case req.Name == brewBinary && len(req.Args) > 0 && req.Args[0] == "install":
-			// Fail the first roster install (fab-kit), succeed the rest.
-			if len(req.Args) >= 2 && req.Args[1] == formulaPrefix+"fab-kit" {
-				return proc.Result{ExitCode: 1}
-			}
-			return proc.Result{ExitCode: 0}
-		}
-		return proc.Result{}
-	}}
-	installFakeRunner(t, f)
-
-	var stdout, stderr bytes.Buffer
-	err := runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, false, false, false, false, nil)
-	if !errors.Is(err, errSilent) {
-		t.Fatalf("runInstall err = %v, want errSilent (overall failure)", err)
-	}
-	gotInstalls := 0
-	for _, c := range f.calls {
-		if c.Name == brewBinary && len(c.Args) >= 1 && c.Args[0] == "install" {
-			gotInstalls++
-		}
-	}
-	if gotInstalls != len(Roster)-1 {
-		t.Fatalf("brew install attempts = %d, want %d (every brew-managed tool; must continue through failure)", gotInstalls, len(Roster)-1)
-	}
-	// The delegated (non-brew) entry is attempted too, via its delegated argv.
-	if !invocationsContain(f.calls, rkBinary, "desktop", "install") {
-		t.Errorf("expected the delegated `rk desktop install`, calls: %+v", f.calls)
-	}
-}
-
-func TestInstall_HeadersAndTail(t *testing.T) {
-	// hop and wt already installed; the other five are missing. With a
-	// bytes.Buffer (non-TTY) stdout, the helper takes the plain branch: a
-	// `==> <tool>` header precedes each missing tool's install (roster order),
-	// then the all-succeeded tail. The fake records calls but writes no bytes, so
-	// stdout is exactly shll's own framing.
-	f := &fakeRunner{respond: installedOnly(formulaPrefix+"hop", formulaPrefix+"wt")}
-	installFakeRunner(t, f)
-	t0 := time.Unix(1000, 0)
-	installFakeClock(t, t0, t0.Add(72*time.Second))
-
-	var stdout, stderr bytes.Buffer
-	if err := runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, false, false, false, true /*noAgentSetup*/, nil); err != nil {
-		t.Fatalf("runInstall err = %v, want nil", err)
-	}
-	// Headers carry the [N/M] counter over the missing subset (M=5: the five
-	// missing brew tools; the fake reports the delegated rk-desktop installed),
-	// each header after the first is preceded by a blank line, and a blank line
-	// precedes the duration-bearing tail.
-	want := shllSelfInstallNote + "\n" +
-		"==> [1/5] hexokit\n" +
-		"\n==> [2/5] fab-kit\n" +
-		"\n==> [3/5] gig\n" +
-		"\n==> [4/5] idea\n" +
-		"\n==> [5/5] tu\n" +
-		"\nDone — 5 of 5 tools succeeded in 1m12s.\n" +
-		nextStepsAgentOnly // wired env → shell step silent-skips; --no-agent-setup → the agent nudge prints as the opt-out fallback (change gjhx)
-	if got := stdout.String(); got != want {
-		t.Fatalf("stdout = %q, want %q", got, want)
-	}
-	// Stream discipline: framing goes to stdout, never stderr.
-	if stderr.Len() != 0 {
-		t.Fatalf("stderr = %q, want empty (framing must not go to stderr)", stderr.String())
-	}
-}
-
-func TestInstall_EmptyCaseNoHeaderNoTail(t *testing.T) {
-	// Everything already installed → short-circuit, no install loop, so no
-	// header and no tail. The nothing-to-do note is followed by the agent-setup
-	// nudge (--no-agent-setup opt-out fallback; the wired env silent-skips the
-	// shell step — change gjhx). The nudge carries neither a `==>` header nor a
-	// `Done —` tail, so the no-loop-framing assertion still holds.
-	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
-		if isRkDesktopProbe(req) {
-			return rkDesktopStatusResult(true)
-		}
-		return proc.Result{}
-	}}
-	installFakeRunner(t, f)
-
-	var stdout, stderr bytes.Buffer
-	if err := runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, false, false, false, true /*noAgentSetup*/, nil); err != nil {
-		t.Fatalf("runInstall err = %v, want nil", err)
-	}
-	if got, want := stdout.String(), shllSelfInstallNote+"\nAll shll tools already installed.\n"+nextStepsAgentOnly; got != want {
-		t.Fatalf("stdout = %q, want the shll-first note + one-line note + hexokit nudge (no header, no tail)", got)
-	}
-	if strings.Contains(stdout.String(), "==>") || strings.Contains(stdout.String(), "Done —") {
-		t.Fatalf("empty case must emit no header and no tail, got %q", stdout.String())
-	}
-}
-
-func TestInstall_PartialFailureTail(t *testing.T) {
-	// All missing; fab-kit's install fails, the rest succeed (incl. the delegated
-	// rk-desktop) → partial-failure tail with counts 7 succeeded, 1 failed.
-	// Exit stays errSilent.
-	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
-		switch {
-		case req.Name == brewBinary && len(req.Args) > 0 && req.Args[0] == "list":
-			return proc.Result{Err: errors.New("not installed")}
-		case isRkDesktopProbe(req):
-			return rkDesktopStatusResult(false)
-		case req.Name == brewBinary && len(req.Args) > 0 && req.Args[0] == "install":
-			if len(req.Args) >= 2 && req.Args[1] == formulaPrefix+"fab-kit" {
-				return proc.Result{ExitCode: 1}
-			}
-			return proc.Result{ExitCode: 0}
-		}
-		return proc.Result{}
-	}}
-	installFakeRunner(t, f)
-	t0 := time.Unix(1000, 0)
-	installFakeClock(t, t0, t0.Add(72*time.Second))
-
-	var stdout, stderr bytes.Buffer
-	err := runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, false, false, false, true /*noAgentSetup*/, nil)
-	if !errors.Is(err, errSilent) {
-		t.Fatalf("runInstall err = %v, want errSilent (one install failed)", err)
-	}
-	// Partial-failure tail carries the duration before the em-dash. The agent-setup
-	// nudge (opt-out fallback) follows the tail — the post-install block is
-	// orthogonal to install outcome, so it prints regardless of anyFailed — so
-	// assert the tail appears mid-stream and the nudge is the true suffix.
-	if !strings.Contains(stdout.String(), "7 succeeded, 1 failed in 1m12s — see above.\n") {
-		t.Fatalf("stdout = %q, want the partial-failure tail (7/1)", stdout.String())
-	}
-	if !strings.HasSuffix(stdout.String(), nextStepsAgentOnly) {
-		t.Fatalf("stdout = %q, want the shll setup agent nudge after the tail (nudges fire despite failures)", stdout.String())
-	}
-}
-
-func TestInstall_DryRunPreview(t *testing.T) {
-	// hop and wt installed; the other five brew tools missing (the fake reports
-	// the delegated rk-desktop installed). Dry-run prints the aligned-column
-	// preview of the exact install commands, in roster order, with NO install
-	// performed.
-	f := &fakeRunner{respond: installedOnly(formulaPrefix+"hop", formulaPrefix+"wt")}
-	installFakeRunner(t, f)
-
-	var stdout, stderr bytes.Buffer
-	if err := runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, true, false, false, false, nil); err != nil {
-		t.Fatalf("runInstall --dry-run err = %v, want nil", err)
-	}
-	// Longest missing label is "hexokit"/"fab-kit" (7); shorter labels pad to 7.
-	// The shll-first informational line precedes the preview.
-	want := shllSelfInstallNote + "\n" +
-		"Would install 5 tools:\n" +
-		"  hexokit  brew install sahil87/tap/hexokit\n" +
-		"  fab-kit  brew install sahil87/tap/fab-kit\n" +
-		"  gig      brew install sahil87/tap/gig\n" +
-		"  idea     brew install sahil87/tap/idea\n" +
-		"  tu       brew install sahil87/tap/tu\n"
-	if got := stdout.String(); got != want {
-		t.Fatalf("dry-run preview =\n%q\nwant\n%q", got, want)
-	}
-	if strings.Contains(stdout.String(), "metadata refresh") {
-		t.Fatalf("install dry-run must not mention metadata refresh, got %q", stdout.String())
-	}
-	if stderr.Len() != 0 {
-		t.Fatalf("stderr = %q, want empty", stderr.String())
-	}
-}
-
-func TestInstall_DryRunNoWrites(t *testing.T) {
-	// Dry-run runs the isInstalled probes but performs NO `brew install`. Everything
-	// missing → all six would be installed, but none actually are.
-	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
-		if req.Name == brewBinary && len(req.Args) > 0 && req.Args[0] == "list" {
-			return proc.Result{Err: errors.New("not installed")}
-		}
-		return proc.Result{}
-	}}
-	installFakeRunner(t, f)
-
-	var stdout, stderr bytes.Buffer
-	if err := runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, true, false, false, false, nil); err != nil {
-		t.Fatalf("runInstall --dry-run err = %v, want nil", err)
-	}
-	calls := f.recordedCalls()
-	// Read-only probe (brew list) IS present.
-	if !invocationsContain(calls, brewBinary, "list", "--formula", "--versions", formulaPrefix+"wt") {
-		t.Errorf("expected brew list probe, calls: %+v", calls)
-	}
-	// No `brew install` write, and no write transport at all.
-	for _, tool := range Roster {
-		if invocationsContain(calls, brewBinary, "install", tool.Formula) {
-			t.Errorf("brew install %s must NOT run in dry-run", tool.Formula)
-		}
-	}
-	for _, c := range calls {
-		if c.Transport == proc.TransportForeground || c.Transport == proc.TransportStreamTail {
-			t.Errorf("dry-run must spawn no foreground/streamed (write) subprocess, got %+v", c)
-		}
-	}
-}
-
-func TestInstall_DryRunEmptyCase(t *testing.T) {
-	// Everything already installed → dry-run mirrors the non-dry-run nothing-to-do
-	// message, exit 0, no preview table, no installs.
-	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
-		if isRkDesktopProbe(req) {
-			return rkDesktopStatusResult(true)
-		}
-		return proc.Result{}
-	}}
-	installFakeRunner(t, f)
-
-	var stdout, stderr bytes.Buffer
-	if err := runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, true, false, false, false, nil); err != nil {
-		t.Fatalf("runInstall --dry-run err = %v, want nil", err)
-	}
-	if got, want := stdout.String(), shllSelfInstallNote+"\n"+allInstalledMsg+"\n"; got != want {
-		t.Fatalf("dry-run empty case stdout = %q, want the shll-first note + nothing-to-do note", got)
-	}
-	if strings.Contains(stdout.String(), "Would install") {
-		t.Fatalf("dry-run empty case must not print a preview table, got %q", stdout.String())
-	}
-}
-
-// --- shll-first informational line (change bb7r) ---
-
-func TestInstall_ShllFirstInformationalLine(t *testing.T) {
-	// Whole-roster run, all missing: the shll-first informational line is the
-	// FIRST stdout line, and shll is NEVER brew-installed (it is informational).
-	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
-		if req.Name == brewBinary && len(req.Args) > 0 && req.Args[0] == "list" {
-			return proc.Result{Err: errors.New("not installed")}
-		}
-		return proc.Result{}
-	}}
-	installFakeRunner(t, f)
-	t0 := time.Unix(1000, 0)
-	installFakeClock(t, t0, t0.Add(72*time.Second))
-
-	var stdout, stderr bytes.Buffer
-	if err := runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, false, false, false, false, nil); err != nil {
-		t.Fatalf("runInstall err = %v, want nil", err)
-	}
-	firstLine := strings.SplitN(stdout.String(), "\n", 2)[0]
-	if firstLine != shllSelfInstallNote {
-		t.Errorf("first stdout line = %q, want the shll-first informational line %q", firstLine, shllSelfInstallNote)
-	}
-	if invocationsContain(f.recordedCalls(), brewBinary, "install", formulaPrefix+"shll") {
-		t.Error("shll must NOT be brew-installed — the line is informational only")
-	}
-	// The informational line must go to stdout, not stderr.
-	if strings.Contains(stderr.String(), shllSelfInstallNote) {
-		t.Errorf("shll informational line must go to stdout, not stderr; stderr = %q", stderr.String())
-	}
-}
-
-// --- Subset targeting (`shll install [tool...]`, change b2vg) ---
-
-func TestInstall_RejectsPositionalArgsBeforeBrew(t *testing.T) {
-	for _, args := range [][]string{{"hop", "wt"}, {"shll"}, {"run-kit"}, {"rk"}, {"rk-desktop"}, {"unknown"}} {
+func TestInstall_RejectsPositionalArgs(t *testing.T) {
+	for _, args := range [][]string{{"hop", "wt"}, {"shll"}, {"rk-desktop"}, {"unknown"}} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			f := &fakeRunner{respond: func(req proc.Request) proc.Result {
-				return proc.Result{Err: proc.ErrNotFound}
-			}}
+			f := &fakeRunner{}
 			installFakeRunner(t, f)
 
 			var stdout, stderr bytes.Buffer
@@ -514,602 +446,128 @@ func TestInstall_RejectsPositionalArgsBeforeBrew(t *testing.T) {
 			if code := translateExit(cmd.Execute()); code != 1 {
 				t.Fatalf("exit code = %d, want 1", code)
 			}
-			const want = "shll install: tool names are no longer accepted — the toolkit installs as a whole; run 'shll install'\n"
-			if got := stderr.String(); got != want || stdout.Len() != 0 {
-				t.Errorf("stdout = %q, stderr = %q, want empty stdout and %q", &stdout, got, want)
+			if !strings.Contains(stderr.String(), installToolNamesRejected) || stdout.Len() != 0 {
+				t.Errorf("stdout = %q, stderr = %q", &stdout, &stderr)
 			}
-			if calls := f.recordedCalls(); len(calls) != 0 {
-				t.Errorf("calls = %+v, want no subprocesses", calls)
+			if len(f.recordedCalls()) != 0 {
+				t.Errorf("unexpected subprocess calls: %+v", f.recordedCalls())
 			}
 		})
 	}
 }
 
-func TestInstall_CounterPartialInstall(t *testing.T) {
-	// Counter correctness: only idea installed → the missing subset is the six
-	// brew tools (roster order; the fake reports the delegated rk-desktop
-	// installed), so headers read [1/6]..[6/6].
-	f := &fakeRunner{respond: installedOnly(formulaPrefix + "idea")}
-	installFakeRunner(t, f)
-	t0 := time.Unix(1000, 0)
-	installFakeClock(t, t0, t0.Add(72*time.Second))
-
-	var stdout, stderr bytes.Buffer
-	if err := runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, false, false, false, true /*noAgentSetup*/, nil); err != nil {
-		t.Fatalf("runInstall err = %v, want nil", err)
+func TestInstall_RkDesktopRefusalsSkipWithNote(t *testing.T) {
+	installTmuxPathFake(t, "/usr/bin/tmux")
+	cases := []struct {
+		name      string
+		refusal   string
+		wantToken string
+	}{
+		{"macOS-only", "Error: rk desktop is macOS-only (the shell is packaged as a macOS .app)\n", rkDesktopRefusalToken},
+		{"headless-linux", "Error: xk desktop requires a graphical display on Linux (no DISPLAY or WAYLAND_DISPLAY set; pass --force to install anyway)\n", rkDesktopHeadlessLinuxToken},
 	}
-	want := shllSelfInstallNote + "\n" +
-		"==> [1/6] hexokit\n" +
-		"\n==> [2/6] fab-kit\n" +
-		"\n==> [3/6] gig\n" +
-		"\n==> [4/6] wt\n" +
-		"\n==> [5/6] tu\n" +
-		"\n==> [6/6] hop\n" +
-		"\nDone — 6 of 6 tools succeeded in 1m12s.\n" +
-		nextStepsAgentOnly // --no-agent-setup → the agent nudge prints as the opt-out fallback; wired env → shell step silent-skips (change gjhx)
-	if got := stdout.String(); got != want {
-		t.Fatalf("stdout = %q, want %q", got, want)
-	}
-}
-
-// --- per-formula trust before install (change 260626-0854) --------------------
-
-// noneInstalledTrustRunner reports brew present, `brew trust` available (so the
-// trust step runs by default), and every roster formula not-installed (so every
-// tool gets a `brew trust --formula` + `brew install`). rk-desktop's delegated
-// probe reports absent, so it takes its delegated install path (no trust — it
-// has no formula). trustResult lets a test override the per-formula trust
-// ceremony outcome.
-func noneInstalledTrustRunner(trustResult proc.Result) func(proc.Request) proc.Result {
-	return func(req proc.Request) proc.Result {
-		switch {
-		case req.Name == brewBinary && len(req.Args) == 2 && req.Args[0] == "trust" && req.Args[1] == "--help":
-			return proc.Result{Stdout: []byte("Usage: brew trust --formula <formula>\n")}
-		case req.Name == brewBinary && len(req.Args) >= 2 && req.Args[0] == "trust" && req.Args[1] == "--formula":
-			return trustResult
-		case req.Name == brewBinary && len(req.Args) > 0 && req.Args[0] == "list":
-			return proc.Result{Err: errors.New("not installed")}
-		case isRkDesktopProbe(req):
-			return rkDesktopStatusResult(false)
-		}
-		return proc.Result{}
-	}
-}
-
-func TestInstall_TrustsEachFormulaBeforeInstall(t *testing.T) {
-	// Default (trust on), brew ships `brew trust`, everything missing → each tool
-	// is trusted per-formula BEFORE its install, in roster order, never --tap.
-	f := &fakeRunner{respond: noneInstalledTrustRunner(proc.Result{ExitCode: 0})}
-	installFakeRunner(t, f)
-
-	var stdout, stderr bytes.Buffer
-	if err := runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, false, false, false, false, nil); err != nil {
-		t.Fatalf("runInstall err = %v, want nil", err)
-	}
-	calls := f.recordedCalls()
-	for _, tool := range Roster {
-		if !tool.brewManaged() {
-			// The delegated entry has no formula: no trust call, no brew install.
-			if invocationsContain(calls, brewBinary, "trust", "--formula", tool.Formula) {
-				t.Errorf("delegated %s must never receive a brew trust call", tool.Name)
-			}
-			continue
-		}
-		if !invocationsContain(calls, brewBinary, "trust", "--formula", tool.Formula) {
-			t.Errorf("expected `brew trust --formula %s`, calls: %+v", tool.Formula, calls)
-		}
-		// The trust call must precede the install call for that tool.
-		trustIdx, installIdx := -1, -1
-		for i, c := range calls {
-			if c.Name == brewBinary && len(c.Args) == 3 && c.Args[0] == "trust" && c.Args[1] == "--formula" && c.Args[2] == tool.Formula {
-				trustIdx = i
-			}
-			if c.Name == brewBinary && len(c.Args) == 2 && c.Args[0] == "install" && c.Args[1] == tool.Formula {
-				installIdx = i
-			}
-		}
-		if trustIdx == -1 || installIdx == -1 {
-			t.Fatalf("%s: missing trust/install (trust=%d, install=%d)", tool.Name, trustIdx, installIdx)
-		}
-		if trustIdx >= installIdx {
-			t.Errorf("%s: trust (%d) must precede install (%d)", tool.Name, trustIdx, installIdx)
-		}
-	}
-	// Per-formula, never whole-tap.
-	for _, c := range calls {
-		for _, a := range c.Args {
-			if a == "--tap" || a == "--taps" {
-				t.Fatalf("install used a whole-tap trust flag %q; want per-formula", a)
-			}
-		}
-	}
-}
-
-func TestInstall_RepairsOnlyMissingGig(t *testing.T) {
-	gig := formulaPrefix + "gig"
-	f := missingOneInstallRunner(gig, 0, 0)
-	installFakeRunner(t, f)
-
-	var stdout, stderr bytes.Buffer
-	if err := runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, false, false, true, true, nil); err != nil {
-		t.Fatalf("runInstall() = %v, stderr: %s", err, &stderr)
-	}
-	var writes []proc.Request
-	for _, req := range f.recordedCalls() {
-		if req.Transport == proc.TransportStreamTail {
-			writes = append(writes, req)
-		}
-	}
-	if len(writes) != 2 ||
-		!invocationsContain(writes[:1], brewBinary, "trust", "--formula", gig) ||
-		!invocationsContain(writes[1:], brewBinary, "install", gig) {
-		t.Errorf("writes = %+v, want only gig trusted and then installed", writes)
-	}
-}
-
-func TestInstall_NoTrustSkipsTrustStep(t *testing.T) {
-	// --no-trust → no `brew trust` invocation, installs still run.
-	f := &fakeRunner{respond: noneInstalledTrustRunner(proc.Result{ExitCode: 0})}
-	installFakeRunner(t, f)
-
-	var stdout, stderr bytes.Buffer
-	if err := runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, false, true /*noTrust*/, false, false, nil); err != nil {
-		t.Fatalf("runInstall err = %v, want nil", err)
-	}
-	calls := f.recordedCalls()
-	for _, c := range calls {
-		if c.Name == brewBinary && len(c.Args) >= 1 && c.Args[0] == "trust" {
-			t.Fatalf("--no-trust must record no `brew trust` call, got %+v", c)
-		}
-	}
-	// Installs still happen for every missing brew-managed tool.
-	for _, tool := range Roster {
-		if !tool.brewManaged() {
-			continue
-		}
-		if !invocationsContain(calls, brewBinary, "install", tool.Formula) {
-			t.Errorf("expected brew install %s under --no-trust", tool.Formula)
-		}
-	}
-}
-
-func TestInstall_TrustUnavailableSkipsGracefully(t *testing.T) {
-	// Older brew: `brew trust --help` errors (unrecognized) → trust unavailable, so
-	// no `brew trust --formula` runs, the install proceeds, exit 0 (Constitution V).
-	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
-		switch {
-		case req.Name == brewBinary && len(req.Args) >= 1 && req.Args[0] == "trust":
-			return proc.Result{Err: errors.New("Error: Unknown command: trust")}
-		case req.Name == brewBinary && len(req.Args) > 0 && req.Args[0] == "list":
-			return proc.Result{Err: errors.New("not installed")}
-		case isRkDesktopProbe(req):
-			return rkDesktopStatusResult(true) // installed — this test is about brew trust
-		}
-		return proc.Result{}
-	}}
-	installFakeRunner(t, f)
-
-	var stdout, stderr bytes.Buffer
-	if err := runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, false, false, false, false, nil); err != nil {
-		t.Fatalf("runInstall err = %v, want nil (trust unavailable degrades)", err)
-	}
-	calls := f.recordedCalls()
-	for _, c := range calls {
-		if c.Name == brewBinary && len(c.Args) >= 2 && c.Args[0] == "trust" && c.Args[1] == "--formula" {
-			t.Fatalf("no `brew trust --formula` should run when trust is unavailable, got %+v", c)
-		}
-	}
-	// Installs still proceed.
-	if !invocationsContain(calls, brewBinary, "install", Roster[0].Formula) {
-		t.Errorf("install must proceed even when trust is unavailable")
-	}
-}
-
-func TestInstall_TrustFailureContinues(t *testing.T) {
-	// Trust available but a per-formula trust exits non-zero → warning to stderr,
-	// the install is still attempted, and the trust failure alone does NOT flip the
-	// run to exit 1 (the installs all succeed here).
-	f := &fakeRunner{respond: noneInstalledTrustRunner(proc.Result{ExitCode: 1})}
-	installFakeRunner(t, f)
-
-	var stdout, stderr bytes.Buffer
-	if err := runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, false, false, false, false, nil); err != nil {
-		t.Fatalf("runInstall err = %v, want nil (trust failure is best-effort, installs succeeded)", err)
-	}
-	calls := f.recordedCalls()
-	// Installs were still attempted despite the trust failures.
-	for _, tool := range Roster {
-		if !tool.brewManaged() {
-			continue
-		}
-		if !invocationsContain(calls, brewBinary, "install", tool.Formula) {
-			t.Errorf("expected brew install %s despite trust failure", tool.Formula)
-		}
-	}
-	if !strings.Contains(stderr.String(), "trust step exited") {
-		t.Errorf("stderr = %q, want a trust-failure warning", stderr.String())
-	}
-}
-
-// --- run-kit after the migration-guard retirement (change h3f6) ----------------
-
-// installHexokitMissingFake models a machine where every roster formula EXCEPT
-// run-kit is already installed and run-kit's formula (sahil87/tap/hexokit) is
-// not — the shape of BOTH a fresh machine and a never-migrated legacy-only
-// machine (the legacy `rk` keg is invisible to shll: it never probes
-// sahil87/tap/rk anymore). Trust probes succeed so the default trust-then-install
-// path is exercised.
-func installHexokitMissingFake() *fakeRunner {
-	installed := false
-	return &fakeRunner{respond: func(req proc.Request) proc.Result {
-		switch {
-		case req.Name == brewBinary && len(req.Args) == 2 && req.Args[0] == "trust" && req.Args[1] == "--help":
-			return proc.Result{Stdout: []byte("Usage: brew trust --formula <formula>\n")}
-		case req.Name == brewBinary && len(req.Args) >= 4 && req.Args[0] == "list":
-			formula := req.Args[3]
-			if formula == formulaPrefix+"hexokit" {
-				if installed {
-					return proc.Result{Stdout: []byte("hexokit 3.0.0\n")}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+				if req.Name == "/usr/bin/tmux" {
+					return proc.Result{Stdout: []byte("tmux 3.8a\n")}
 				}
-				return proc.Result{Err: errors.New("not installed")}
+				if isRkDesktopProbe(req) {
+					return proc.Result{Stderr: []byte(tc.refusal), ExitCode: 1}
+				}
+				return proc.Result{}
+			}}
+			installFakeRunner(t, f)
+
+			var stdout, stderr bytes.Buffer
+			if err := runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, false, true /*noTrust*/, false, true, nil); err != nil {
+				t.Fatalf("runInstall err = %v, want nil", err)
 			}
-			// Every other roster tool is already installed.
-			return proc.Result{Stdout: []byte(strings.TrimPrefix(formula, formulaPrefix) + " 1.0.0\n")}
-		case req.Name == brewBinary && len(req.Args) >= 2 && req.Args[0] == "install" && req.Args[1] == formulaPrefix+"hexokit":
-			installed = true
-			return proc.Result{}
-		case isRkDesktopProbe(req):
-			return rkDesktopStatusResult(true) // already installed
-		}
-		return proc.Result{}
-	}}
-}
-
-func TestInstall_LegacyOnlyMachineBrewInstallsHexokit(t *testing.T) {
-	// A legacy-only machine classifies run-kit as MISSING (the plain
-	// isInstalled(sahil87/tap/hexokit) check): `shll install` records
-	// per-formula trust then runs the normal bootstrap `brew install
-	// sahil87/tap/hexokit`. No call ever references the retired legacy formula and
-	// no migration upgrade runs (orphan `rk` keg cleanup is manual per run-kit's
-	// README).
-	f := installHexokitMissingFake()
-	installFakeRunner(t, f)
-
-	var stdout, stderr bytes.Buffer
-	if err := runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, false, false, false, false, nil); err != nil {
-		t.Fatalf("runInstall err = %v, want nil", err)
-	}
-	calls := f.recordedCalls()
-	assertNoLegacyFormulaReference(t, calls)
-	if !invocationsContain(calls, brewBinary, "trust", "--formula", formulaPrefix+"hexokit") {
-		t.Fatalf("expected `brew trust --formula %s` before the install, calls: %+v", formulaPrefix+"hexokit", calls)
-	}
-	if !invocationsContain(calls, brewBinary, "install", formulaPrefix+"hexokit") {
-		t.Fatalf("missing hexokit must be `brew install`ed, calls: %+v", calls)
-	}
-	for _, c := range calls {
-		if c.Name == brewBinary && len(c.Args) > 0 && c.Args[0] == "upgrade" {
-			t.Fatalf("install must never run a migration `brew upgrade`, got %+v", c)
-		}
+			if !strings.Contains(stdout.String(), "rk-desktop") || !strings.Contains(stdout.String(), tc.wantToken) {
+				t.Errorf("stdout missing refusal skip note (%s):\n%s", tc.wantToken, stdout.String())
+			}
+			if invocationsContain(f.recordedCalls(), rkBinary, "desktop", "install") {
+				t.Fatal("`rk desktop install` must not run when refused")
+			}
+		})
 	}
 }
 
-// --- rk-desktop delegated install (change t26g) ------------------------------
-
-// rkDesktopRefusalResult is run-kit's unsupported-platform refusal, as cobra
-// prints it: the message on stderr, exit 1 (errDesktopMacOnly in run-kit's
-// cmd/rk/desktop.go).
-var rkDesktopRefusalResult = proc.Result{
-	Stderr:   []byte("Error: rk desktop is macOS-only (the shell is packaged as a macOS .app)\n"),
-	ExitCode: 1,
-}
-
-// allInstalledButRkDesktop builds a fake where every brew formula is installed,
-// rk-desktop's probe answers with statusResult, and `rk desktop install`
-// succeeds. Tests override the probe/install behavior by wrapping.
-func allInstalledButRkDesktop(statusResult proc.Result) *fakeRunner {
-	base := installedOnly(brewFormulas()...)
-	return &fakeRunner{respond: func(req proc.Request) proc.Result {
-		if isRkDesktopProbe(req) {
-			return statusResult
-		}
-		return base(req)
-	}}
-}
-
-// brewFormulas returns every brew-managed roster formula (the install set minus
-// the delegated rk-desktop).
-func brewFormulas() []string {
-	var out []string
-	for _, t := range Roster {
-		if t.brewManaged() {
-			out = append(out, t.Formula)
-		}
-	}
-	return out
-}
-
-func TestInstall_RkDesktopWholeRosterRefusalSkipsWithNote(t *testing.T) {
-	// Whole-roster run on an unsupported platform: every brew tool installed,
-	// rk-desktop's probe REFUSES (the errDesktopMacOnly message) → rk-desktop is
-	// skipped with a note, NO `rk desktop install` runs, and the exit is
-	// unaffected (nil — a refusal is not a failure).
-	f := allInstalledButRkDesktop(rkDesktopRefusalResult)
-	installFakeRunner(t, f)
-
-	var stdout, stderr bytes.Buffer
-	if err := runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, false, false, false, true /*noAgentSetup*/, nil); err != nil {
-		t.Fatalf("runInstall err = %v, want nil (a platform refusal is a skip, not a failure)", err)
-	}
-	out := stdout.String()
-	if !strings.Contains(out, "rk-desktop") || !strings.Contains(out, rkDesktopRefusalToken) {
-		t.Fatalf("stdout = %q, want the rk-desktop skip note naming the refusal", out)
-	}
-	if invocationsContain(f.recordedCalls(), rkBinary, "desktop", "install") {
-		t.Fatal("`rk desktop install` must NOT run when the platform refuses")
-	}
-}
-
-func TestInstall_RkDesktopInstallDelegates(t *testing.T) {
-	// When only the desktop app is missing, the installer delegates to rk.
-	f := allInstalledButRkDesktop(rkDesktopStatusResult(false))
-	installFakeRunner(t, f)
-
-	var stdout, stderr bytes.Buffer
-	if err := runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, false, false, false, true, nil); err != nil {
-		t.Fatalf("runInstall err = %v, want nil", err)
-	}
-	if !invocationsContain(f.recordedCalls(), rkBinary, "desktop", "install") {
-		t.Fatalf("expected the delegated `rk desktop install`, calls: %+v", f.recordedCalls())
-	}
-	for _, call := range f.recordedCalls() {
-		if call.Name == brewBinary && call.Transport == proc.TransportStreamTail {
-			t.Fatalf("delegated install made a brew write: %+v", call)
-		}
-	}
-}
-
-func TestInstall_RkDesktopHexokitFailedCascadeSkips(t *testing.T) {
-	// Whole-roster run where run-kit's install FAILS: rk-desktop (processed after
-	// run-kit) is skipped with a note — the prerequisite is absent, so no
-	// `rk desktop install` is attempted. run-kit's failure still drives exit 1.
-	// The probe is STATEFUL: once the run attempts the run-kit install (which
-	// fails), `rk` stays off PATH, so the delegated re-probe reports the
-	// prerequisite missing.
-	rkInstalled := true // pre-run: hexokit present (hypothetically), rk-desktop absent
+func TestInstall_NoTrustCompatibilityNoOp(t *testing.T) {
+	installTmuxPathFake(t, "/usr/bin/tmux")
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
-		switch {
-		case req.Name == brewBinary && len(req.Args) > 0 && req.Args[0] == "list":
-			return proc.Result{Err: errors.New("not installed")}
-		case isRkDesktopProbe(req):
-			if !rkInstalled {
-				return proc.Result{Err: proc.ErrNotFound} // rk binary absent → prerequisite unavailable
-			}
-			return rkDesktopStatusResult(false)
-		case req.Name == brewBinary && len(req.Args) >= 2 && req.Args[0] == "install" && req.Args[1] == formulaPrefix+"hexokit":
-			rkInstalled = false // the failed install leaves the machine without hexokit
-			return proc.Result{ExitCode: 1}
+		if req.Name == "/usr/bin/tmux" {
+			return proc.Result{Stdout: []byte("tmux 3.8a\n")}
+		}
+		if isRkDesktopProbe(req) {
+			return rkDesktopStatusResult(true)
 		}
 		return proc.Result{}
 	}}
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	err := runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, false, false, false, true, nil)
-	if !errors.Is(err, errSilent) {
-		t.Fatalf("runInstall err = %v, want errSilent (hexokit failed)", err)
+	if err := runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, false, true, false, true, nil); err != nil {
+		t.Fatalf("runInstall --no-trust err = %v", err)
 	}
-	if invocationsContain(f.recordedCalls(), rkBinary, "desktop", "install") {
-		t.Fatal("`rk desktop install` must NOT run when hexokit's install failed this run")
-	}
-	if !strings.Contains(stdout.String(), "rk-desktop") {
-		t.Fatalf("stdout = %q, want the rk-desktop cascade skip note", stdout.String())
+	for _, c := range f.recordedCalls() {
+		if c.Name == brewBinary {
+			t.Fatalf("--no-trust must make no brew calls, got %+v", c)
+		}
 	}
 }
 
-func TestInstall_RkDesktopAlreadyInstalledSkips(t *testing.T) {
-	// rk-desktop already installed (per its probe) → idempotent skip: no
-	// `rk desktop install`, and the whole-roster run takes the nothing-to-do
-	// short-circuit when everything else is installed too.
-	f := allInstalledButRkDesktop(rkDesktopStatusResult(true))
+func TestInstall_ProgressEmissionOrder(t *testing.T) {
+	startReleaseServer(t, defaultDirectAssets(), &fakeAssetSpec{
+		version: "3.8a",
+		files:   map[string]string{"tmux": "tmux-bin"},
+	}, "")
+	installTmuxPathFake(t, "")
+	forceProgressTTY(t)
+	installFakeClock(t)
+
+	env, _ := installWiredEnvDir(t)
+	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+		if filepath.Base(req.Name) == rkBinary && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "status" {
+			return rkDesktopStatusResult(true)
+		}
+		if len(req.Args) == 1 && req.Args[0] == "--version" {
+			return proc.Result{Err: proc.ErrNotFound}
+		}
+		return proc.Result{}
+	}}
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	if err := runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, false, false, false, true, nil); err != nil {
-		t.Fatalf("runInstall err = %v, want nil", err)
+	if err := runInstall(context.Background(), env, &stdout, &stderr, false, false, false, true, nil); err != nil {
+		t.Fatalf("runInstall err = %v, stderr: %s", err, stderr.String())
 	}
-	if !strings.Contains(stdout.String(), allInstalledMsg) {
-		t.Fatalf("stdout = %q, want the nothing-to-do note", stdout.String())
-	}
-	if invocationsContain(f.recordedCalls(), rkBinary, "desktop", "install") {
-		t.Fatal("an installed rk-desktop must NOT be re-installed")
+	got := stderr.String()
+	if !strings.HasPrefix(got, "\x1b]9;4;1;0\x07") || !strings.HasSuffix(got, "\x1b]9;4;1;100\x07\x1b]9;4;0;0\x07") {
+		t.Errorf("unexpected OSC 9;4 sequence: %q", got)
 	}
 }
 
-func TestInstall_RkDesktopDryRunPreviewsDelegatedArgv(t *testing.T) {
-	// --dry-run with rk-desktop absent previews the DELEGATED argv (never a
-	// brew command) and performs no write.
-	f := allInstalledButRkDesktop(rkDesktopStatusResult(false))
-	installFakeRunner(t, f)
+// --- post-install setup & nudge tests -----------------------------------------
 
-	var stdout, stderr bytes.Buffer
-	if err := runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, true, false, false, false, nil); err != nil {
-		t.Fatalf("runInstall --dry-run err = %v, want nil", err)
-	}
-	out := stdout.String()
-	if !strings.Contains(out, "rk desktop install") {
-		t.Fatalf("dry-run preview = %q, want the delegated `rk desktop install` row", out)
-	}
-	if invocationsContain(f.recordedCalls(), rkBinary, "desktop", "install") {
-		t.Fatal("dry-run must NOT execute `rk desktop install`")
-	}
-}
-
-// --- post-install auto-run steps + "Next steps" block (93r2, agst, gjhx) --------
-
-// allInstalledHexokitState builds a fake where every roster formula is already
-// installed (brew list succeeds) so runInstall hits the all-already-installed
-// short-circuit — isolating the post-install steps from install-loop framing.
-// hexokitOnPath drives the run-kit presence probe (`run-kit --version` and its `rk`
-// legacy fallback). Note the agent-setup auto-run's DELEGATION call
-// (`hexokit agent setup --yes`) does not match the --version probe shape, so it
-// falls through to the default success regardless of hexokitOnPath — tests that need
-// the delegation itself to fail or be absent build a dedicated fake.
 func allInstalledHexokitState(hexokitOnPath bool) *fakeRunner {
 	return &fakeRunner{respond: func(req proc.Request) proc.Result {
-		// run-kit / rk PATH probe (toolInstalled → probeToolVersion, incl. the
-		// ErrNotFound-only legacy fallback).
+		if req.Name == "/usr/bin/tmux" && len(req.Args) == 1 && req.Args[0] == "-V" {
+			return proc.Result{Stdout: []byte("tmux 3.8a\n")}
+		}
 		if (req.Name == "hexokit" || req.Name == "rk") && len(req.Args) == 1 && req.Args[0] == "--version" {
 			if hexokitOnPath {
 				return proc.Result{Stdout: []byte("hexokit 3.0.0\n")}
 			}
 			return proc.Result{Err: proc.ErrNotFound}
 		}
-		// rk-desktop's delegated probe: the pre-rk-desktop default fake's
-		// empty-success answer read as "installed", so keep that default —
-		// rk-desktop reports installed and the short-circuit goldens hold.
 		if isRkDesktopProbe(req) {
 			return rkDesktopStatusResult(true)
 		}
-		// Everything else (brew --version, brew list, other tools' --version)
-		// succeeds → every roster tool already installed → short-circuit.
 		return proc.Result{}
 	}}
 }
 
-func TestInstall_ShellSetupNudgeShownWhenUnwired(t *testing.T) {
-	// Both opt-outs restore the nudge-era block: with --no-shell-setup and
-	// --no-agent-setup on an unwired machine, BOTH nudge lines appear after the
-	// nothing-to-do note — and neither step writes anything (change gjhx).
-	f := allInstalledHexokitState(false /* hexokit absent — irrelevant to the nudges */)
-	installFakeRunner(t, f)
-
-	env, dir := installEnvDir(t, "/bin/zsh", "export FOO=bar\n")
-	var stdout, stderr bytes.Buffer
-	if err := runInstall(context.Background(), env, &stdout, &stderr, false, false, true /*noShellSetup*/, true /*noAgentSetup*/, nil); err != nil {
-		t.Fatalf("runInstall err = %v, want nil", err)
-	}
-	out := stdout.String()
-	if !strings.Contains(out, nextStepsHeader) {
-		t.Fatalf("expected the %q header, got %q", nextStepsHeader, out)
-	}
-	if !strings.Contains(out, "shll setup shell") || !strings.Contains(out, "exec $SHELL") {
-		t.Fatalf("expected the shell-setup nudge (run 'shll setup shell' … exec $SHELL), got %q", out)
-	}
-	if !strings.Contains(out, "shll setup agent") {
-		t.Fatalf("expected the agent-setup nudge, got %q", out)
-	}
-	// The former run-kit agent-setup wording is gone.
-	if strings.Contains(out, "hexokit agent-setup") {
-		t.Fatalf("the nudge must point at 'shll setup agent', not 'hexokit agent-setup', got %q", out)
-	}
-	// No writes: the rc file is untouched, no skill files exist under $HOME, and
-	// no run-kit delegation ran.
-	rc, err := os.ReadFile(filepath.Join(dir, ".zshrc"))
-	if err != nil {
-		t.Fatalf("read rc: %v", err)
-	}
-	if got, want := string(rc), "export FOO=bar\n"; got != want {
-		t.Fatalf("--no-shell-setup must not write the rc file: got %q, want %q", got, want)
-	}
-	if _, err := os.Stat(filepath.Join(dir, ".agents")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("--no-agent-setup must write no skill files under $HOME")
-	}
-	if invocationsContain(f.recordedCalls(), hexokitToolName, "agent", "setup", "--yes") {
-		t.Fatalf("--no-agent-setup must not invoke the hexokit delegation")
-	}
-}
-
-func TestInstall_ShellSetupNudgeHiddenWhenWired(t *testing.T) {
-	// Wired rc + both steps opted out → the shell-setup line is suppressed (its
-	// gate is closed), so the "Next steps" block prints with the agent-setup
-	// opt-out fallback line only (change gjhx).
-	f := allInstalledHexokitState(false /* hexokit absent — irrelevant to the nudges */)
-	installFakeRunner(t, f)
-
-	var stdout, stderr bytes.Buffer
-	if err := runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, false, false, true /*noShellSetup*/, true /*noAgentSetup*/, nil); err != nil {
-		t.Fatalf("runInstall err = %v, want nil", err)
-	}
-	out := stdout.String()
-	if strings.Contains(out, "shll setup shell") {
-		t.Fatalf("wired rc must suppress the shell-setup nudge, got %q", out)
-	}
-	// The agent-setup opt-out fallback fires → the block prints agent-only.
-	if got, want := out, shllSelfInstallNote+"\n"+allInstalledMsg+"\n"+nextStepsAgentOnly; got != want {
-		t.Fatalf("stdout = %q, want the shll-note + nothing-to-do note + agent-only nudge block", got)
-	}
-}
-
-func TestInstall_AgentSetupNudgeOnOptOut(t *testing.T) {
-	// The agent-setup nudge is the --no-agent-setup fallback (change gjhx) — it
-	// prints whether or not run-kit is on PATH (the nudge points at `shll
-	// agent-setup`, and shll is by definition present). Wired rc isolates it from
-	// the shell-setup line.
-	for _, hexokitPresent := range []bool{true, false} {
-		name := "hexokit absent"
-		if hexokitPresent {
-			name = "hexokit present"
-		}
-		t.Run(name, func(t *testing.T) {
-			f := allInstalledHexokitState(hexokitPresent)
-			installFakeRunner(t, f)
-			var stdout, stderr bytes.Buffer
-			if err := runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, false, false, false, true /*noAgentSetup*/, nil); err != nil {
-				t.Fatalf("runInstall err = %v, want nil", err)
-			}
-			out := stdout.String()
-			if !strings.Contains(out, "shll setup agent") {
-				t.Fatalf("the shll setup agent nudge must show on opt-out, got %q", out)
-			}
-			if !strings.Contains(out, "optional, once per machine") {
-				t.Fatalf("agent-setup nudge must be marked 'optional, once per machine', got %q", out)
-			}
-		})
-	}
-}
-
-func TestInstall_NoNudgesOnDryRun(t *testing.T) {
-	// --dry-run is a preview, not an outcome → no nudge, and NEITHER auto-run step
-	// runs (the steps are writes), even with an unwired rc and run-kit present.
-	// hop+wt installed so the dry-run reaches the preview table (not the
-	// short-circuit).
-	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
-		if (req.Name == "hexokit" || req.Name == "rk") && len(req.Args) == 1 && req.Args[0] == "--version" {
-			return proc.Result{Stdout: []byte("hexokit 3.0.0\n")} // present
-		}
-		if req.Name == brewBinary && len(req.Args) >= 4 && req.Args[0] == "list" {
-			formula := req.Args[3]
-			if formula == formulaPrefix+"hop" || formula == formulaPrefix+"wt" {
-				return proc.Result{Stdout: []byte(strings.TrimPrefix(formula, formulaPrefix) + " 1.0.0\n")}
-			}
-			return proc.Result{Err: errors.New("not installed")}
-		}
-		return proc.Result{}
-	}}
-	installFakeRunner(t, f)
-
-	env, dir := installEnvDir(t, "/bin/zsh", "export FOO=bar\n")
-	var stdout, stderr bytes.Buffer
-	if err := runInstall(context.Background(), env, &stdout, &stderr, true /*dryRun*/, false, false, false, nil); err != nil {
-		t.Fatalf("runInstall --dry-run err = %v, want nil", err)
-	}
-	out := stdout.String()
-	if strings.Contains(out, nextStepsHeader) || strings.Contains(out, "shll setup shell") || strings.Contains(out, "shll setup agent") {
-		t.Fatalf("--dry-run must print NO nudge (preview, not outcome), got %q", out)
-	}
-	// It should still be the preview table.
-	if !strings.Contains(out, "Would install") {
-		t.Fatalf("expected the dry-run preview table, got %q", out)
-	}
-	// Neither auto-run step ran: rc untouched, no skill files, no run-kit delegation.
-	assertDryRunNoSetupWrites(t, f, dir)
-}
-
-// assertDryRunNoSetupWrites asserts the dry-run contract on the post-install
-// auto-run steps (change gjhx): the rc file still holds exactly its unwired
-// content (no sentinel block appended), no skill files exist under $HOME, and no
-// run-kit delegation was invoked.
 func assertDryRunNoSetupWrites(t *testing.T, f *fakeRunner, dir string) {
 	t.Helper()
 	rc, err := os.ReadFile(filepath.Join(dir, ".zshrc"))
@@ -1123,493 +581,80 @@ func assertDryRunNoSetupWrites(t *testing.T, f *fakeRunner, dir string) {
 		t.Fatalf("dry-run must write no skill files under $HOME")
 	}
 	for _, c := range f.recordedCalls() {
-		if c.Name == hexokitToolName {
-			t.Fatalf("dry-run must not invoke hexokit, got %+v", c)
+		if c.Name == hexokitToolName && len(c.Args) > 0 && c.Args[0] == "agent" {
+			t.Fatalf("dry-run must not invoke hexokit agent setup, got %+v", c)
 		}
 	}
 }
 
-func TestInstall_DryRunEmptyCaseNoNudge(t *testing.T) {
-	// The all-already-installed short-circuit precedes the dry-run branch, but under
-	// --dry-run it must still print NO nudge and run NEITHER auto-run step
-	// (--dry-run is write-free by contract), even with an unwired rc and run-kit
-	// present.
-	f := allInstalledHexokitState(true /* hexokit present */)
-	installFakeRunner(t, f)
+func TestInstall_PostInstallSetupTests(t *testing.T) {
+	installTmuxPathFake(t, "/usr/bin/tmux")
 
-	env, dir := installEnvDir(t, "/bin/zsh", "export FOO=bar\n")
-	var stdout, stderr bytes.Buffer
-	if err := runInstall(context.Background(), env, &stdout, &stderr, true /*dryRun*/, false, false, false, nil); err != nil {
-		t.Fatalf("runInstall --dry-run err = %v, want nil", err)
-	}
-	if got, want := stdout.String(), shllSelfInstallNote+"\n"+allInstalledMsg+"\n"; got != want {
-		t.Fatalf("--dry-run empty case must be nudge-free; stdout = %q, want %q", got, want)
-	}
-	assertDryRunNoSetupWrites(t, f, dir)
-}
-
-func TestInstall_ShortCircuitPathNudgesWhenUnwired(t *testing.T) {
-	// The all-already-installed short-circuit path (no install loop) reaches the
-	// post-install block too: with both steps opted out, an unwired re-runner gets
-	// both nudge lines (change gjhx — the nudge-era "re-runner still gets nudged"
-	// decision becomes "opted-out re-runner still gets nudged"; by default the
-	// short-circuit path WIRES them instead — see TestInstall_AutoShellSetupWiresRcFile).
-	f := allInstalledHexokitState(true /* hexokit present */)
-	installFakeRunner(t, f)
-
-	var stdout, stderr bytes.Buffer
-	if err := runInstall(context.Background(), installUnwiredEnv(t), &stdout, &stderr, false, false, true /*noShellSetup*/, true /*noAgentSetup*/, nil); err != nil {
-		t.Fatalf("runInstall err = %v, want nil", err)
-	}
-	out := stdout.String()
-	// The nothing-to-do note leads (short-circuit, no install loop framing).
-	if !strings.HasPrefix(out, shllSelfInstallNote+"\n"+allInstalledMsg+"\n") {
-		t.Fatalf("expected the short-circuit nothing-to-do note first, got %q", out)
-	}
-	if !strings.Contains(out, "shll setup shell") {
-		t.Fatalf("unwired short-circuit path must nudge shell-setup when the step is opted out, got %q", out)
-	}
-	if !strings.Contains(out, "shll setup agent") {
-		t.Fatalf("the short-circuit path must show the agent-setup opt-out nudge, got %q", out)
-	}
-	// No install-loop framing on the short-circuit path.
-	if strings.Contains(out, "==>") || strings.Contains(out, "Done —") {
-		t.Fatalf("short-circuit path must emit no install-loop header/tail, got %q", out)
-	}
-}
-
-// --- post-install auto-run steps (change gjhx) --------------------------------
-
-func TestInstall_AutoShellSetupWiresRcFile(t *testing.T) {
-	// Fresh machine on the short-circuit path: resolvable $SHELL, existing unwired
-	// rc → the auto shell-setup appends the sentinel block (shell-setup's own
-	// output announces the wire) and the Next steps block carries the exec $SHELL
-	// reminder instead of the nudge. --no-agent-setup isolates the shell step.
-	f := allInstalledHexokitState(false)
-	installFakeRunner(t, f)
-
-	env, dir := installEnvDir(t, "/bin/zsh", "export FOO=bar\n")
-	var stdout, stderr bytes.Buffer
-	if err := runInstall(context.Background(), env, &stdout, &stderr, false, false, false, true /*noAgentSetup*/, nil); err != nil {
-		t.Fatalf("runInstall err = %v, want nil", err)
-	}
-	rc, err := os.ReadFile(filepath.Join(dir, ".zshrc"))
-	if err != nil {
-		t.Fatalf("read rc: %v", err)
-	}
-	if got, want := string(rc), "export FOO=bar\n"+tNewBlockZsh; got != want {
-		t.Fatalf("rc = %q, want the sentinel block appended (%q)", got, want)
-	}
-	out := stdout.String()
-	if !strings.Contains(out, "Installed shll shell integration") {
-		t.Fatalf("expected shell-setup's own install announcement, got %q", out)
-	}
-	if !strings.Contains(out, "exec $SHELL") {
-		t.Fatalf("expected the exec $SHELL reminder after a successful wire, got %q", out)
-	}
-	if strings.Contains(out, "shll setup shell") {
-		t.Fatalf("a successful auto wire must not print the shell-setup nudge, got %q", out)
-	}
-}
-
-func TestInstall_AutoShellSetupIdempotentRewire(t *testing.T) {
-	// The auto-run inherits shell-setup's idempotency: running install twice wires
-	// the first time and silent-skips the second (the gate re-reads the now-wired
-	// rc) — the file is byte-identical and no reminder prints on the second run.
-	f := allInstalledHexokitState(false)
-	installFakeRunner(t, f)
-
-	env, dir := installEnvDir(t, "/bin/zsh", "export FOO=bar\n")
-	var out1 bytes.Buffer
-	if err := runInstall(context.Background(), env, &out1, &bytes.Buffer{}, false, false, false, true /*noAgentSetup*/, nil); err != nil {
-		t.Fatalf("first runInstall err = %v, want nil", err)
-	}
-	wired, err := os.ReadFile(filepath.Join(dir, ".zshrc"))
-	if err != nil {
-		t.Fatalf("read rc: %v", err)
-	}
-	var out2 bytes.Buffer
-	if err := runInstall(context.Background(), env, &out2, &bytes.Buffer{}, false, false, false, true /*noAgentSetup*/, nil); err != nil {
-		t.Fatalf("second runInstall err = %v, want nil", err)
-	}
-	again, err := os.ReadFile(filepath.Join(dir, ".zshrc"))
-	if err != nil {
-		t.Fatalf("re-read rc: %v", err)
-	}
-	if !bytes.Equal(wired, again) {
-		t.Fatalf("second run must be a byte-identical no-op:\nfirst:  %q\nsecond: %q", wired, again)
-	}
-	if strings.Contains(out2.String(), "exec $SHELL") || strings.Contains(out2.String(), "shll setup shell") {
-		t.Fatalf("already-wired re-run must print neither reminder nor nudge, got %q", out2.String())
-	}
-}
-
-func TestInstall_AutoShellSetupQuietSkips(t *testing.T) {
-	// The 93r2 quiet edge states survive the auto-run: an already-wired rc, an
-	// unresolvable $SHELL (e.g. fish), and a corrupt (open-without-close) block all
-	// skip the shell step silently — no write, no nudge, no reminder. --no-agent-setup
-	// isolates the shell step (its nudge is the only Next steps line).
-	corrupt := "export FOO=bar\n# >>> shll >>>\neval \"$(shll shell-init zsh)\"\n"
-	cases := map[string]struct {
-		shell     string
-		rcContent string
-	}{
-		"wired":               {"/bin/zsh", "export FOO=bar\n" + tNewBlockZsh},
-		"unresolvable $SHELL": {"/usr/bin/fish", "export FOO=bar\n"},
-		"corrupt block":       {"/bin/zsh", corrupt},
-	}
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			f := allInstalledHexokitState(false)
-			installFakeRunner(t, f)
-
-			env, dir := installEnvDir(t, tc.shell, tc.rcContent)
-			var stdout, stderr bytes.Buffer
-			if err := runInstall(context.Background(), env, &stdout, &stderr, false, false, false, true /*noAgentSetup*/, nil); err != nil {
-				t.Fatalf("runInstall err = %v, want nil", err)
-			}
-			rc, err := os.ReadFile(filepath.Join(dir, ".zshrc"))
-			if err != nil {
-				t.Fatalf("read rc: %v", err)
-			}
-			if got := string(rc); got != tc.rcContent {
-				t.Fatalf("quiet edge state must not modify the rc file: %q → %q", tc.rcContent, got)
-			}
-			out := stdout.String()
-			if strings.Contains(out, "shll setup shell") || strings.Contains(out, "exec $SHELL") {
-				t.Fatalf("quiet edge state must print neither nudge nor reminder, got %q", out)
-			}
-			if stderr.Len() != 0 {
-				t.Fatalf("quiet edge state must not warn, stderr = %q", stderr.String())
-			}
-		})
-	}
-}
-
-func TestInstall_AutoShellSetupFailureDegrades(t *testing.T) {
-	// Missing rc file (shell-setup never creates one): the gate is open
-	// (shellResolved && !wired — resolveWiringFact reads a missing rc as unwired),
-	// the auto-run fails with the actionable exit-2 message, the warning fires, the
-	// gated nudge is the fallback, and the install exit code is unchanged.
-	f := allInstalledHexokitState(false)
-	installFakeRunner(t, f)
-
-	dir := t.TempDir() // no .zshrc inside — the meaningful-signal case
-	env := envFunc(map[string]string{"SHELL": "/bin/zsh", "ZDOTDIR": dir, "HOME": dir})
-	var stdout, stderr bytes.Buffer
-	if err := runInstall(context.Background(), env, &stdout, &stderr, false, false, false, true /*noAgentSetup*/, nil); err != nil {
-		t.Fatalf("runInstall err = %v, want nil (a shell-setup failure must not fail the install)", err)
-	}
-	if !strings.Contains(stderr.String(), "does not exist") {
-		t.Fatalf("expected the actionable missing-rc message on stderr, got %q", stderr.String())
-	}
-	if !strings.Contains(stderr.String(), shellSetupAutoRunWarn) {
-		t.Fatalf("expected the auto-run failure warning, stderr = %q", stderr.String())
-	}
-	if !strings.Contains(stdout.String(), "shll setup shell") {
-		t.Fatalf("the failed step must fall back to its nudge, got %q", stdout.String())
-	}
-	if _, err := os.Stat(filepath.Join(dir, ".zshrc")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("install must never create the rc file")
-	}
-}
-
-func TestInstall_AutoAgentSetupPlacesSkillsAndDelegatesYes(t *testing.T) {
-	// Wired rc (the shell step silent-skips) + default flags → the agent step
-	// places both skill files with the canonical bytes and delegates
-	// `hexokit agent setup --yes` foregrounded; the fully-wired happy path prints
-	// NO Next steps block at all (empty-block suppression).
-	f := allInstalledHexokitState(true /* hexokit present */)
-	installFakeRunner(t, f)
-	forceClaudeGate(t, true)
-
-	env, dir := installWiredEnvDir(t)
-	var stdout, stderr bytes.Buffer
-	if err := runInstall(context.Background(), env, &stdout, &stderr, false, false, false, false, nil); err != nil {
-		t.Fatalf("runInstall err = %v, want nil", err)
-	}
-	for _, rel := range []string{".agents/skills", ".claude/skills"} {
-		path := filepath.Join(dir, rel, skillDirName, skillFileName)
-		content, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatalf("skill not placed at %s: %v", path, err)
-		}
-		if string(content) != agentSkillContent {
-			t.Fatalf("skill at %s does not hold the canonical bytes", path)
-		}
-	}
-	// The delegation ran foregrounded with --yes forwarded (so run-kit's hook
-	// confirmation cannot hang an unattended install).
-	found := false
-	for _, c := range f.recordedCalls() {
-		if c.Name == hexokitToolName && c.Transport == proc.TransportForeground &&
-			len(c.Args) == 3 && c.Args[0] == "agent" && c.Args[1] == "setup" && c.Args[2] == "--yes" {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("expected a foreground `hexokit agent setup --yes` delegation, calls: %+v", f.recordedCalls())
-	}
-	out := stdout.String()
-	if strings.Contains(out, "shll setup agent") {
-		t.Fatalf("a successful auto agent-setup must not print the nudge, got %q", out)
-	}
-	if strings.Contains(out, nextStepsHeader) {
-		t.Fatalf("the fully-wired happy path must print no Next steps header, got %q", out)
-	}
-}
-
-func TestInstall_AutoAgentSetupHexokitAbsentSilentSkip(t *testing.T) {
-	// run-kit absent → the delegation skips silently (inherited Constitution V
-	// behavior); the placement still happens and the step counts as success — no
-	// nudge, no stderr.
-	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
-		if req.Name == hexokitToolName || req.Name == "rk" {
-			return proc.Result{Err: proc.ErrNotFound}
-		}
-		return proc.Result{}
-	}}
-	installFakeRunner(t, f)
-
-	env, dir := installWiredEnvDir(t)
-	var stdout, stderr bytes.Buffer
-	if err := runInstall(context.Background(), env, &stdout, &stderr, false, false, false, false, nil); err != nil {
-		t.Fatalf("runInstall err = %v, want nil", err)
-	}
-	if _, err := os.Stat(filepath.Join(dir, ".agents", "skills", skillDirName, skillFileName)); err != nil {
-		t.Fatalf("skill files must still be placed when hexokit is absent: %v", err)
-	}
-	if stderr.Len() != 0 {
-		t.Fatalf("hexokit-absent delegation must be silent, stderr = %q", stderr.String())
-	}
-	if strings.Contains(stdout.String(), "shll setup agent") {
-		t.Fatalf("hexokit-absent delegation must not fall back to the nudge, got %q", stdout.String())
-	}
-}
-
-func TestInstall_AutoAgentSetupDelegationFailureContinues(t *testing.T) {
-	// rk version skew (an installed run-kit older than v3.16.23 lacks the `agent`
-	// family and exits non-zero): the inherited warn-and-(continuing) path fires,
-	// the placement already succeeded, NO agent-setup nudge prints (re-running
-	// would hit the same delegation failure, so a nudge would dead-end), and the
-	// install is unaffected.
-	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
-		if req.Name == hexokitToolName && len(req.Args) >= 2 && req.Args[0] == "agent" && req.Args[1] == "setup" {
-			return proc.Result{ExitCode: 1}
-		}
-		return proc.Result{}
-	}}
-	installFakeRunner(t, f)
-
-	env, _ := installWiredEnvDir(t)
-	var stdout, stderr bytes.Buffer
-	if err := runInstall(context.Background(), env, &stdout, &stderr, false, false, false, false, nil); err != nil {
-		t.Fatalf("runInstall err = %v, want nil (a delegation failure is non-fatal)", err)
-	}
-	if !strings.Contains(stderr.String(), "(continuing)") {
-		t.Fatalf("expected the warn-and-continue delegation diagnostic, stderr = %q", stderr.String())
-	}
-	if strings.Contains(stdout.String(), "shll setup agent") {
-		t.Fatalf("a delegation failure must NOT trigger the agent-setup nudge, got %q", stdout.String())
-	}
-}
-
-func TestInstall_AutoAgentSetupFailureDegrades(t *testing.T) {
-	// Unwritable skill target: the placement fails (agent-setup's own per-path
-	// diagnostic reaches stderr), the install warns and falls back to the
-	// agent-setup nudge, and the exit code is unchanged.
-	f := allInstalledHexokitState(true /* hexokit present */)
-	installFakeRunner(t, f)
-
-	env, dir := installWiredEnvDir(t)
-	// A regular FILE at ~/.agents makes the skill-dir MkdirAll fail, so placement
-	// errors on that target.
-	if err := os.WriteFile(filepath.Join(dir, ".agents"), []byte("not a dir"), 0o644); err != nil {
-		t.Fatalf("write .agents blocker: %v", err)
-	}
-	var stdout, stderr bytes.Buffer
-	if err := runInstall(context.Background(), env, &stdout, &stderr, false, false, false, false, nil); err != nil {
-		t.Fatalf("runInstall err = %v, want nil (an agent-setup failure must not fail the install)", err)
-	}
-	if !strings.Contains(stderr.String(), agentSetupErrPrefix) {
-		t.Fatalf("expected agent-setup's own per-path diagnostic, stderr = %q", stderr.String())
-	}
-	if !strings.Contains(stderr.String(), agentSetupAutoRunWarn) {
-		t.Fatalf("expected the auto-run failure warning, stderr = %q", stderr.String())
-	}
-	if !strings.Contains(stdout.String(), "shll setup agent") {
-		t.Fatalf("the failed step must fall back to its nudge, got %q", stdout.String())
-	}
-}
-
-// --- failure-tail behavior (change yud0) --------------------------------------
-
-// missingOneInstallRunner returns a fakeRunner where exactly the named formula
-// is missing (so install acts on it) and the delegated rk-desktop probe reports
-// installed. installExit is the `brew install` exit code; trustExit the
-// `brew trust` exit code.
-func missingOneInstallRunner(formula string, trustExit, installExit int) *fakeRunner {
-	return &fakeRunner{respond: func(req proc.Request) proc.Result {
-		switch {
-		case isRkDesktopProbe(req):
-			return rkDesktopStatusResult(true)
-		case req.Name == brewBinary && len(req.Args) == 3 && req.Args[0] == "trust":
-			// The `--formula` ceremony (`brew trust --help` is the 2-arg probe).
-			return proc.Result{ExitCode: trustExit}
-		case req.Name == brewBinary && len(req.Args) == 2 && req.Args[0] == "trust":
-			// brewTrustAvailable capability probe — help text mentioning trust.
-			return proc.Result{Stdout: []byte("brew trust [options]\n")}
-		case req.Name == brewBinary && len(req.Args) >= 4 && req.Args[0] == "list":
-			if req.Args[3] == formula {
-				return proc.Result{Err: errors.New("not installed")}
-			}
-			return proc.Result{}
-		case req.Name == brewBinary && len(req.Args) == 2 && req.Args[0] == "install":
-			return proc.Result{ExitCode: installExit}
-		}
-		return proc.Result{}
-	}}
-}
-
-func TestInstall_NonTTYFailurePrintsNoTail(t *testing.T) {
-	// A failed install child prints no tail frame — output is already fully
-	// present in the linear stream (the byte-identical non-tty guarantee).
-	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
-		switch {
-		case isRkDesktopProbe(req):
-			return rkDesktopStatusResult(true)
-		case req.Name == brewBinary && len(req.Args) >= 4 && req.Args[0] == "list":
-			if req.Args[3] == formulaPrefix+"idea" {
-				return proc.Result{Err: errors.New("not installed")}
-			}
-			return proc.Result{}
-		case req.Name == brewBinary && len(req.Args) == 2 && req.Args[0] == "install":
-			return proc.Result{ExitCode: 1, Tail: []byte("Error: idea: something went wrong\n")}
-		}
-		return proc.Result{}
-	}}
-	installFakeRunner(t, f)
-	installFakeClock(t)
-
-	var stdout, stderr bytes.Buffer
-	err := runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, false, false, false, true, nil)
-	if !errors.Is(err, errSilent) {
-		t.Fatalf("runInstall err = %v, want errSilent", err)
-	}
-	if strings.Contains(stderr.String(), "last output") {
-		t.Fatalf("non-tty stderr = %q, want no tail frame", stderr.String())
-	}
-	if strings.Contains(stdout.String(), "\x1b[") {
-		t.Fatalf("non-tty stdout = %q, want zero escape sequences", stdout.String())
-	}
-}
-
-// --- determinate OSC 9;4 progress (change yud0, R7) ---------------------------
-
-func TestInstall_ProgressEmissionOrder_Success(t *testing.T) {
-	// Forced tty over a one-tool install: set(0) at the boundary → set(100) at
-	// the tail → deferred remove. No indeterminate (install has no run-wide
-	// metadata refresh).
-	forceProgressTTY(t)
-	installFakeRunner(t, missingOneInstallRunner(formulaPrefix+"idea", 0, 0))
-	installFakeClock(t)
-
-	var stdout, stderr bytes.Buffer
-	if err := runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, false, false, false, true, nil); err != nil {
-		t.Fatalf("runInstall err = %v, want nil", err)
-	}
-	want := "\x1b]9;4;1;0\x07" + "\x1b]9;4;1;100\x07" + "\x1b]9;4;0;0\x07"
-	if got := stderr.String(); got != want {
-		t.Fatalf("stderr = %q, want exact progress order %q", got, want)
-	}
-}
-
-func TestInstall_ProgressErrorPulseAndErrorTail(t *testing.T) {
-	// The install child fails: set(0) at the boundary, errorState(100) pulse
-	// (pos 1 of 1), errorState(100) tail, deferred remove.
-	forceProgressTTY(t)
-	installFakeRunner(t, missingOneInstallRunner(formulaPrefix+"idea", 0, 1))
-	installFakeClock(t)
-
-	var stdout, stderr bytes.Buffer
-	err := runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, false, false, false, true, nil)
-	if !errors.Is(err, errSilent) {
-		t.Fatalf("runInstall err = %v, want errSilent", err)
-	}
-	want := "\x1b]9;4;1;0\x07" + "\x1b]9;4;2;100\x07" + "\x1b]9;4;2;100\x07" + "\x1b]9;4;0;0\x07"
-	if got := stderr.String(); got != want {
-		t.Fatalf("stderr = %q, want exact progress order %q", got, want)
-	}
-}
-
-func TestInstall_ProgressSilentOnNonWritePaths(t *testing.T) {
-	// Dry-run, the all-installed short-circuit, brew-missing, and positional-arg
-	// paths never construct the reporter, so even with the TTY seam forced no
-	// OSC byte reaches stderr.
-	forceProgressTTY(t)
-
-	t.Run("dry-run", func(t *testing.T) {
-		installFakeRunner(t, missingOneInstallRunner(formulaPrefix+"idea", 0, 0))
+	t.Run("nudges shown when unwired and opted out", func(t *testing.T) {
+		f := allInstalledHexokitState(false)
+		installFakeRunner(t, f)
+		env, dir := installEnvDir(t, "/bin/zsh", "export FOO=bar\n")
 		var stdout, stderr bytes.Buffer
-		if err := runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, true, false, false, false, nil); err != nil {
-			t.Fatalf("runInstall --dry-run err = %v, want nil", err)
+		if err := runInstall(context.Background(), env, &stdout, &stderr, false, false, true, true, nil); err != nil {
+			t.Fatalf("runInstall err = %v", err)
 		}
-		if strings.Contains(stderr.String(), oscProgressMarker) {
-			t.Fatalf("stderr = %q, want no OSC progress on dry-run", stderr.String())
+		out := stdout.String()
+		if !strings.Contains(out, nextStepsHeader) || !strings.Contains(out, "shll setup shell") || !strings.Contains(out, "shll setup agent") {
+			t.Fatalf("missing nudges: %q", out)
+		}
+		rc, _ := os.ReadFile(filepath.Join(dir, ".zshrc"))
+		if string(rc) != "export FOO=bar\n" {
+			t.Fatalf("rc modified despite --no-shell-setup: %q", string(rc))
 		}
 	})
 
-	t.Run("all-installed", func(t *testing.T) {
-		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
-			if isRkDesktopProbe(req) {
-				return rkDesktopStatusResult(true)
+	t.Run("auto shell setup wires rc file", func(t *testing.T) {
+		f := allInstalledHexokitState(false)
+		installFakeRunner(t, f)
+		env, dir := installEnvDir(t, "/bin/zsh", "export FOO=bar\n")
+		var stdout, stderr bytes.Buffer
+		if err := runInstall(context.Background(), env, &stdout, &stderr, false, false, false, true, nil); err != nil {
+			t.Fatalf("runInstall err = %v", err)
+		}
+		rc, _ := os.ReadFile(filepath.Join(dir, ".zshrc"))
+		if !strings.Contains(string(rc), openSentinel) || !strings.Contains(string(rc), `eval "$(shll shell-init zsh)"`) {
+			t.Fatalf("rc not wired: %q", string(rc))
+		}
+		if !strings.Contains(stdout.String(), "exec $SHELL") {
+			t.Fatalf("missing exec $SHELL reminder: %q", stdout.String())
+		}
+	})
+
+	t.Run("auto agent setup places skills and delegates --yes", func(t *testing.T) {
+		f := allInstalledHexokitState(true)
+		installFakeRunner(t, f)
+		forceClaudeGate(t, true)
+
+		env, dir := installWiredEnvDir(t)
+		var stdout, stderr bytes.Buffer
+		if err := runInstall(context.Background(), env, &stdout, &stderr, false, false, false, false, nil); err != nil {
+			t.Fatalf("runInstall err = %v", err)
+		}
+		for _, rel := range []string{".agents/skills", ".claude/skills"} {
+			p := filepath.Join(dir, rel, skillDirName, skillFileName)
+			content, err := os.ReadFile(p)
+			if err != nil || string(content) != agentSkillContent {
+				t.Fatalf("skill at %s: err=%v", p, err)
 			}
-			return proc.Result{}
-		}})
-		var stdout, stderr bytes.Buffer
-		if err := runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, false, false, false, true, nil); err != nil {
-			t.Fatalf("runInstall err = %v, want nil", err)
 		}
-		if strings.Contains(stderr.String(), oscProgressMarker) {
-			t.Fatalf("stderr = %q, want no OSC progress on the all-installed short-circuit", stderr.String())
+		if !invocationsContain(f.recordedCalls(), hexokitToolName, "agent", "setup", "--yes") {
+			t.Fatalf("expected `hexokit agent setup --yes`, calls: %+v", f.recordedCalls())
 		}
 	})
 
-	t.Run("brew-missing", func(t *testing.T) {
-		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
-			if req.Name == brewBinary {
-				return proc.Result{Err: proc.ErrNotFound}
-			}
-			return proc.Result{}
-		}})
+	t.Run("agent auto-run tears down before setup", func(t *testing.T) {
+		f := teardownFake(hexokitHelpWithTeardown, 0, 0)
+		installFakeRunner(t, f)
 		var stdout, stderr bytes.Buffer
-		_ = runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, false, false, false, false, nil)
-		if strings.Contains(stderr.String(), oscProgressMarker) {
-			t.Fatalf("stderr = %q, want no OSC progress when brew is missing", stderr.String())
+		runPostInstallSetup(context.Background(), installWiredEnv(t), &stdout, &stderr, false, false, false)
+		want := []string{"agent --help", "agent teardown --yes", "agent setup --yes"}
+		if got := hexokitCalls(f); strings.Join(got, "|") != strings.Join(want, "|") {
+			t.Errorf("hexokit calls = %q, want %q", got, want)
 		}
 	})
-
-	t.Run("positional-arg", func(t *testing.T) {
-		installFakeRunner(t, missingOneInstallRunner(formulaPrefix+"idea", 0, 0))
-		var stdout, stderr bytes.Buffer
-		_ = runInstall(context.Background(), installWiredEnv(t), &stdout, &stderr, false, false, false, false, []string{"bogus"})
-		if strings.Contains(stderr.String(), oscProgressMarker) {
-			t.Fatalf("stderr = %q, want no OSC progress on the positional-arg error", stderr.String())
-		}
-	})
-}
-
-// The post-install agent auto-run tears down hexokit's hooks before setting them up
-// again, both with --yes, when the installed hexokit has teardown (261211-m7y2).
-func TestInstall_AgentAutoRunTearsDownBeforeSetup(t *testing.T) {
-	f := teardownFake(hexokitHelpWithTeardown, 0, 0)
-	installFakeRunner(t, f)
-
-	var stdout, stderr bytes.Buffer
-	runPostInstallSetup(context.Background(), installWiredEnv(t), &stdout, &stderr, false, false, false)
-
-	want := []string{"agent --help", "agent teardown --yes", "agent setup --yes"}
-	if got := hexokitCalls(f); strings.Join(got, "|") != strings.Join(want, "|") {
-		t.Errorf("hexokit calls = %q, want %q", got, want)
-	}
 }

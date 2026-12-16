@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/sahil87/shll/internal/changelog"
+	"github.com/sahil87/shll/internal/releases"
 	"github.com/sahil87/shll/internal/versions"
 )
 
@@ -149,9 +150,10 @@ One backend, selected by --source:
   shll check-updates --json                   machine contract (what HexoKit's daemon runs)
   shll check-updates --source github          compare against GitHub release tags
 
-Installed versions are read from Homebrew, so brew must be present. Exit codes:
+Installed versions are read from the direct-install layout, PATH, or Homebrew when
+present (no Homebrew required). Exit codes:
 0 when the check ran (whether or not updates are pending — verdicts live in the
-output), 1 when the check itself failed (manifest unreachable, brew missing),
+output), 1 when the check itself failed (manifest unreachable),
 2 on a usage error. A github-backend per-tool fetch failure degrades that tool
 only (omitted from --json, noted in the table) and the run still exits 0.`,
 		Args: cobra.NoArgs,
@@ -189,12 +191,7 @@ func runCheckUpdates(ctx context.Context, stdout, stderr io.Writer, source strin
 		return &errExitCode{code: usageExitCode, msg: fmt.Sprintf(invalidSourceErrFmt, source, sourceReleased, sourceGithub)}
 	}
 
-	// The installed anchors are brew reads (shll-self included), so brew must be
-	// present regardless of backend — mirroring changelog's no-range gate.
-	if !hasBrew(ctx) {
-		fmt.Fprintln(stderr, brewMissingHint)
-		return errSilent
-	}
+	home, _ := releases.ManagedHome()
 
 	// Released backend: one manifest fetch per invocation — hexokit.com first,
 	// then the shll.ai fallback, so one or two GETs, never cached (Constitution
@@ -210,7 +207,7 @@ func runCheckUpdates(ctx context.Context, stdout, stderr io.Writer, source strin
 		manifest = m
 	}
 
-	rows := resolveCheckUpdates(ctx, checkUpdateTargets(), source, manifest)
+	rows := resolveCheckUpdates(ctx, home, checkUpdateTargets(), source, manifest)
 
 	if jsonOut {
 		return writeCheckUpdatesJSON(stdout, rows, source)
@@ -254,34 +251,26 @@ func checkUpdateTargets() []checkTarget {
 // one brew read (the installed anchor) plus, on the github backend, one
 // GitHub releases fetch; the released backend looks its target up in the
 // already-fetched manifest with no further network access.
-func resolveCheckUpdates(ctx context.Context, targets []checkTarget, source string, manifest versions.Manifest) []checkUpdateRow {
+func resolveCheckUpdates(ctx context.Context, home string, targets []checkTarget, source string, manifest versions.Manifest) []checkUpdateRow {
 	rows := make([]checkUpdateRow, len(targets))
 	var wg sync.WaitGroup
 	for i, tgt := range targets {
 		wg.Add(1)
 		go func(i int, tgt checkTarget) {
 			defer wg.Done()
-			rows[i] = resolveOneTarget(ctx, tgt, source, manifest)
+			rows[i] = resolveOneTarget(ctx, home, tgt, source, manifest)
 		}(i, tgt)
 	}
 	wg.Wait()
 	return rows
 }
 
-// resolveOneTarget resolves a single target (see resolveCheckUpdates): the
-// installed anchor, then the backend's latest (+ notify on released).
-// All versions are normalized (v prefix + brew _N revision stripped) so both
-// sides share one comparable form. The anchor is a brew read for brew-managed
-// tools (shll-self included — tool is the zero value there, brewManaged on a
-// zero Tool is false, so shll-self takes the explicit brewFormula branch) and
-// the delegated Probe spec for a non-brew tool.
-func resolveOneTarget(ctx context.Context, tgt checkTarget, source string, manifest versions.Manifest) checkUpdateRow {
+func resolveOneTarget(ctx context.Context, home string, tgt checkTarget, source string, manifest versions.Manifest) checkUpdateRow {
 	row := checkUpdateRow{name: tgt.name, formulaLeaf: tgt.formulaLeaf}
-	if tgt.tool.Probe != nil {
-		_, v := probeToolInstalledVersion(ctx, tgt.tool)
-		row.installed = changelog.NormalizeVer(v)
+	if tgt.name == shllSelf.Name {
+		_, row.installed = probeInstalledVersionAny(ctx, home, shllSelf)
 	} else {
-		row.installed = changelog.NormalizeVer(installedVersion(ctx, tgt.brewFormula))
+		_, row.installed = probeInstalledVersionAny(ctx, home, tgt.tool)
 	}
 
 	switch source {

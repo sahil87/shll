@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/sahil87/shll/internal/proc"
+	"github.com/sahil87/shll/internal/releases"
 )
 
 // doctorVersionState is how a single tool's `--version` probe should behave in a
@@ -53,6 +54,10 @@ type trustState struct {
 // answers, for the trust sub-check tests.
 func doctorFakeTrust(states map[string]doctorVersionState, ts trustState) *fakeRunner {
 	return &fakeRunner{respond: func(req proc.Request) proc.Result {
+		// `tmux -V` probe.
+		if filepath.Base(req.Name) == "tmux" && len(req.Args) == 1 && req.Args[0] == "-V" {
+			return proc.Result{Stdout: []byte("tmux 3.8a\n")}
+		}
 		// `<tool> --version` probe.
 		if len(req.Args) == 1 && req.Args[0] == "--version" {
 			switch states[req.Name] {
@@ -118,16 +123,38 @@ func doctorFakeTrust(states map[string]doctorVersionState, ts trustState) *fakeR
 // touches the real ~/.zshrc.
 func rcEnv(rcDir string) func(string) string {
 	return envFunc(map[string]string{
-		"SHELL":   "/bin/zsh",
-		"ZDOTDIR": rcDir,
-		"HOME":    rcDir,
+		"SHELL":              "/bin/zsh",
+		"ZDOTDIR":            rcDir,
+		"HOME":               rcDir,
+		releases.EnvShllHome: filepath.Join(rcDir, "shll-home"),
 	})
+}
+
+func installCellarPaths(t *testing.T) {
+	t.Helper()
+	prevPath := proc.Path
+	prevEval := evalSymlinksFunc
+	t.Cleanup(func() {
+		proc.Path = prevPath
+		evalSymlinksFunc = prevEval
+	})
+	proc.Path = func(name string) string {
+		if name == "tmux" {
+			return "/usr/bin/tmux"
+		}
+		return "/opt/homebrew/bin/" + name
+	}
+	evalSymlinksFunc = func(p string) (string, error) {
+		base := filepath.Base(p)
+		return "/opt/homebrew/Cellar/" + base + "/1.2.3/bin/" + base, nil
+	}
 }
 
 // writeWiredRC creates a .zshrc inside a fresh temp dir containing shll's eval
 // block and returns the dir (suitable for ZDOTDIR).
 func writeWiredRC(t *testing.T) string {
 	t.Helper()
+	installTmuxPathFake(t, "/usr/bin/tmux")
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, ".zshrc"), []byte("export FOO=bar\n"+tNewBlockZsh), 0o644); err != nil {
 		t.Fatalf("write rc: %v", err)
@@ -138,6 +165,7 @@ func writeWiredRC(t *testing.T) string {
 // writeUnwiredRC creates a .zshrc with no shll block and returns its dir.
 func writeUnwiredRC(t *testing.T) string {
 	t.Helper()
+	installTmuxPathFake(t, "/usr/bin/tmux")
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, ".zshrc"), []byte("export FOO=bar\n"), 0o644); err != nil {
 		t.Fatalf("write rc: %v", err)
@@ -149,6 +177,7 @@ func writeUnwiredRC(t *testing.T) string {
 // close sentinel (locateBlock reports partial) and returns its dir.
 func writeCorruptRC(t *testing.T) string {
 	t.Helper()
+	installTmuxPathFake(t, "/usr/bin/tmux")
 	dir := t.TempDir()
 	corrupt := "export FOO=bar\n" + openSentinel + "\neval \"$(shll shell-init zsh)\"\n" // open, no close
 	if err := os.WriteFile(filepath.Join(dir, ".zshrc"), []byte(corrupt), 0o644); err != nil {
@@ -237,7 +266,7 @@ func TestDoctor_ProblemTailDenominatorCountsAllRows(t *testing.T) {
 	_ = runDoctor(context.Background(), false, rcEnv(dir), &stdout, &stderr)
 	out := stdout.String()
 
-	want := fmt.Sprintf("1 of %d tools have problems", len(Roster)+1)
+	want := fmt.Sprintf("1 of %d tools have problems", len(Roster)+2)
 	if !strings.Contains(out, want) {
 		t.Errorf("problem tail denominator wrong: want %q in output:\n%s", want, out)
 	}
@@ -259,8 +288,8 @@ func TestDoctor_UnreportableVersionFails(t *testing.T) {
 		if !strings.Contains(out, "fab-kit --version' failed") {
 			t.Errorf("state %d: missing reinstall suggestion:\n%s", state, out)
 		}
-		if !strings.Contains(out, "brew reinstall "+formulaPrefix+"fab-kit") {
-			t.Errorf("state %d: missing reinstall formula:\n%s", state, out)
+		if !strings.Contains(out, "shll update fab-kit") {
+			t.Errorf("state %d: missing update suggestion:\n%s", state, out)
 		}
 	}
 }
@@ -337,9 +366,11 @@ func TestDoctor_MissingDominatesWiring(t *testing.T) {
 // --- unresolvable $SHELL degradation ------------------------------------------
 
 func TestDoctor_UnresolvableShellDegradesToWarn(t *testing.T) {
+	installTmuxPathFake(t, "/usr/bin/tmux")
 	installFakeRunner(t, doctorFake(nil)) // all installed + runnable
 	// $SHELL is unsupported → wiring cannot resolve. Binary checks still run.
-	env := envFunc(map[string]string{"SHELL": "/bin/sh"})
+	dir := t.TempDir()
+	env := envFunc(map[string]string{"SHELL": "/bin/sh", releases.EnvShllHome: dir})
 
 	var stdout, stderr bytes.Buffer
 	err := runDoctor(context.Background(), false, env, &stdout, &stderr)
@@ -389,9 +420,9 @@ func TestDoctor_JSONShapeAndExit(t *testing.T) {
 	if err := json.Unmarshal(raw, &results); err != nil {
 		t.Fatalf("JSON unmarshal err = %v\noutput:\n%s", err, raw)
 	}
-	// One shll-first object plus one per roster tool.
-	if len(results) != len(Roster)+1 {
-		t.Fatalf("JSON has %d objects, want %d (shll + one per roster tool)", len(results), len(Roster)+1)
+	// One shll-first object plus one per roster tool plus tmux.
+	if len(results) != len(Roster)+2 {
+		t.Fatalf("JSON has %d objects, want %d (shll + roster + tmux)", len(results), len(Roster)+2)
 	}
 	// shll-first object, then roster order preserved (offset by 1).
 	if results[0].Tool != shllSelf.Name {
@@ -557,15 +588,19 @@ func TestDoctor_ShllRowNeverPerturbsExit(t *testing.T) {
 
 func TestDoctor_InstalledUntrustedWarns(t *testing.T) {
 	// brew ships `trust`; the tap is NOT trusted and only `hop` is individually
-	// trusted. So hop is OK, but every other installed roster tool WARNs as
-	// untrusted with the actionable suggestion. WARN → exit 0.
+	// trusted. Homebrew /Cellar/ tools WARN as untrusted with the actionable
+	// suggestion. WARN → exit 0.
+	installCellarPaths(t)
 	f := doctorFakeTrust(nil, trustState{
 		available:       true,
 		tapTrusted:      false,
 		trustedFormulae: []string{formulaPrefix + "hop"},
 	})
 	installFakeRunner(t, f)
-	dir := writeWiredRC(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".zshrc"), []byte("export FOO=bar\n"+tNewBlockZsh), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	var stdout, stderr bytes.Buffer
 	err := runDoctor(context.Background(), false, rcEnv(dir), &stdout, &stderr)
@@ -678,11 +713,15 @@ func TestDoctor_ShllRowNoTrustCheck(t *testing.T) {
 }
 
 func TestDoctor_UntrustedJSONWarn(t *testing.T) {
-	// --json parity: an installed-but-untrusted tool renders WARN with the
+	// --json parity: a Homebrew /Cellar/ untrusted tool renders WARN with the
 	// not-trusted suggestion in the JSON object too.
+	installCellarPaths(t)
 	f := doctorFakeTrust(nil, trustState{available: true, tapTrusted: false})
 	installFakeRunner(t, f)
-	dir := writeWiredRC(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".zshrc"), []byte("export FOO=bar\n"+tNewBlockZsh), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	var stdout, stderr bytes.Buffer
 	if err := runDoctor(context.Background(), true, rcEnv(dir), &stdout, &stderr); err != nil {
@@ -964,4 +1003,106 @@ func TestDoctor_RkDesktopJSONFields(t *testing.T) {
 	if r.Version == "" {
 		t.Errorf("rk-desktop object carries no version: %+v", r)
 	}
+}
+
+func TestDoctor_DirectManagedSkipsBrewTrustWarn(t *testing.T) {
+	// Direct-managed tools under SHLL_HOME never trigger brew-trust WARN even
+	// when brew trust is available and nothing is trusted.
+	dir := writeWiredRC(t)
+	home := filepath.Join(dir, "shll-home")
+	wtTool, _ := rosterTool("wt")
+	seedDirectInstall(t, home, "wt", "0.5.0", map[string]string{"wt": "wt"}, wtTool.releaseSpec().Symlinks)
+
+	f := doctorFakeTrust(nil, trustState{available: true, tapTrusted: false})
+	installFakeRunner(t, f)
+
+	var stdout, stderr bytes.Buffer
+	if err := runDoctor(context.Background(), false, rcEnv(dir), &stdout, &stderr); err != nil {
+		t.Fatalf("runDoctor err = %v", err)
+	}
+	if lineHas(stdout.String(), "wt", markerWarn) {
+		t.Errorf("direct-managed wt must not WARN on brew trust:\n%s", stdout.String())
+	}
+}
+
+func TestDoctor_TmuxRow_SystemManagedAndBelowFloor(t *testing.T) {
+	t.Run("system tmux 3.8a OK", func(t *testing.T) {
+		dir := writeWiredRC(t)
+		installFakeRunner(t, doctorFake(nil))
+		var stdout, stderr bytes.Buffer
+		if err := runDoctor(context.Background(), true, rcEnv(dir), &stdout, &stderr); err != nil {
+			t.Fatalf("runDoctor err = %v", err)
+		}
+		var results []doctorResult
+		if err := json.Unmarshal(stdout.Bytes(), &results); err != nil {
+			t.Fatal(err)
+		}
+		tm := resultByTool(results)["tmux"]
+		if tm.Status != markerOK || tm.Version != "3.8a" || tm.Source != releases.TmuxSourceSystem {
+			t.Errorf("tmux json = %+v, want OK / 3.8a / system", tm)
+		}
+	})
+
+	t.Run("shll-managed tmux 3.8a OK", func(t *testing.T) {
+		dir := writeWiredRC(t)
+		installTmuxPathFake(t, "") // no system tmux
+		home := filepath.Join(dir, "shll-home")
+		seedDirectInstall(t, home, "tmux", "3.8a", map[string]string{"tmux": "tmux"}, releases.TmuxSpec().Symlinks)
+		installFakeRunner(t, doctorFake(nil))
+
+		var stdout, stderr bytes.Buffer
+		if err := runDoctor(context.Background(), true, rcEnv(dir), &stdout, &stderr); err != nil {
+			t.Fatalf("runDoctor err = %v", err)
+		}
+		var results []doctorResult
+		if err := json.Unmarshal(stdout.Bytes(), &results); err != nil {
+			t.Fatal(err)
+		}
+		tm := resultByTool(results)["tmux"]
+		if tm.Status != markerOK || tm.Version != "3.8a" || tm.Source != releases.TmuxSourceManaged {
+			t.Errorf("tmux json = %+v, want OK / 3.8a / shll-managed", tm)
+		}
+	})
+
+	t.Run("system tmux 3.3a below floor FAILs", func(t *testing.T) {
+		dir := writeWiredRC(t)
+		f := doctorFake(nil)
+		base := f.respond
+		f.respond = func(req proc.Request) proc.Result {
+			if filepath.Base(req.Name) == "tmux" && len(req.Args) == 1 && req.Args[0] == "-V" {
+				return proc.Result{Stdout: []byte("tmux 3.3a\n")}
+			}
+			return base(req)
+		}
+		installFakeRunner(t, f)
+
+		var stdout, stderr bytes.Buffer
+		err := runDoctor(context.Background(), true, rcEnv(dir), &stdout, &stderr)
+		if !errors.Is(err, errSilent) {
+			t.Fatalf("err = %v, want errSilent (tmux < 3.8 FAILs)", err)
+		}
+		var results []doctorResult
+		if err := json.Unmarshal(stdout.Bytes(), &results); err != nil {
+			t.Fatal(err)
+		}
+		tm := resultByTool(results)["tmux"]
+		if tm.Status != markerFail || tm.Version != "3.3a" || !strings.Contains(tm.Suggestion, "below 3.8") {
+			t.Errorf("tmux json = %+v, want FAIL / 3.3a / below 3.8 hint", tm)
+		}
+	})
+
+	t.Run("missing tmux FAILs", func(t *testing.T) {
+		dir := writeWiredRC(t)
+		installTmuxPathFake(t, "")
+		installFakeRunner(t, doctorFake(nil))
+
+		var stdout, stderr bytes.Buffer
+		err := runDoctor(context.Background(), false, rcEnv(dir), &stdout, &stderr)
+		if !errors.Is(err, errSilent) {
+			t.Fatalf("err = %v, want errSilent (missing tmux FAILs)", err)
+		}
+		if !lineHas(stdout.String(), "tmux", markerFail) || !lineHas(stdout.String(), "tmux", suggestMissing) {
+			t.Errorf("expected tmux FAIL with install suggestion:\n%s", stdout.String())
+		}
+	})
 }

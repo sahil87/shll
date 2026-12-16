@@ -1,17 +1,21 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/sahil87/shll/internal/proc"
+	"github.com/sahil87/shll/internal/releases"
 )
 
 // installStdinTTY swaps the package-level stdinIsTTY seam for the test duration so
@@ -70,9 +74,13 @@ func installedFormulasFake(names ...string) *fakeRunner {
 }
 
 func fixedClock(t *testing.T) {
+	t.Helper()
+	t.Setenv(releases.EnvShllHome, t.TempDir())
 	t0 := time.Unix(1000, 0)
 	installFakeClock(t, t0, t0.Add(72*time.Second))
 }
+
+var _ = bufio.ErrTooLong
 
 func TestUninstall_WholeSuiteOneStreamedCall(t *testing.T) {
 	hop, gig, hexokit := formulaPrefix+"hop", formulaPrefix+"gig", formulaPrefix+"hexokit"
@@ -134,6 +142,7 @@ func TestUninstall_VerifiesEveryTargetAndReportsRetainedKeg(t *testing.T) {
 }
 
 func TestUninstall_VerificationProbesOnlyRemovedTargets(t *testing.T) {
+	t.Setenv(releases.EnvShllHome, t.TempDir())
 	// Only hop is installed. After removal, a probe of the never-targeted gig
 	// fails — verification must not read it, so the removal still succeeds.
 	hop, gig := formulaPrefix+"hop", formulaPrefix+"gig"
@@ -169,6 +178,7 @@ func TestUninstall_VerificationProbesOnlyRemovedTargets(t *testing.T) {
 }
 
 func TestUninstall_InventoryReadFailureStopsRemoval(t *testing.T) {
+	t.Setenv(releases.EnvShllHome, t.TempDir())
 	tests := []struct {
 		name   string
 		match  func(proc.Request) bool
@@ -211,6 +221,7 @@ func TestUninstall_InventoryReadFailureStopsRemoval(t *testing.T) {
 }
 
 func TestUninstall_VerificationFailureIsNotRemoval(t *testing.T) {
+	t.Setenv(releases.EnvShllHome, t.TempDir())
 	for _, failure := range []proc.Result{{ExitCode: 2, Stderr: []byte("Error: Cellar unreadable")}, {Err: errors.New("signal: killed")}} {
 		t.Run(fmt.Sprintf("%+v", failure), func(t *testing.T) {
 			hop := formulaPrefix + "hop"
@@ -245,6 +256,7 @@ func TestUninstall_VerificationFailureIsNotRemoval(t *testing.T) {
 }
 
 func TestUninstall_DevBuildOnlyRemovesInstalledFormulas(t *testing.T) {
+	t.Setenv(releases.EnvShllHome, t.TempDir())
 	hop := formulaPrefix + "hop"
 	f := installedFormulasFake(hop)
 	installFakeRunner(t, f)
@@ -268,6 +280,7 @@ func TestUninstall_DevBuildOnlyRemovesInstalledFormulas(t *testing.T) {
 }
 
 func TestUninstall_NothingInstalled(t *testing.T) {
+	t.Setenv(releases.EnvShllHome, t.TempDir())
 	f := installedFormulasFake()
 	installFakeRunner(t, f)
 
@@ -313,6 +326,7 @@ func TestUninstall_RejectsPositionalArgsBeforeBrew(t *testing.T) {
 }
 
 func TestUninstall_PromptAbortNoWrite(t *testing.T) {
+	t.Setenv(releases.EnvShllHome, t.TempDir())
 	f := installedFormulasFake(formulaPrefix + "hop")
 	installFakeRunner(t, f)
 	installStdinTTY(t, true)
@@ -337,6 +351,7 @@ func TestUninstall_PromptAbortNoWrite(t *testing.T) {
 }
 
 func TestUninstall_PromptMalformedAnswerAborts(t *testing.T) {
+	t.Setenv(releases.EnvShllHome, t.TempDir())
 	f := installedFormulasFake(formulaPrefix + "hop")
 	installFakeRunner(t, f)
 	installStdinTTY(t, true)
@@ -366,6 +381,7 @@ func TestUninstall_PromptAffirmativeProceeds(t *testing.T) {
 }
 
 func TestUninstall_CleanupHintsBeforeConfirmation(t *testing.T) {
+	t.Setenv(releases.EnvShllHome, t.TempDir())
 	hexokit := formulaPrefix + "hexokit"
 	f := installedFormulasFake(hexokit, shllFormula)
 	installFakeRunner(t, f)
@@ -414,6 +430,7 @@ func TestUninstall_YesBypassesPrompt(t *testing.T) {
 }
 
 func TestUninstall_NonTTYRefuses(t *testing.T) {
+	t.Setenv(releases.EnvShllHome, t.TempDir())
 	f := installedFormulasFake(formulaPrefix + "hop")
 	installFakeRunner(t, f)
 	installStdinTTY(t, false) // non-interactive stdin
@@ -432,6 +449,7 @@ func TestUninstall_NonTTYRefuses(t *testing.T) {
 }
 
 func TestUninstall_DryRunPreviewNoWritesBypassesGate(t *testing.T) {
+	t.Setenv(releases.EnvShllHome, t.TempDir())
 	hop, wt := formulaPrefix+"hop", formulaPrefix+"wt"
 	f := installedFormulasFake(hop, wt, shllFormula)
 	installFakeRunner(t, f)
@@ -457,6 +475,7 @@ func TestUninstall_DryRunPreviewNoWritesBypassesGate(t *testing.T) {
 }
 
 func TestUninstall_BatchFailureExitsOne(t *testing.T) {
+	t.Setenv(releases.EnvShllHome, t.TempDir())
 	hop, hexokit := formulaPrefix+"hop", formulaPrefix+"hexokit"
 	for _, result := range []proc.Result{{ExitCode: 1}, {Err: proc.ErrNotFound}} {
 		f := installedFormulasFake(hop, hexokit, shllFormula)
@@ -503,25 +522,74 @@ func TestUninstall_BatchFailureExitsOne(t *testing.T) {
 	}
 }
 
-func TestUninstall_BrewMissing(t *testing.T) {
+func TestUninstall_DirectBrewFreeRemovesAllAndPrunesDirs(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "shll-home")
+	t.Setenv(releases.EnvShllHome, home)
+
+	hkTool, _ := rosterTool("hexokit")
+	wtTool, _ := rosterTool("wt")
+	seedDirectInstall(t, home, "hexokit", "3.10.0", map[string]string{"hexokit": "hk"}, hkTool.releaseSpec().Symlinks)
+	seedDirectInstall(t, home, "wt", "0.5.0", map[string]string{"wt": "wt"}, wtTool.releaseSpec().Symlinks)
+	seedDirectInstall(t, home, "tmux", "3.8a", map[string]string{"tmux": "tm"}, releases.TmuxSpec().Symlinks)
+	seedDirectInstall(t, home, "shll", "0.9.0", map[string]string{"shll": "sh"}, shllSelf.releaseSpec().Symlinks)
+
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
-		if req.Name == brewBinary {
-			return proc.Result{Err: proc.ErrNotFound}
+		return proc.Result{Err: proc.ErrNotFound} // Brew-free machine
+	}}
+	installFakeRunner(t, f)
+	t0 := time.Unix(1000, 0)
+	installFakeClock(t, t0, t0.Add(2*time.Second))
+
+	var stdout, stderr bytes.Buffer
+	if err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, nil); err != nil {
+		t.Fatalf("runUninstall() = %v, stderr: %s", err, &stderr)
+	}
+	if _, err := os.Stat(home); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("expected empty managed home %s to be pruned, stat err = %v", home, err)
+	}
+	out := stdout.String()
+	for _, want := range []string{"Done — 4 of 4 tools succeeded", shllFarewellMsg, hexokitDaemonStopHint, shellUnwireHint} {
+		if !strings.Contains(out, want) {
+			t.Errorf("stdout missing %q:\n%s", want, out)
 		}
-		return proc.Result{}
+	}
+}
+
+func TestUninstall_DirectBrewFreeNothingInstalled(t *testing.T) {
+	t.Setenv(releases.EnvShllHome, filepath.Join(t.TempDir(), "empty-shll"))
+	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+		return proc.Result{Err: proc.ErrNotFound}
 	}}
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, nil)
-	if !errors.Is(err, errSilent) {
-		t.Fatalf("runUninstall err = %v, want errSilent", err)
+	if err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, nil); err != nil {
+		t.Fatalf("runUninstall() = %v, stderr: %s", err, &stderr)
 	}
-	if !strings.Contains(stderr.String(), uninstallBrewMissingHint) {
-		t.Errorf("stderr = %q, want the uninstall-specific brew-missing hint", stderr.String())
+	if !strings.Contains(stdout.String(), uninstallNothingMsg) {
+		t.Errorf("stdout = %q, want %q", stdout.String(), uninstallNothingMsg)
 	}
-	// The hint must say "shll uninstall", not "shll update"/"shll install".
-	if strings.Contains(stderr.String(), "shll update requires") || strings.Contains(stderr.String(), "shll install requires") {
-		t.Errorf("stderr = %q, must not use another command's brew-missing hint", stderr.String())
+}
+
+func TestUninstall_DirectDryRunNoDeletes(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "shll-home")
+	t.Setenv(releases.EnvShllHome, home)
+	wtTool, _ := rosterTool("wt")
+	seedDirectInstall(t, home, "wt", "0.5.0", map[string]string{"wt": "wt"}, wtTool.releaseSpec().Symlinks)
+
+	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+		return proc.Result{Err: proc.ErrNotFound}
+	}}
+	installFakeRunner(t, f)
+
+	var stdout, stderr bytes.Buffer
+	if err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, true, false, nil); err != nil {
+		t.Fatalf("runUninstall --dry-run = %v", err)
+	}
+	if !strings.Contains(stdout.String(), "Would uninstall 1 tools:") || !strings.Contains(stdout.String(), "remove ") {
+		t.Errorf("dry-run preview unexpected:\n%s", stdout.String())
+	}
+	if _, ok := releases.InstalledVersion(home, "wt", "wt"); !ok {
+		t.Errorf("dry-run must not delete wt")
 	}
 }

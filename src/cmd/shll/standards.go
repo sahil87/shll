@@ -102,7 +102,7 @@ var standardsRoster = []standard{
 	},
 	{
 		Name:        "update",
-		Description: "In-place `update` upgrade contract: `--skip-brew-update` probe, exit codes, brew-handling safety",
+		Description: "Direct GitHub Release updates + flipped `<tool> update` → `shll update <tool>` delegation, `PostUpdate` hooks, `checksums.txt`, exit codes",
 		Scope:       "binary",
 		SourcePath:  "docs/site/standards/update.md",
 		EmbedName:   "update.md",
@@ -123,7 +123,7 @@ var standardsRoster = []standard{
 	},
 	{
 		Name:        "install-composition",
-		Description: "Only the shll suite formula may `depends_on` roster formulas (never the reverse); probe siblings at runtime; install docs centralized on hexokit.com",
+		Description: "Direct GitHub Release suite install, managed `tmux >= 3.8`, headless `rk-desktop` skip, sibling probes (`shll install`), centralized docs on hexokit.com",
 		Scope:       "binary+repo",
 		SourcePath:  "docs/site/standards/install-composition.md",
 		EmbedName:   "install-composition.md",

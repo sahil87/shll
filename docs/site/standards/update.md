@@ -1,79 +1,70 @@
 # Standard: update
 
-How every CLI in the [HexoKit toolkit](https://hexokit.com/toolkit/) upgrades itself in place. Each tool exposes an `update` subcommand that swaps its own keg via Homebrew and runs whatever post-upgrade steps it owns; [shll](https://hexokit.com/shll/) composes those by delegating to each installed tool's `update` rather than calling `brew upgrade` itself — so no tool's post-upgrade side effects are lost.
+How every CLI in the [HexoKit toolkit](https://hexokit.com/toolkit/) upgrades itself in place. [shll](https://hexokit.com/shll/) owns direct binary downloads from GitHub Releases, SHA256 verification, atomic symlink swaps into `${XDG_DATA_HOME:-$HOME/.local/share}/shll/`, and optional post-swap hooks (`hexokit update --post-swap`). Each sub-tool's standalone `<tool> update` delegates **up** to `shll update <tool>` when `shll` is present, so standalone upgrades share one download/verification/cleanup engine without duplicating it across tools.
 
-This page is the **producer-facing standard**: what your tool's `update` must do. The consumer side — `shll update`'s probe-first ordering, the per-tool summary tail, and the post-upgrade release digest — is shll's job and lives in its own memory. A tool author's entire obligation is keeping `update` conformant to this page.
+This page is the **producer-facing standard**: what your tool's `update` and GitHub Releases must provide. The consumer side — `shll update`'s parallel probe/download pool, managed `tmux >= 3.8`, legacy Homebrew cleanup, and post-upgrade release digest — is shll's job.
 
-Scope is the **six roster tools** — `wt`, `idea`, `tu`, `hexokit`, `hop`, `fab-kit`. `shll` itself is out of producer scope: inside the delegation loop it self-upgrades with a direct `brew upgrade sahil87/tap/shll` rather than calling an `update` subcommand on itself — shll is the *consumer* here, delegating to the tools below.
+Scope is the **seven direct CLI roster tools** — `hexokit`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop` (plus `rk-desktop`, delegated through `rk desktop update`, and `shll` itself).
 
-This standard implements principle №7 of the [toolkit CLI principles](principles.md) (compose, don't reinvent — `shll update` delegates to your `update` instead of reaching into your keg), its brew-handling clause serves principle №6 (stateless, therefore retry-safe — a corrupted mid-swap keg is the antithesis of retry-safe), and its prompt-free clause tightens principle №1 (non-interactive by default) for this one subcommand.
+This standard implements principle №7 of the [toolkit CLI principles](principles.md) (compose, don't reinvent — `<tool> update` delegates up to `shll update <tool>`), principle №6 (stateless, atomic swap — a failed download or checksum mismatch leaves the previous version intact), and principle №1 tightened to prompt-free execution.
 
 ## Invocation contract
 
-`<tool> update` is uniform across the six roster tools:
+`<tool> update` is uniform across the roster:
 
-- **MUST expose an `update` subcommand** that upgrades the tool **in place** and runs the tool's own post-upgrade side effects (e.g. hexokit restarts its daemon). This is why `shll update` delegates to you instead of running `brew upgrade` directly — only your `update` knows what has to happen after the binary is swapped.
-- **MUST continue to work standalone.** `shll update` composes per-tool `update`; it never deprecates the direct invocation.
+- **MUST expose an `update` subcommand** that continues to work standalone.
+- **Delegate up to `shll update <tool>`** when `shll` is on `PATH` and the binary is shll-managed (under `shll/libexec` or `shll/bin`) or Homebrew-installed (so `shll` migrates it to direct installs). Stream stdio cleanly and return `shll`'s exit code.
+- **Fallback for standalone Homebrew-only hosts:** when `shll` is **not** on `PATH` and `os.Executable()` symlink resolution shows `/Cellar/`, fall back to `brew upgrade sahil87/tap/<formula>` and run any tool-owned post-upgrade steps.
+- **Degrade cleanly off-managed installs:** for a dev build or hand-placed binary outside `shll/` and `/Cellar/`, print a clear message (e.g. `"not installed via shll or Homebrew — upgrade it however you installed it"`) and exit `0`.
+
+## Post-swap hooks (`PostUpdate`) & `--allow-major` session-cycle guard
+
+Tools that own post-swap side effects (daemon restarts, companion legs) MUST expose a non-interactive post-swap hook rather than expecting `shll` to reimplement their internal lifecycle:
+
+- **Example (`hexokit`):** `hexokit update --post-swap` runs post-swap side effects (launcher symlink check, daemon restart if running, desktop/code-server legs) without re-downloading the CLI binary.
+- **Backward-compatible fallback:** `shll update` probes `<tool> update --help` for `--post-swap`; older `hexokit` binaries fall back to `hexokit daemon restart --if-running`.
+- **Major-version & live `< 3.8` `tmux` session-cycling guard (`--allow-major`):** when `shll update` would upgrade `hexokit` across a major version boundary (`major(latest) > major(installed)`) or install managed `tmux >= 3.8` while live `< 3.8` tmux servers are running, `shll update` refuses prompt-free on stderr unless `--allow-major` is passed (never prompting interactively on stdin). With `--allow-major`, `shll` runs a best-effort pre-cycle mux snapshot, atomically swaps binaries, and spawns a detached (`Setsid: true`) helper (`shll _cycle-tmux`) that kills non-`rk-daemon` `< 3.8` tmux servers before stopping `rk-daemon` and restarting `hexokit daemon start --if-not-running` on managed `tmux >= 3.8`.
 
 ## Prompt-free, unconditionally
 
-`shll update` delegates to each installed tool's `update` with **inherited stdio**, in the user's own terminal — so mid-compose, stdin typically *is* a TTY. That makes this clause deliberately **stricter than principle №1** of the [toolkit CLI principles](principles.md): №1's reconciliation blesses `Proceed? [y/N]` when a TTY is present (reference implementation: `shll uninstall`), but that reconciliation does not survive composition — a №1-conformant prompt stalls the delegation loop at tool *k* of 6. A watching user can answer it, but the composed run has silently acquired an interaction requirement it never advertised, and it blocks indefinitely whenever nobody is watching — a walked-away `shll update`, an agent-driven pane.
-
-So:
+Whether invoked directly (`<tool> update`) or via `shll`'s post-swap hook (`hexokit update --post-swap`), upgrades run unattended and may be invoked from automated scripts or agent panes where stdin is a TTY or `/dev/null`:
 
 - **MUST run to completion without any interactive prompt, in every environment — including when stdin is a TTY.** No confirmation question, no pager, no "press enter to continue".
-- **The obligation covers wrapped subprocesses too.** An `update` almost always wraps `brew` — the wrapped call MUST be invoked non-interactively; a prompt surfacing from a subprocess stalls the compose exactly like one from your own code.
-- **There is nothing to confirm.** An in-place upgrade is not a destructive write in the №5 sense — invoking `update` *is* the consent. A tool that wants a guard can offer `--dry-run`, never a prompt.
+- **The obligation covers wrapped subprocesses too.** Delegate with non-interactive flags/stdin as appropriate.
+- **There is nothing to confirm.** Invoking `update` *is* the consent. A tool that wants a preview can offer `--dry-run`, never a prompt.
 
-**Failure mode.** An `update` that prompts only when a TTY is present is conformant to №1 and to every other rule on this page — yet it breaks the compose in both directions. On a real TTY with no human watching — an agent driving `shll update` in a tmux/HexoKit pane — the prompt hangs invisibly until the harness times out. And when stdin is not a TTY, the tool refuses fast exactly as №1 requires — but `shll update`'s delegated argv is fixed (`<tool> update [--skip-brew-update]`; there is no way to thread `--yes` through), so the compose hard-fails with no recourse for the caller.
+## Compatibility flag `--skip-brew-update`
 
-## Advertise and honor `--skip-brew-update`
+Older `shll` releases pass `--skip-brew-update` when invoking `<tool> update`.
 
-`shll update` runs `brew update` **once** for the whole toolkit, then delegates to each tool's `update`. To avoid N redundant metadata refreshes, it appends `--skip-brew-update` to every tool whose `update` advertises support.
-
-Two rules with teeth:
-
-- **Advertise the flag as a literal substring.** `<tool> update --help` MUST contain the exact string `--skip-brew-update`. Discovery is a **substring presence check** on the help text (`strings.Contains`), never a regex — the flag string is a **frozen textual contract**, exactly like the [help-dump](help-dump.md) JSON shape. Reword the help line so the literal substring disappears and every `shll update` run silently degrades to N redundant `brew update`s.
-- **Honor it.** When invoked with `--skip-brew-update`, the tool MUST skip its own internal `brew update` metadata refresh (shll has already done it once, run-wide). The flag is a promise, not a hint.
+- **Keep `--skip-brew-update` accepted as a no-op** (and present in `<tool> update --help`) during the transition window so older `shll` binaries never fail with an unknown-flag error.
+- When running the `/Cellar/` Homebrew fallback (when `shll` is absent), honor `--skip-brew-update` by skipping internal `brew update --quiet`.
 
 ## Exit codes
 
-The exit code is the truth `shll update`'s **summary tail** reads for pass/fail; the post-upgrade **digest** ("what an upgrade brought") is driven separately, off the brew-read version transition per tool, not off this exit code. So the exit code MUST mean exactly what it says:
+- **MUST exit `0` on success**, including **already-up-to-date** ("nothing to upgrade" is not a failure).
+- **MUST exit non-zero only on genuine failure** — a failed delegation, broken fallback upgrade, or failed post-upgrade step.
 
-- **MUST exit `0` on success**, and success **includes already-up-to-date** — "nothing to upgrade" is not a failure.
-- **MUST exit non-zero only on genuine failure** — a real upgrade error, a broken keg, a failed post-upgrade step.
+## Brew-handling safety (fallback path)
 
-A tool that exits non-zero when there is simply nothing to do makes `shll update` report a false failure for the whole run.
+When running the `/Cellar/` Homebrew fallback:
 
-## Brew-handling safety
+- **MUST NOT send `SIGKILL` to `brew` mid-transaction** (`unlink`/`link` interruption corrupts the keg).
+- **MUST NOT impose a short hard timeout on `brew upgrade`**. Any bound SHOULD be generous and terminate gracefully via `SIGTERM` + grace.
 
-An `update` almost always wraps `brew upgrade`, and brew mutations are **not** interruptible without damage — a keg swap runs `brew unlink` then `brew link`, and a process killed between them leaves the tool half-installed (the observed symptom: `zsh: permission denied: <tool>`). So:
+## Release artifacts & `checksums.txt`
 
-- **MUST NOT send `SIGKILL` to a package-manager subprocess mid-transaction.** `SIGKILL` cannot be trapped, so brew gets no chance to finish or roll back the keg swap.
-- **MUST NOT impose a short hard timeout on `brew upgrade`.** brew can legitimately block for **minutes** on the network. Observed 2026-07-19: a stalled `api.github.com` call *inside* `brew upgrade` (Homebrew 6 makes an un-timed GitHub API call during every tap-formula upgrade) exceeded a wrapper's 120-second hard kill; the `SIGKILL` landed mid-swap, between `unlink` and `link`, and corrupted the keg — leaving a broken binary.
-- **If any bound exists, it SHOULD be generous and terminate gracefully.** Prefer `SIGTERM` plus a grace period (letting brew unwind cleanly), never `SIGKILL`; a bound sized for a network transfer, not a local command. A tool that must bound the call should also consider `HOMEBREW_NO_GITHUB_API=1` to sidestep the un-timed API call rather than reaching for a timeout at all.
+Direct installation verifies every download fail-closed before extracting or swapping:
 
-**Failure mode.** A short hard timeout plus `SIGKILL` is "conformant" to every other rule on this page while silently corrupting installs on any machine with a slow network moment — the exact incident that motivated this clause.
-
-## Self-update only when brew-installed
-
-A tool distributed via Homebrew SHOULD self-update through brew **only when it was brew-installed**, detected via `os.Executable()` symlink resolution — a resolved path containing `/Cellar/` marks a brew keg (the hop / fab-kit convention). A non-brew install (a `go install` dev build, a hand-placed binary) is not brew's to upgrade: degrade with a **clear message** ("not a brew install — upgrade it however you installed it") instead of erroring or running a `brew upgrade` that would target the wrong or a missing formula.
-
-## Naming and release alignment
-
-The update path is where a tool's brew/formula identity is load-bearing, so the toolkit's naming and release conventions live here:
-
-- **One name, four places.** The GitHub repo name, the roster/tool name shll knows it by, the tap formula leaf (`sahil87/tap/<leaf>`), and the binary name on `PATH` MUST all be the **same string**. `shll update` composes `brew upgrade sahil87/tap/<formula>` and delegates to the `<tool>` binary by that one name — a mismatch breaks the compose.
-- **`v{semver}` release tags.** Releases MUST be tagged `v{semver}` (e.g. `v1.4.2`), matching the brew formula version. `shll changelog` and the `shll update` post-upgrade digest consume these tags to render "what an upgrade brought" — an off-convention tag drops out of the digest.
-- **A rename MUST ship a `formula_renames.json` entry.** Renaming the tool (repo/formula/binary) MUST add a tap `formula_renames.json` entry so an installed old-name keg migrates on the next `brew upgrade` instead of orphaning. The `rk` → `run-kit` → `hexokit` renames are the precedent, and each carries an ongoing cost in shll (a legacy target alias and a legacy-name version probe per old name) — so a rename is a deliberate, tap-coordinated act, not a casual one.
+- **Consistent naming & `v{semver}` tags.** Releases MUST be tagged `v{semver}` (e.g. `v1.4.2`) and publish `.tar.gz` archives for `darwin/amd64`, `darwin/arm64`, `linux/amd64`, and `linux/arm64` matching the tool's declared tarball pattern in `shll`'s roster.
+- **MUST upload `checksums.txt`.** Each GitHub Release MUST include a `checksums.txt` asset generated with `LC_ALL=C sha256sum *.tar.gz > checksums.txt` alongside the platform tarballs. `shll` checks the GitHub Release API asset `digest` field first and falls back to `checksums.txt` (or `SHA256SUMS`) whenever API metadata is unavailable or rate-limited (`versions.json` fallback). Missing digests fail closed.
 
 ## Verifying conformance
 
-Before shipping a change that touches `update`:
+Before shipping a change that touches `update` or release packaging:
 
-- `<tool> update` exits `0` on success, **including when already up to date**; non-zero only on a genuine failure.
-- `<tool> update` runs to completion with **no interactive prompt in any environment, TTY included** — no code path reads stdin for a confirmation.
-- `<tool> update --help` output contains the literal substring `--skip-brew-update`, and passing the flag skips the tool's internal `brew update`.
-- No code path sends `SIGKILL` to `brew`, and no short hard timeout caps `brew upgrade` (any bound is generous and terminates via `SIGTERM` + grace).
-- If the tool self-updates via brew, it gates on a `/Cellar/`-resolved executable path and degrades with a clear message off-brew.
-- The repo name, tool name, tap formula leaf, and binary name are one string; releases are tagged `v{semver}`; any rename ships a `formula_renames.json` entry.
+- `<tool> update` delegates up to `shll update <tool>` when `shll` is on `PATH` and the install is shll- or brew-managed, falls back to Homebrew only under `/Cellar/` when `shll` is absent, and degrades clearly for dev builds.
+- `<tool> update` exits `0` on success (including already up to date) and runs prompt-free in all environments.
+- `<tool> update --help` retains `--skip-brew-update` as an accepted flag.
+- Any post-swap side effects live behind a dedicated hook (`--post-swap`) rather than duplicating download logic.
+- `.github/workflows/release.yml` tags `v{semver}`, builds all 4 `{os}-{arch}.tar.gz` tarballs, and uploads `checksums.txt`.

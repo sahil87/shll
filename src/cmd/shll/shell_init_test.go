@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -66,9 +67,9 @@ func TestShellInit_ZshAllIntegratorsInstalled(t *testing.T) {
 	if err := runShellInit(context.Background(), "zsh", &stdout, &stderr); err != nil {
 		t.Fatalf("runShellInit err = %v", err)
 	}
-	// Each contributing tool's init block is preceded by a `# ── <tool> ──`
-	// shell-comment separator (always plain ASCII, eval-safe), in roster order.
-	want := "# ── hexokit ──\n## hexokit init\nexport HK=1\n" +
+	// shll's PATH snippet precedes the roster blocks in deterministic order.
+	want := "# ── shll ──\n" + shllPathInitBlock() +
+		"# ── hexokit ──\n## hexokit init\nexport HK=1\n" +
 		"# ── wt ──\n## wt init\nexport WT=1\n" +
 		"# ── tu ──\n## tu init\nexport TU=1\n" +
 		"# ── hop ──\n## hop init\nexport HOP=1\n"
@@ -92,8 +93,8 @@ func TestShellInit_OnlyTuInstalled(t *testing.T) {
 	if err := runShellInit(context.Background(), "zsh", &stdout, &stderr); err != nil {
 		t.Fatalf("runShellInit err = %v", err)
 	}
-	if got, want := stdout.String(), "# ── tu ──\n## tu only\n"; got != want {
-		t.Fatalf("stdout = %q, want %q (only tu, with separator)", got, want)
+	if got, want := stdout.String(), "# ── shll ──\n"+shllPathInitBlock()+"# ── tu ──\n## tu only\n"; got != want {
+		t.Fatalf("stdout = %q, want %q (shll PATH + tu, with separator)", got, want)
 	}
 	// Uninstalled tools (hop, wt) get NO separator — the separator is emitted
 	// only for tools whose output reaches stdout (installed + non-erroring).
@@ -117,8 +118,8 @@ func TestShellInit_OnlyHopInstalled(t *testing.T) {
 	if err := runShellInit(context.Background(), "bash", &stdout, &stderr); err != nil {
 		t.Fatalf("runShellInit err = %v", err)
 	}
-	if got, want := stdout.String(), "# ── hop ──\n## hop bash\n"; got != want {
-		t.Fatalf("stdout = %q, want %q (only hop, with separator)", got, want)
+	if got, want := stdout.String(), "# ── shll ──\n"+shllPathInitBlock()+"# ── hop ──\n## hop bash\n"; got != want {
+		t.Fatalf("stdout = %q, want %q (shll PATH + hop, with separator)", got, want)
 	}
 	if stderr.Len() != 0 {
 		t.Fatalf("stderr should be empty for missing tu and wt, got %q", stderr.String())
@@ -137,8 +138,8 @@ func TestShellInit_OnlyWtInstalled(t *testing.T) {
 	if err := runShellInit(context.Background(), "zsh", &stdout, &stderr); err != nil {
 		t.Fatalf("runShellInit err = %v", err)
 	}
-	if got, want := stdout.String(), "# ── wt ──\n## wt only\n"; got != want {
-		t.Fatalf("stdout = %q, want %q (only wt, with separator)", got, want)
+	if got, want := stdout.String(), "# ── shll ──\n"+shllPathInitBlock()+"# ── wt ──\n## wt only\n"; got != want {
+		t.Fatalf("stdout = %q, want %q (shll PATH + wt, with separator)", got, want)
 	}
 	if stderr.Len() != 0 {
 		t.Fatalf("stderr should be empty for missing tu and hop, got %q", stderr.String())
@@ -161,8 +162,8 @@ func TestShellInit_OnlyHexokitCompletionOnly(t *testing.T) {
 	if err := runShellInit(context.Background(), "zsh", &stdout, &stderr); err != nil {
 		t.Fatalf("runShellInit err = %v", err)
 	}
-	if got, want := stdout.String(), "# ── hexokit ──\n"+completionOnly; got != want {
-		t.Fatalf("stdout = %q, want %q (only hexokit, with separator)", got, want)
+	if got, want := stdout.String(), "# ── shll ──\n"+shllPathInitBlock()+"# ── hexokit ──\n"+completionOnly; got != want {
+		t.Fatalf("stdout = %q, want %q (shll PATH + hexokit, with separator)", got, want)
 	}
 	if stderr.Len() != 0 {
 		t.Fatalf("stderr should be empty, got %q", stderr.String())
@@ -188,7 +189,7 @@ func TestShellInit_HexokitFailureDropped(t *testing.T) {
 	if !errors.Is(err, errSilent) {
 		t.Fatalf("err = %v, want errSilent", err)
 	}
-	if got, want := stdout.String(), "# ── wt ──\nWT\n"; got != want {
+	if got, want := stdout.String(), "# ── shll ──\n"+shllPathInitBlock()+"# ── wt ──\nWT\n"; got != want {
 		t.Fatalf("stdout = %q, want %q (hexokit's failure must not reach stdout)", got, want)
 	}
 	if !strings.Contains(stderr.String(), "shll shell-init: hexokit:") {
@@ -204,8 +205,43 @@ func TestShellInit_NoIntegratingToolsInstalled(t *testing.T) {
 	if err := runShellInit(context.Background(), "zsh", &stdout, &stderr); err != nil {
 		t.Fatalf("runShellInit err = %v", err)
 	}
-	if stdout.Len() != 0 {
-		t.Fatalf("stdout should be empty (eval-safe no-op), got %q", stdout.String())
+	want := "# ── shll ──\n" + shllPathInitBlock()
+	if stdout.String() != want {
+		t.Fatalf("stdout = %q, want %q (shll PATH block only)", stdout.String(), want)
+	}
+}
+
+func TestShellInit_PathOrderingAndIdempotencyInRealShells(t *testing.T) {
+	f := shellInitFake(map[string]bool{}, nil, nil)
+	installFakeRunner(t, f)
+
+	var stdout, stderr bytes.Buffer
+	if err := runShellInit(context.Background(), "bash", &stdout, &stderr); err != nil {
+		t.Fatalf("runShellInit err = %v", err)
+	}
+	snippet := stdout.String()
+
+	for _, shellBin := range []string{"bash", "zsh"} {
+		if _, err := exec.LookPath(shellBin); err != nil {
+			continue
+		}
+		t.Run(shellBin, func(t *testing.T) {
+			// Double eval with rk/shims already on PATH: rk/shims must stay ahead
+			// of shll/bin, and shll/bin must appear exactly once.
+			script := "export HOME=/tmp/u XDG_DATA_HOME=/tmp/u/.local/share SHLL_HOME=''\n" +
+				"export PATH=/tmp/u/.local/share/rk/shims:/usr/bin:/bin\n" +
+				snippet + "\n" + snippet + "\n" +
+				`printf '%s' "$PATH"`
+			cmd := exec.Command(shellBin, "-c", script)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("%s eval failed: %v\n%s", shellBin, err, out)
+			}
+			want := "/tmp/u/.local/share/rk/shims:/tmp/u/.local/share/shll/bin:/usr/bin:/bin"
+			if string(out) != want {
+				t.Errorf("%s PATH = %q, want %q", shellBin, string(out), want)
+			}
+		})
 	}
 }
 
@@ -236,7 +272,8 @@ func TestShellInit_DeterministicOrder(t *testing.T) {
 	if a.String() != b.String() {
 		t.Fatalf("non-deterministic output: %q vs %q", a.String(), b.String())
 	}
-	want := "# ── hexokit ──\nHK\n# ── wt ──\nWT\n# ── tu ──\nTU\n# ── hop ──\nHOP\n"
+	want := "# ── shll ──\n" + shllPathInitBlock() +
+		"# ── hexokit ──\nHK\n# ── wt ──\nWT\n# ── tu ──\nTU\n# ── hop ──\nHOP\n"
 	if a.String() != want {
 		t.Fatalf("order = %q, want %q (HK then WT then TU then HOP in roster order, each separator-prefixed)", a.String(), want)
 	}
@@ -309,7 +346,8 @@ func TestShellInit_SubToolFailure(t *testing.T) {
 	// stdout must be eval-safe — wt and tu (each with separator) reach stdout,
 	// while hop (last in roster order) contributes NO bytes and NO `# ── hop ──`
 	// separator (the separator is emitted only on the success-write path).
-	want := "# ── wt ──\nWT\n# ── tu ──\nTU\n"
+	want := "# ── shll ──\n" + shllPathInitBlock() +
+		"# ── wt ──\nWT\n# ── tu ──\nTU\n"
 	if stdout.String() != want {
 		t.Fatalf("stdout = %q, want %q (hop's failure must not pollute stdout or get a separator; tu and wt still contribute)", stdout.String(), want)
 	}

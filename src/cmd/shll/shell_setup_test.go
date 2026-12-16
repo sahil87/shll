@@ -12,13 +12,13 @@ import (
 // Canonical block fragments under the NEW combined sentinel, for test
 // readability. The exact bytes are load-bearing (findBlock/uninstall match them
 // literally), so they live in one place here mirroring the source constants.
-const (
-	tNewBlockZsh    = "# >>> shll >>>\neval \"$(shll shell-init zsh)\"\n# <<< shll <<<\n"
-	tNewBlockBash   = "# >>> shll >>>\neval \"$(shll shell-init bash)\"\n# <<< shll <<<\n"
+var (
+	tNewBlockZsh    = openSentinel + "\n" + shllPathInitBlock() + "eval \"$(shll shell-init zsh)\"\n" + closeSentinel + "\n"
+	tNewBlockBash   = openSentinel + "\n" + shllPathInitBlock() + "eval \"$(shll shell-init bash)\"\n" + closeSentinel + "\n"
 	tLegacyBlockZsh = "# >>> shll shell-init >>>\neval \"$(shll shell-init zsh)\"\n# <<< shll shell-init <<<\n"
 	// tStaleExportBlockZsh is a block left behind by a former `--trust-tap`
 	// install: it carries the now-unmanaged export line above the eval line. The
-	// next plain `shll shell-setup` run must rewrite it to the eval-only block.
+	// next plain `shll shell-setup` run must rewrite it to the managed block.
 	tStaleExportBlockZsh = "# >>> shll >>>\nexport HOMEBREW_REQUIRE_TAP_TRUST=1\neval \"$(shll shell-init zsh)\"\n# <<< shll <<<\n"
 )
 
