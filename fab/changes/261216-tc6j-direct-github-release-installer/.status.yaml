@@ -8,8 +8,8 @@ progress:
     intake: done
     apply: done
     review: done
-    hydrate: active
-    ship: pending
+    hydrate: done
+    ship: active
     review-pr: pending
 plan:
     generated: true
@@ -32,24 +32,26 @@ stage_metrics:
     intake: {started_at: "2026-12-16T14:57:24Z", driver: fab-new, iterations: 1, completed_at: "2026-12-16T15:06:14Z", first_started_at: "2026-12-16T14:57:24Z", active_s: 224}
     apply: {started_at: "2026-12-16T15:54:11Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-16T15:58:08Z", first_started_at: "2026-12-16T15:06:14Z", active_s: 2388}
     review: {started_at: "2026-12-16T15:58:08Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-16T16:04:36Z", first_started_at: "2026-12-16T15:42:05Z", active_s: 1114}
-    hydrate: {started_at: "2026-12-16T16:04:36Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-16T16:04:36Z"}
+    hydrate: {started_at: "2026-12-16T16:04:36Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-16T16:09:36Z", first_started_at: "2026-12-16T16:04:36Z", active_s: 300}
+    ship: {started_at: "2026-12-16T16:09:36Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-16T16:09:36Z"}
 prs: []
 base_branch: main
 change_type_source: explicit
 true_impact:
-    added: 6595
-    deleted: 6557
-    net: 38
+    added: 6679
+    deleted: 6561
+    net: 118
     excluding:
-        added: 5895
-        deleted: 6490
-        net: -595
+        added: 5955
+        deleted: 6494
+        net: -539
     tests:
-        added: 2347
-        deleted: 4226
-        net: -1879
-    computed_at: "2026-12-16T15:58:08Z"
-    computed_at_stage: apply
+        added: 2392
+        deleted: 4225
+        net: -1833
+    computed_at: "2026-12-16T16:09:36Z"
+    computed_at_stage: hydrate
+summary: Direct GitHub Release installer/updater (Option 2), managed tmux >= 3.8, headless rk-desktop skip, --allow-major session-cycle guard, direct scripts/install.sh, release checksums.txt, and updated standards
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-16T16:04:36Z
+last_updated: 2026-12-16T16:09:36Z

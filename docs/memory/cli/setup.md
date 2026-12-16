@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "`shll setup` — the re-runnable machine-wiring family: bare `setup` runs both halves (worst-wins exit, `--yes`/`-y` only); `setup shell [shell]` (sentinel-wrapped rc block, idempotent, `--print`/`--uninstall`/`--rc-file`); `setup agent` (two-tier skill placement — `~/.agents/skills/` unconditional, `~/.claude/skills/` gated on `claude` — plus `hexokit agent teardown` (when the installed hexokit has it) then `hexokit agent setup` delegation). Hidden old spellings `shell-setup` (alias `shell-install`) and `agent-setup` delegate silently for one release cycle."
+description: "`shll setup` — consolidated machine wiring: bare `setup` runs both halves; `setup shell [shell]` writes `shll/bin` PATH (`rk/shims`-preserving) + `eval` sentinel block; `setup agent` places two-tier `shll-toolkit` skills and delegates `hexokit agent teardown`/`setup`. Hidden compat spellings `shell-setup` and `agent-setup`."
 ---
 # cli/setup
 
@@ -47,10 +47,18 @@ shll setup shell --rc-file <path>        # override rc-file derivation entirely
 
 The hidden spellings dispatch identically: `shll shell-setup zsh`, and `shll shell-install zsh` via the carried alias.
 
-The single managed line this command writes:
+The block holds the idempotent `shll/bin` `PATH` + `rk/shims`-ordering snippet (`shllPathInitLines`) immediately followed by `eval "$(shll shell-init <shell>)"`, so fresh shells resolve `shll` and managed `tmux` without Homebrew's `brew shellenv` while keeping `rk/shims` ahead of `shll/bin`:
 
 ```
-eval "$(shll shell-init zsh)"             # always — the only managed line
+# >>> shll >>>
+_shll_bin="${SHLL_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/shll}/bin"
+case ":${PATH}:" in *":${_shll_bin}:"*) ;; *) PATH="${_shll_bin}${PATH:+:${PATH}}" ;; esac
+_rk_shims="${XDG_DATA_HOME:-$HOME/.local/share}/rk/shims"
+case ":${PATH}:" in ":${_rk_shims}:"*) ;; *":${_rk_shims}:"*) _p=":${PATH}:"; _pre="${_p%%:${_rk_shims}:*}"; _post="${_p#*:${_rk_shims}:}"; _pre="${_pre#:}"; _post="${_post%:}"; _rest="${_pre}${_pre:+${_post:+:}}${_post}"; PATH="${_rk_shims}${_rest:+:${_rest}}"; unset _p _pre _post _rest ;; esac
+export PATH
+unset _shll_bin _rk_shims
+eval "$(shll shell-init <shell>)"
+# <<< shll <<<
 ```
 
 The eval line is the cross-tool composition entry point — see [cli/shell-init](/cli/shell-init.md). `setup shell` exists so the user does not have to know which rc file to paste it into, nor remember to dedupe on re-install.
@@ -96,10 +104,11 @@ The `--rc-file <path>` flag short-circuits derivation entirely: the supplied pat
 
 ### Sentinel block format (exact)
 
-The shll-managed block uses the **`# >>> shll >>>` / `# <<< shll <<<`** sentinel pair (note the close sentinel uses three `<` chars). It holds exactly **one** managed line — the eval line:
+The shll-managed block uses the **`# >>> shll >>>` / `# <<< shll <<<`** sentinel pair (note the close sentinel uses three `<` chars). It holds the `shllPathInitLines` PATH + `rk/shims`-ordering guard followed by the eval line:
 
 ```
 # >>> shll >>>
+... (shllPathInitLines) ...
 eval "$(shll shell-init <shell>)"
 # <<< shll <<<
 ```

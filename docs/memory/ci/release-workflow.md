@@ -22,8 +22,9 @@ Per Constitution VI, releases are cut by tagging `v*`; the workflow cross-compil
 3. **setup-go** (from `src/go.mod`).
 4. **Extract version from tag** (`steps.version`) — emits `tag` (e.g. `v0.5.0`) and `version` (`0.5.0`).
 5. **Cross-compile** — `darwin/{arm64,amd64}` + `linux/{arm64,amd64}`, `CGO_ENABLED=0`, ldflags `-X main.version=<tag>`, tarred into `dist/`.
-6. **Determine release notes base tag** + **Create GitHub Release** (`softprops/action-gh-release`, attaches `dist/*.tar.gz`).
-7. **Update Homebrew tap** — clones `sahil87/homebrew-tap` with `HOMEBREW_TAP_TOKEN`, renders `Formula/shll.rb` from `.github/formula-template.rb`, commits and pushes directly (single-repo, no race).
+6. **Generate checksums** — `(cd dist && LC_ALL=C sha256sum shll-*.tar.gz > checksums.txt)`.
+7. **Determine release notes base tag** + **Create GitHub Release** (`softprops/action-gh-release`, attaches `dist/*.tar.gz` and `dist/checksums.txt`).
+8. **Update Homebrew tap** — clones `sahil87/homebrew-tap` with `HOMEBREW_TAP_TOKEN`, renders `Formula/shll.rb` from `.github/formula-template.rb`, commits and pushes directly (kept during the direct-install transition window so Homebrew users can upgrade to the migration-capable `shll` release).
 
 All third-party actions are pinned to commit SHAs.
 

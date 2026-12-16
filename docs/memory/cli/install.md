@@ -1,16 +1,16 @@
 ---
 type: memory
-description: "`shll install` — whole-suite install and repair, per-formula trust for missing Homebrew tools, delegated rk-desktop install, dry-run, and automatic shell and agent setup. First command in the bootstrap hand-off."
+description: "`shll install` — Brew-free parallel GitHub Release install and repair into `${XDG_DATA_HOME:-$HOME/.local/share}/shll/`, managed `tmux >= 3.8` provisioning, delegated `rk-desktop` install with macOS-only and headless Linux skips, `--dry-run`, and automatic shell and agent setup."
 ---
 # cli/install
 
-`shll install` installs or repairs the whole toolkit. It installs missing brew-managed roster formulas individually and delegates rk-desktop to `rk desktop install` when its probe permits it. An out-of-band removal is repaired by installing the missing formula directly, even if shll itself is current.
+`shll install` installs or repairs the whole toolkit directly from GitHub Releases without Homebrew or `sudo`. It provisions managed `tmux >= 3.8` when needed, downloads and SHA256-verifies missing direct roster tools in parallel, delegates `rk-desktop` to `rk desktop install`, and runs post-install shell and agent wiring.
 
-Source: `src/cmd/shll/install.go`, with shared brew helpers in `src/cmd/shll/brew.go`; the roster and the delegated (non-brew) seam (`Tool.Install`/`Tool.Probe`, `brewManaged()`) live in `src/cmd/shll/tools.go` — see [cli/commands §hardcoded tool roster](/cli/commands.md#hardcoded-tool-roster).
+Source: `src/cmd/shll/install.go`, shared helpers in `src/cmd/shll/direct.go`, and the release engine in [`internal/releases`](/internal/releases.md).
 
 ## The `curl | sh` upstream entry point
 
-The [bootstrap](/ci/install-bootstrap.md) prepares Homebrew, trusts shll and its tap dependencies, and installs or upgrades shll. It forwards dash-prefixed arguments to `shll install` and runs `exec shll update` after a successful install. Legacy tool names at the bootstrap entry point are ignored with one stderr note.
+The [bootstrap](/ci/install-bootstrap.md) downloads and verifies `shll` directly from GitHub Releases and finishes with a single `exec "$shll_home/bin/shll" update --setup "$@"` pass forwarding dash-prefixed flags such as `--no-agent-setup` and `--no-shell-setup`.
 
 ```sh
 curl -fsSL https://hexokit.com/install | sh
@@ -19,296 +19,44 @@ curl -fsSL https://hexokit.com/install | sh -s -- --no-agent-setup
 
 ## Behavior contract
 
-The full happy/unhappy paths, in the order `runInstall` evaluates them (`src/cmd/shll/install.go`):
-
-1. **Validate arguments and Homebrew.** Any positional argument exits 1 before a brew probe. If `hasBrew(ctx)` reports missing Homebrew, print `shll install requires Homebrew. Install from https://brew.sh` to stderr and exit 1. After the guards pass, print `shll — already present / self-managed` to stdout.
-
-2. **Partition the roster into missing brew-managed and missing delegated tools.** Iterate the roster in order (`hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop`): a brew-managed tool probes via `isInstalled(ctx, t.Formula)` and collects into `missingBrew`; a delegated (non-brew) tool classifies via `delegatedInstallState(ctx, t)` — `delegatedAbsent` collects into `missingDelegated`, while `delegatedRefused`/`delegatedUnprobed` become skip-with-note lines (never install attempts, never failures) printed to stdout before any roster framing. See [The delegated (non-brew) install path](#the-delegated-non-brew-install-path--rk-desktop). The install step for a missing HexoKit keg uses `brew install sahil87/tap/hexokit`. A present tool is skipped (idempotent). The probes are reads, so they run in dry-run too — only the writes are skipped.
-
-3. **Nothing missing → short-circuit.** If `len(missingBrew) == 0 && len(missingDelegated) == 0`, write `All shll tools already installed.` to stdout, then (unless `--dry-run`) run the [post-install auto-run steps](#the-post-install-auto-run-steps-and-the-next-steps-block) via `runPostInstallSetup(ctx, env, stdout, stderr, colorEnabled(stdout), noShellSetup, noAgentSetup)`, and return nil. Exit code: 0. No `brew update` is invoked — there's nothing to install. (A re-runner who never wired their shell gets wired from this path — the steps are idempotent, so the short-circuit re-runner is their exact beneficiary.)
-
-4. **No `brew update --quiet`.** Unlike `shll update`, `shll install` does NOT refresh brew metadata first. `brew install sahil87/tap/<formula>` resolves the formula via the tap directly, and the spec freezes this distinction (Design Decision: install ≠ update). `TestInstall_NoBrewUpdateInvoked` pins the contract.
-
-5. **Sequential per-tool install, two phases — brew-managed first, then delegated (0854, t26g).** Phase 1 walks `missingBrew`: for each missing brew-managed tool in roster order, print its per-tool header (see [Per-tool output separation](#per-tool-output-separation)), then — when trust is enabled — record per-formula trust via `brewTrustFormula(ctx, stdout, stderr, t.Formula)` *immediately before* the action `runChild(brewBinary, "install", t.Formula)`. The trust step is interleaved in the per-tool loop (not a separate up-front pass), so trust stays adjacent to the install it unblocks (installed ≠ trusted). Phase 2 walks `missingDelegated` after every brew install — the delegated tools sit behind their runtime prerequisite (rk-desktop behind hexokit), so the prerequisite's brew install has just run when the delegation fires. Each delegated tool is re-probed at its turn (a failed hexokit install above cascades rk-desktop to a skip-with-note rather than a doomed delegation), then the write delegates to the tool's `Install` argv via the streamed-tail helper — no `brew trust`, no `brew install`. Best-effort across both phases: on per-tool install failure (transport error or non-zero exit), set `anyFailed = true` and `continue`; a delegated skip never sets it. The `[N/M]` counter runs across both phases (`M = len(missingBrew) + len(missingDelegated)`). All write children (trust, `brew install`, the delegated `Install` argv) ride the null-stdin streamed-tail transport via `runStreamedChild` — see [Determinate OSC 9;4](#determinate-osc-94-tty-write-phase). See [Per-formula trust before install](#per-formula-trust-before-install) and [The delegated (non-brew) install path](#the-delegated-non-brew-install-path--rk-desktop).
-
-6. **Summary tail, then the post-install auto-run steps.** After the loop, print one summary line via `printSummaryTail` (see [Per-tool output separation](#per-tool-output-separation)), then run the [post-install auto-run steps](#the-post-install-auto-run-steps-and-the-next-steps-block) via `runPostInstallSetup(ctx, env, stdout, stderr, color, noShellSetup, noAgentSetup)` — reusing the loop's single `color` decision, and run **regardless of `anyFailed`** (the steps are best-effort and orthogonal to install outcome). If `anyFailed`, return `errSilent` (exit 1); else return nil (exit 0). The tail is presentation-only and does not change the exit code.
-
-## The prepended shll-first informational line
-
-After the argument and Homebrew guards, `runInstall` prints `shll — already present / self-managed` (`shllSelfInstallNote`) to stdout. It precedes the nothing-to-do message, the dry-run table, or the install loop. The first line represents shll in the [shll-first display order](/cli/commands.md#the-shared-shllself-descriptor). The brew install commands act on the missing roster formulas.
-
-## Exit codes
-
-| Condition | Exit code |
-|-----------|-----------|
-| All installs succeeded (or all-already-installed branch) | 0 |
-| Any positional argument | 1 (via `errSilent`, before any brew work) |
-| `brew` not on PATH | 1 (via `errSilent`, hint already on stderr) |
-| A delegated tool skipped — platform refusal or prerequisite unavailable (t26g) | unaffected — a skip-with-note, never a failure |
-| Any per-tool install failed (`brew install` or a delegated `Install` argv) | 1 (via `errSilent`, after all missing tools attempted) |
-
-## Per-tool output separation
-
-`shll install` mirrors `shll update`'s framing exactly, via the same shared helper `src/cmd/shll/ui.go` (see [cli/commands](/cli/commands.md#file-layout-srccmdshll)) — no TTY/`NO_COLOR`/glyph logic is duplicated in `install.go`.
-
-- **Per-tool header with `[N/M]` progress counter (6vuo; color form 13k3).** Before each missing tool's install output, `printToolHeader(stdout, name, pos, total, color)` (`install.go` — driven by the shared `installHeader` closure, whose `pos` runs 1-based across BOTH install phases) writes `▸ [N/M] <tool>` (color TTY — the whole `▸ [N/M] <tool>` run is one bold-cyan span, mirroring update via the shared `printToolHeader`) / `==> [N/M] <tool>` (plain ASCII), in roster order, where `N` is the 1-based position and `M = len(missingBrew) + len(missingDelegated)` — already known up front, so no separate denominator computation is needed (unlike `update`, where `M` is derived from the probe results). The roster is importance-descending with dependency adjacency (`hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop` — t26g), so the headers for the *missing subset* print in that relative order — e.g. with `hop`+`wt`+`rk-desktop` already installed, the missing set `{hexokit, fab-kit, gig, idea, tu}` yields `==> [1/5] hexokit`, `==> [2/5] fab-kit`, `==> [3/5] gig`, `==> [4/5] idea`, `==> [5/5] tu` (`TestInstall_HeadersAndTail` golden, with the `Done — 5 of 5 tools succeeded in 1m12s.` tail). See [cli/commands §hardcoded tool roster](/cli/commands.md#hardcoded-tool-roster) for the ordering rationale.
-- **Section spacing (6vuo).** A single blank line precedes each per-tool header **except the first** (`install.go:281`, `if pos > 1` — and a delegated-phase skip note prints inline with its own preceding blank line, `install.go:332`), and a single blank line precedes the summary tail (`install.go:358`) — so each tool's streamed output is separated from the next header and the tail. The all-already-installed short-circuit emits no blank lines.
-- **Summary tail with run duration (6vuo).** After the loop, `printSummaryTail(stdout, succeeded, total, elapsed, color)` (`install.go:359`, `total = len(missingBrew) + len(missingDelegated)`) writes `Done — N of M tools succeeded in <dur>.` (green `✓` when color) or `X succeeded, Y failed in <dur> — see above.` (duration before the em-dash), by **exit code only** — `succeeded` counts installs that exited 0, mirroring the same per-tool facts that drive `anyFailed`. The duration is a run fact, not an outcome claim — the tail still never claims "installed" vs. "up-to-date" (the honesty constraint). Presentation-only; does not change the exit code. Elapsed is measured via the injectable `nowFunc` clock seam (`clock.go`), captured at `install.go:273` **after** the short-circuit and the dry-run branch return, so it covers only the install phase.
-- **Stream discipline.** Header and tail go to **stdout** (the stream the install children are streamed onto), never stderr.
-- **Color gating.** One `colorEnabled(stdout)` decision (TTY via `golang.org/x/term` AND `NO_COLOR` unset), reused for headers and tail; `bytes.Buffer` test writers hit the plain-ASCII branch.
-- **Empty case emits no header, no tail, no counter, no spacing, no duration.** The all-already-installed short-circuit (step 3) runs no loop, so the *install-loop framing* it would emit is absent — no `==> [N/M]` header, no tail, no blank lines, no duration; only the install-loop path carries those markers. Its install-message line stays `All shll tools already installed.\n` (the `allInstalledMsg` constant). **The shll-first informational line precedes it** (`shll — already present / self-managed\n` then `All shll tools already installed.\n`) on this non-early-error path (bb7r) — see [The prepended shll-first informational line](#the-prepended-shll-first-informational-line); pinned by the `TestInstall_AllAlreadyInstalled`/`TestInstall_EmptyCaseNoHeaderNoTail` goldens.
-
-The helper details (named SGR constants, the `colorEnabled` gating, the honesty constraint on the tail, the `[N/M]` counter, the `formatDuration` form, and the `nowFunc` clock seam) are documented once under [cli/update](/cli/update.md#per-tool-output-separation); `install` consumes the identical helpers.
-
-## Determinate OSC 9;4 (tty write phase)
-
-On a tty, `shll install`'s write phase emits determinate OSC 9;4 progress and streams its write children through the null-stdin streamed-tail transport (yud0), one linear stream with full scrollback. The shared transport mechanics — null stdin (a prompt attempt reads EOF and fails fast), the live tee, and the bounded tail capture — are documented once under [cli/update §null-stdin streamed children](/cli/update.md#null-stdin-streamed-children), as is the still-waiting heartbeat every write child inherits through `runStreamedChild` ([cli/update §silence heartbeat](/cli/update.md#silence-heartbeat-on-write-phase-children)) (e3x5). Install's own wiring:
-
-- **Construction point.** The `progressReporter` is constructed at write-phase start (`install.go`, after the dry-run branch and the all-already-installed short-circuit return — the dry-run/short-circuit/brew-missing/positional-argument paths construct nothing and emit zero OSC bytes), with `defer progress.remove()`.
-- **Streamed-tail children.** Trust (`brewTrustFormula`), each `brew install <formula>`, and each delegated `t.Install` argv (e.g. `rk desktop install`) run through `runStreamedChild` (`brew.go`) — null stdin and a live tee to the run's writers.
-- **Determinate OSC 9;4 progress (R7 parity with update).** `newProgressReporter(stderr, env)` — stderr, tmux-passthrough-wrapped, tty-gated, presentation-only — emits `set((pos-1)*100/total)` at each tool boundary inside `installHeader`, an `errorState(pos*100/total)` pulse at each per-tool failure, and a final `set(100)` (all succeeded) or `errorState(100)` (any failure) that holds through the summary tail and post-install setup until the deferred `remove()`. Progress is honest `k/n` steps over the tools acted on — never a synthetic percent.
-
-The design rationale for the shared mechanics lives with update: [tee-with-pipe transport](/cli/update.md#tee-with-pipe-transport-for-write-phase-children-not-pty-and-not-inherited-fds), [stdin hardening scoped to the write-phase children](/cli/update.md#stdin-hardening-scoped-to-the-write-phase-children-only) (install's post-install auto-run steps are in-process seam calls, not subprocesses, so the hardening does not reach them; their own hexokit delegation keeps `proc.RunForeground`).
-
-## Per-formula trust before install
-
-`shll install` runs `brew trust --formula sahil87/tap/<formula>` before installing each missing Homebrew-managed roster tool. `brewTrustAvailable` checks `brew trust --help` once before the loop and captures both streams. `--no-trust` or an unavailable capability skips the trust write. A trust failure produces a warning and the install still runs. The install subprocess determines the tool's install outcome.
-
-The trust and install children stream output with null stdin. The [bootstrap](/ci/install-bootstrap.md) handles shll's own formula trust, including its direct tap dependencies. [Update](/cli/update.md#trust-posture-and-the-homebrew-604-floor) establishes any missing trust required by the shll self-upgrade.
-
-Tests (`install_test.go`): `TestInstall_TrustsEachFormulaBeforeInstall` (per-tool trust precedes the install, and is per-formula — never `--tap`), `TestInstall_NoTrustSkipsTrustStep` (`--no-trust` → no `brew trust` calls), `TestInstall_TrustUnavailableSkipsGracefully` (older brew → no trust calls, install proceeds, exit 0), `TestInstall_TrustFailureContinues` (trust non-zero → warning, install still attempted, exit reflects install only).
-
-## The delegated (non-brew) install path — rk-desktop
-
-rk-desktop is the roster's first delegated (non-brew) entry (t26g): it carries NO `Formula`, so every brew-centric step — `isInstalled(formula)`, `brew trust`, `brew install` — is skipped for it via the `brewManaged()` branch. Its install delegates to its `Install` argv `{"rk", "desktop", "install"}` (streamed live via `runStreamedChild`; `rkBinary` is the named `"rk"` binary constant), and its installed-state detection goes through its `Probe` spec — run `rk desktop status` and parse the `Installed:` line (`Installed: not installed` = absent; `Installed: v<X>` = present) via the shared `parseProbeStatusLine` in `version.go` (see [cli/version §the shared install probe](/cli/version.md#the-shared-install-probe)). The seam is field-driven on `Tool` (`Install`/`Probe` — no name-keyed special-case outside the roster declaration), so a future non-brew tool needs only a roster entry. The command's Long help enumerates the roster (`hexokit`, `rk-desktop`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`) and describes this delegation.
-
-### `delegatedInstallState` — the four-way classification
-
-`delegatedInstallState(ctx, t) (state delegatedState, note string)` (`install.go:394`) runs the Probe argv via `proc.RunCaptured` — both streams captured, because cobra prints the `rk desktop` platform refusal to stderr — and maps the outcome:
-
-- **Transport error** (e.g. the `rk` binary missing) → `delegatedUnprobed`, with a `delegatedSkipPrereqFmt` note (`"note: %s skipped — prerequisite unavailable (%s)"`, taking tool name + cause).
-- **Non-zero exit carrying the refusal token** — `isRkDesktopRefusal` matches `rkDesktopRefusalToken` = `"rk desktop is macOS-only"` (the `errDesktopMacOnly` message in the run-kit repo's `cmd/rk/desktop.go`) on either stream → `delegatedRefused`, with a `delegatedSkipRefusalFmt` note (`"note: %s skipped — %s"`) carrying `rk desktop`'s own refusal message.
-- **Any other non-zero exit** → `delegatedUnprobed` (the generic prerequisite note).
-- **Exit 0** → the `Installed:` line decides: `delegatedAbsent` (actionable → `missingDelegated`) or `delegatedPresent` (idempotent skip, silent like any installed tool).
-
-Platform gating is probe-based — there is NO `runtime.GOOS`/darwin check anywhere in shll; the token match is what distinguishes an unsupported-platform refusal from a real failure. See [Design Decision: platform-gate detection by message matching](#platform-gate-detection-by-message-matching).
-
-### Skip-with-note posture
-
-A platform refusal or unavailable prerequisite prints a skip note to stdout and leaves the exit status unaffected. The install loop processes Homebrew formulas first. It re-probes each delegated tool before invoking its `Install` argv, so a failed HexoKit install can leave rk-desktop skipped with a prerequisite note. A failed delegated install subprocess counts as an install failure.
-
-## HexoKit formula
-
-HexoKit uses the same presence, trust, and install path as the other brew-managed roster entries. The probe and write use `sahil87/tap/hexokit`.
-
-## The post-install auto-run steps and the "Next steps" block
-
-`shll install` ends by **running** the two follow-on wirings itself, not nudging toward them: after the install outcome it auto-runs the shell-setup step, then the agent-setup step, and renders an adapted "Next steps" block containing only the lines that still apply. It exists because `shll install` is the first verb of the `curl … | sh` bootstrap's install-then-update hand-off (see [The `curl | sh` upstream entry point](#the-curl--sh-upstream-entry-point)): the homepage copy-paster's *entire* first-run experience terminates in this command's output, and a nudge that's routinely ignored is a silent adoption failure — the machine leaves this command fully wired. Both steps are idempotent and reversible (the sentinel-block re-run is a no-op and `shll setup shell --uninstall` removes it; the agent half overwrites shll-owned skill files and has `--uninstall`), announced by the steps' own output, and opt-out-able via `--no-shell-setup` / `--no-agent-setup`. (gjhx)
-
-The orchestrator is `runPostInstallSetup(ctx, env, stdout, stderr, color, noShellSetup, noAgentSetup)` (`src/cmd/shll/install.go`). Illustrative happy-path shape on a fresh machine (the second `wrote` line appears only when the `claude` CLI is on PATH — the placement gate; see [cli/setup §the placement set](/cli/setup.md#the-placement-set-two-candidate-paths-cover-four-harnesses-the-claude-write-is-gated)):
-
-```
-Done — 3 of 3 tools succeeded in 42s.
-Installed shll shell integration to /Users/x/.zshrc. Restart your shell or run: source /Users/x/.zshrc
-wrote /Users/x/.agents/skills/shll-toolkit/SKILL.md
-wrote /Users/x/.claude/skills/shll-toolkit/SKILL.md
-… (hexokit's own delegated output)
-
-Next steps:
-  → exec $SHELL         # load the just-wired shll integration into your current shell (or open a new terminal)
-```
-
-### Step 1 — shell wiring (auto `shll setup shell`)
-
-Gated by doctor's read-only `resolveWiringFact(env)` (`shellGateOpen := w.shellResolved && !w.corrupt && !w.wired` — one detection path, Constitution III):
-
-- **Unresolvable `$SHELL`** (e.g. fish) or a **corrupt open-without-close block** → **quiet skip**: no write, no nudge, no reminder, no stderr. A nudge would dead-end (`setup shell` would exit 2 on the first, refuses the second); doctor owns the corrupt-block diagnostic. (The 93r2 quiet edge states.)
-- **Already wired** → silent skip — idempotency makes the auto-run a no-op, so there is nothing to announce.
-- **Unwired** → auto-run **in-process** via the same write path the standalone command uses: pre-resolve `shell := resolveShell(nil, env)` / `rcPath := resolveRcFile(shell, env)` through the env seam, then `runShellSetupDefault(shell, rcPath, false, stdout, stderr)` (`src/cmd/shll/shell_setup.go`). On success the shell half's own `Installed shll shell integration to <path>.` output announces the wire and the `exec $SHELL` reminder line is queued for the block. On failure (e.g. the rc file does not exist — the shell half never creates one) the actionable error text goes to stderr, `shellSetupAutoRunWarn` warns, and the **gated** shell-setup nudge is the fallback. The error is consumed, never propagated.
-- **`--no-shell-setup`** (`noShellSetupFlag`/`noShellSetupFlagUsage` constants, mirroring `noTrustFlag`) → skip the auto-run; the gated nudge prints instead — for dotfile-manager users who wire rc files themselves.
-
-See [cli/doctor §the wiring fact](/cli/doctor.md#the-wiring-fact--resolvewiringfact-read-only-reuse) for the `wiringFact` shape and [cli/setup](/cli/setup.md) for the write-path contract install inherits.
-
-### Step 2 — agent wiring (auto `shll setup agent --yes`)
-
-Immediately after the shell step, unless `--no-agent-setup` (`noAgentSetupFlag`/`noAgentSetupFlagUsage` constants): run `runAgentSetup(ctx, env, stdout, stderr, false, false, true)` (`src/cmd/shll/agent_setup.go`) **in-process** — the equivalent of `shll setup agent --yes`. It places the shll-toolkit skill into the shll-owned global skill dirs (`~/.agents/skills/` unconditional; `~/.claude/skills/` gated on the `claude` CLI being on PATH), then delegates `hexokit agent teardown --yes` (when the installed hexokit has it) and `hexokit agent setup --yes` — `--yes` forwarded so hexokit's confirmations cannot hang an unattended install (under the curl bootstrap stdin is the pipe; without `--yes` hexokit refuses non-interactively). The per-path `wrote`/`unchanged`/`updated` summary plus hexokit's own output are the announcement. hexokit absent (`proc.ErrNotFound`) → silent skip (inherited Constitution V behavior), and the step still counts as success. A hexokit **delegation** failure (teardown or setup) stays non-fatal and does **not** trigger the nudge — re-running `shll setup agent` would hit the same delegation failure, so the nudge would dead-end (the same logic as the quiet edge states); only a **placement** failure (`runAgentSetup`'s return) warns (`agentSetupAutoRunWarn`) and falls back to the agent-setup nudge. See [cli/setup](/cli/setup.md).
-
-### Emission points — loop tail + short-circuit (both non-preview outcome paths)
-
-`runPostInstallSetup` is called on exactly the two paths that report an *outcome*, after the outcome line:
-
-- **Install-loop path** — after `printSummaryTail(...)` (`runInstall`, reusing the loop's single `color`). Runs regardless of `anyFailed` — the steps are best-effort, and the tail already conveys per-tool failures.
-- **Short-circuit path** — after the `allInstalledMsg` line (`"All shll tools already installed."`), gated on `!dryRun`. This path computes its own `colorEnabled(stdout)` (the loop's single decision is never reached here). The re-runner who never wired their shell is this path's exact beneficiary.
-
-It is **never** reached on the [`--dry-run`](#--dry-run) path (a command preview, not an outcome — the auto-run steps are writes and MUST NOT run there), nor on the brew-missing / positional-argument early returns (they `return` before any outcome). The short-circuit call is explicitly `!dryRun`-guarded because that short-circuit *precedes* the dry-run branch; the loop-tail call is naturally after the dry-run branch's early return.
-
-### Exit-code authority
-
-A failure of either auto-run step **never changes `shll install`'s exit code** — the install outcome (`anyFailed` from the brew loop) remains the sole authority, the same posture as the trust step. Errors returned by the seams are consumed, never propagated.
-
-### The adapted block and the named constants
-
-The block goes to **stdout** after both steps, preceded by a blank line (the existing section-spacing rule), with the arrow glyph degrading via `arrow(color)` — and prints **only when at least one line applies** (no empty `Next steps:` header): the gated shell-setup nudge (opt-out or failure), the agent-setup nudge (opt-out or placement failure), and the `exec $SHELL` reminder (after a successful auto wire). The fully-wired happy path — wired rc or fresh wire, successful agent-setup — prints no block at all, or the reminder alone. Every user-facing string is a **named constant** in `install.go`:
-
-```go
-const (
-	nextStepsHeader      = "Next steps:"
-	shellSetupNudgeFmt   = "  %s shll setup shell    # wire shell integration into your rc file, then: exec $SHELL"
-	agentSetupNudgeFmt   = "  %s shll setup agent    # optional, once per machine — wire agent harnesses (toolkit context + HexoKit dashboard hooks)"
-	execShellReminderFmt = "  %s exec $SHELL         # load the just-wired shll integration into your current shell (or open a new terminal)"
-)
-const (
-	shellSetupAutoRunWarn = "shll install: automatic shell setup failed (continuing)"
-	agentSetupAutoRunWarn = "shll install: automatic agent setup failed (continuing)"
-)
-```
-
-The `%s` in each block line is the arrow glyph. The shell-setup nudge wording tracks doctor's `suggestNotWired` (`run 'shll setup shell' then 'exec $SHELL'`); the agent-setup nudge wording describes `shll setup agent`'s work (toolkit-skill placement + hexokit hook delegation).
-
-> **The `hexokitToolName = "hexokit"` constant lives in `agent_setup.go`**, consumed by its own `delegateHexokitAgentSetup` (the hexokit binary name for the delegation subprocess) and by `uninstall.go`'s daemon-stop-hint keying. See [cli/setup §hexokit delegation](/cli/setup.md#hexokit-delegation).
-
-### The `env` seam on `runInstall`
-
-`runInstall` takes an `env func(string) string` parameter — threaded into `runPostInstallSetup` for the shell-half gate (`resolveWiringFact(env)`), the shell/rc pre-resolution for the auto-run, and the agent half's skill-target derivation — mirroring `runDoctor`'s established test seam (`runDoctor(ctx, jsonOut, env, stdout, stderr)`). The cobra factory `newInstallCmd` passes `os.Getenv`; `install_test.go` passes a map-backed `envFunc` pointing at a `t.TempDir()` rc file and `$HOME` reached via a faked `$SHELL`/`$ZDOTDIR`/`$HOME`, so the wiring probe and the auto-run writes NEVER touch the real `~/.zshrc` or real skill dirs. The auto shell-half step pre-resolves via `resolveShell(nil, env)`/`resolveRcFile(shell, env)` rather than the `runShellSetup` wrapper, so no internal `os.Getenv` escapes the seam.
-
-### Constitution fit
-
-I — no new subprocess path in command code (both steps are in-process seam calls; the agent half's own hexokit delegation routes through `internal/proc` as before). II — the gates are re-derived per invocation, no state. III/IV — install *composes* `shll setup shell` / `shll setup agent` by calling their existing seams, never absorbing their logic. V — every auto-run failure degrades to warn + nudge; the quiet edge states suppress dead-end nudges; hexokit absent is a silent skip. VII — two flags on the existing `install` subcommand, no new commands.
-
-Tests (`install_test.go`): `TestInstall_AutoShellSetupWiresRcFile` (fresh unwired rc → sentinel block appended, the shell half's own announcement + the `exec $SHELL` reminder, no nudge), `TestInstall_AutoShellSetupIdempotentRewire` (second run is a byte-identical silent skip — no reminder, no nudge), `TestInstall_AutoShellSetupQuietSkips` (wired / unresolvable `$SHELL` / corrupt block → no write, no nudge, no reminder, no stderr), `TestInstall_AutoShellSetupFailureDegrades` (missing rc → actionable stderr message + warn + gated nudge, exit 0, rc never created), `TestInstall_AutoAgentSetupPlacesSkillsAndDelegatesYes` (both skill files placed with canonical bytes, foreground `hexokit agent setup --yes` argv pinned, fully-wired happy path prints no `Next steps:` header), `TestInstall_AutoAgentSetupHexokitAbsentSilentSkip` (placement still happens, no nudge, no stderr), `TestInstall_AutoAgentSetupDelegationFailureContinues` (hexokit < v3.16.23 version skew → warn-and-`(continuing)`, NO nudge, install unaffected), `TestInstall_AutoAgentSetupFailureDegrades` (unwritable skill dir → per-path diagnostic + warn + agent nudge, exit unchanged), `TestInstall_AgentAutoRunTearsDownBeforeSetup` (a hexokit that lists teardown → `agent --help`, `agent teardown --yes`, `agent setup --yes` in that order). The nudge-era tests survive with adapted semantics: `TestInstall_ShellSetupNudgeShownWhenUnwired` (both opt-outs restore the nudge-era block — both lines, no writes), `TestInstall_ShellSetupNudgeHiddenWhenWired` (wired rc + both opt-outs → agent-only block, `nextStepsAgentOnly`), `TestInstall_AgentSetupNudgeOnOptOut` (the agent nudge is the `--no-agent-setup` fallback, hexokit present and absent), `TestInstall_NoNudgesOnDryRun` (dry-run runs neither step and prints no nudge), `TestInstall_DryRunEmptyCaseNoNudge`, `TestInstall_ShortCircuitPathNudgesWhenUnwired`. The golden-string tests thread a **wired** env via the shared `installWiredEnv(t)` helper.
-
-## `--dry-run`
-
-`shll install --dry-run` previews the install commands the run **would** execute, then exits 0 **without any write**. It mirrors `shll update --dry-run` (see [cli/update](/cli/update.md#dry-run) for the shared contract); the flag, usage string, and the `dryRun bool` parameter on `runInstall` are the same `dryRunFlag`/`dryRunFlagUsage` constants (defined in `update.go`, shared across both commands).
-
-**Reads run; writes do not.** The probes that partition the roster — `isInstalled` (`brew list --formula --versions`) for brew-managed tools and the delegated `rk desktop status` Probe — still run in dry-run (they are reads, and the preview depends on them) — but **no install write** (no `brew install`, no `rk desktop install`) is performed. The guarantee is structural: the dry-run branch (`install.go:241`) returns before the install loop and before `start := nowFunc()`. `TestInstall_DryRunNoWrites` asserts the `brew list` probe IS recorded, no `brew install <formula>` runs for any tool, and there are **zero `TransportForeground`/`TransportStreamTail` calls** (the two write transports).
-
-**The preview.** Preceded by the shll-first informational line (bb7r — the dry-run path reaches the install decision, so it leads with `shllSelfInstallNote`), then a header line `Would install N tools:` (`installPreviewHeaderFmt`) — **no metadata-refresh annotation**, since `install` runs no `brew update` (consistent with [Design Decision #2](#2-no-metadata-refresh)) — then one aligned row per missing tool, with Homebrew tools first and roster order within each group. For example, a brew-managed row reads `brew install sahil87/tap/<formula>` (built as `argvString(brewBinary, "install", t.Formula)`), a delegated row reads its `Install` argv (e.g. `rk desktop install`, built as `argvString(t.Install...)` — never a brew command). Formatting reuses the same `ui.go` `printInstallPreview` → `printPreviewRows` aligned-column layout as `update`: 2-space indent, labels left-padded to the longest *missing* label present, 2-space gap before the command. No `[N/M]` counter, no blank-line spacing (the preview is a static table).
-
-```
-Would install 5 tools:
-  hexokit  brew install sahil87/tap/hexokit
-  fab-kit  brew install sahil87/tap/fab-kit
-  gig      brew install sahil87/tap/gig
-  idea     brew install sahil87/tap/idea
-  tu       brew install sahil87/tap/tu
-```
-
-(`TestInstall_DryRunPreview` golden — `hop`+`wt`+`rk-desktop` installed, the other five missing; hexokit previews the plain `brew install sahil87/tap/hexokit` like any missing brew tool. The longest missing label `hexokit`/`fab-kit` (7) sets the column width. The test also asserts the preview does NOT mention "metadata refresh". `TestInstall_RkDesktopDryRunPreviewsDelegatedArgv` pins the delegated row: an absent rk-desktop previews `rk desktop install` and performs no write.)
-
-**Graceful degradation (Constitution V).** Only the missing subset is listed; already-installed tools are omitted (they are filtered out of the missing sets before the preview builds).
-
-**Empty case.** When every roster tool is already installed, the dry-run path never reaches the preview builder — the shared all-already-installed short-circuit (step 3) fires first, so stdout is the shll-first informational line then `All shll tools already installed.\n` (i.e. `shllSelfInstallNote + "\n" + allInstalledMsg + "\n"`, bb7r), exit 0, no preview table, no install (`TestInstall_DryRunEmptyCase`). Under `--dry-run` the short-circuit's `runPostInstallSetup` call is `!dryRun`-gated, so **neither auto-run step runs and no nudge** prints even here (`TestInstall_DryRunEmptyCaseNoNudge`) — see [The post-install auto-run steps §emission points](#emission-points--loop-tail--short-circuit-both-non-preview-outcome-paths).
-
-**Homebrew precondition.** A missing brew writes `installBrewMissingHint` to stderr and exits 1 (the `hasBrew` check precedes the dry-run branch).
-
-## Arguments and flags
-
-`shll install` accepts `--no-trust`, `--no-shell-setup`, `--no-agent-setup`, and `--dry-run`. Any positional argument prints `shll install: tool names are no longer accepted — the toolkit installs as a whole; run 'shll install'` to stderr and exits 1 before the Homebrew guard. The install and preview both derive missing tools from the full roster.
-
-## Constitution VII justification
-
-> *Why a new top-level subcommand?* `install` is a distinct lifecycle operation from `update`: different precondition (tool not installed vs. installed), different failure modes (no metadata-refresh dependency), and different discoverability (a new user wanting "get me the toolkit" looks for `install`). Cannot be cleanly expressed as a flag on `update` because `update`'s installed-only precondition would have to invert for a subset of the run.
->
-> *Rejected*: `shll update --install-missing`. The branching gets messy and the verb mismatch hurts new-user discoverability.
+`runInstall(ctx, env, stdout, stderr, dryRun, noTrust, noShellSetup, noAgentSetup, args)`:
+
+1. **Validate arguments and resolve root.** Positional arguments fail before any probe with `shll install: tool names are no longer accepted — the toolkit installs as a whole; run 'shll install'` (`errSilent`, exit 1). `--no-trust` is accepted as a compatibility no-op. Resolves `<shll-home>` via `releases.ManagedHomeWithEnv(env)` and prints `shll — already present / self-managed` (`shllSelfInstallNote`) to stdout.
+2. **Probe `tmux >= 3.8` and roster.**
+   - `probeTmuxStatus(ctx, home)` checks non-managed `tmux` on `PATH` and managed `<shll-home>/bin/tmux`; if neither satisfies `>= 3.8`, `releases.TmuxSpec()` (`tmux-v3.8a`) is added to the install batch.
+   - Each `directManaged()` roster tool is checked via `isDirectToolInstalled(ctx, home, t)` (`libexec/<tool>/current` or `<tool> --version` on `PATH`).
+   - Delegated `rk-desktop` probes via `delegatedInstallStateForHome(ctx, home, t)` (`<home>/bin/rk desktop status` if present, else `rk desktop status`). If `hexokit` is missing and `rk` is not yet on `PATH`, `rk-desktop` is deferred to re-probe after the direct phase installs `hexokit`. Platform (`rk desktop is macOS-only`) or headless Linux (`requires a graphical display on Linux`) refusals emit `note: rk-desktop skipped — ...` and never fail the run.
+3. **Short-circuit when nothing is missing.** Prints `All shll tools already installed.` and (when `!dryRun`) runs `runPostInstallSetup` before returning `nil`.
+4. **Dry-run preview (`--dry-run`).** Prints `Would install N tools:` with aligned rows (`download <tarball>` for direct tools and `tmux`, `rk desktop install` for `rk-desktop`) with zero disk, network, or setup writes.
+5. **Parallel direct install + delegated phase.**
+   - Direct requests (`tmux` + missing roster tools) execute concurrently via `releases.InstallAll` (bounded concurrency 4, fail-closed SHA256 verification, atomic `rename(2)` swaps into `libexec/<tool>/current` and `bin/`). Per-tool headers (`▸ [N/M]` / `==> [N/M]`) and determinate OSC 9;4 progress on stderr report outcomes in roster order.
+   - Delegated tools re-probe after `hexokit` lands, then invoke `resolveDelegatedArgv(home, t.Install)` via `runStreamedChild`.
+6. **Summary tail & post-install setup.** Prints `printSummaryTail` (`Done — N of M tools succeeded in <dur>.` or `X succeeded, Y failed in <dur> — see above.`), then runs `runPostInstallSetup(ctx, env, stdout, stderr, color, noShellSetup, noAgentSetup)` regardless of `anyFailed`. Returns `errSilent` (exit 1) if any tool install failed, else `nil`.
+
+## Post-install auto-run (`runPostInstallSetup`)
+
+1. **Shell wiring**: gated on `resolveWiringFact(env)` (`shellResolved && !corrupt && !wired`). Unless `--no-shell-setup` is passed, invokes `runShellSetupDefault` in-process and queues an `exec $SHELL` reminder on success; failures warn and fall back to the `shll setup shell` nudge without failing `shll install`.
+2. **Agent wiring**: unless `--no-agent-setup` is passed, invokes `runAgentSetup(ctx, env, stdout, stderr, false, false, true)` in-process (places `shll-toolkit` skills and delegates `hexokit agent teardown --yes` + `hexokit agent setup --yes`). Placement failures warn and fall back to the `shll setup agent` nudge without failing `shll install`.
 
 ## Design Decisions
 
-### Post-install steps run in-process via the existing seams
-**Decision**: The auto-run steps invoke `runShellSetupDefault` (with install-side `resolveShell`/`resolveRcFile` pre-resolution) and `runAgentSetup` directly, not a `shll`-self subprocess.
-**Why**: Both seams live in package `main` with injectable env/writers; in-process reuse is hermetic under the existing test seams and strictly stronger than Constitution I's proc-routing requirement (no subprocess at all). Pre-resolving shell/rc for `runShellSetupDefault` avoids `runShellSetup`'s internal `os.Getenv`, keeping install's `env` seam authoritative.
-**Rejected**: `proc.RunForeground(ctx, "shll", "setup", "shell")` self-exec — an unnecessary subprocess, PATH-dependent, and untestable without a real binary.
-*Introduced by*: 260819-gjhx-install-auto-shell-agent-setup
+### Parallel direct GitHub Release installs without Homebrew
 
-### A hexokit delegation failure does not trigger the agent-setup nudge
-**Decision**: Inside the auto agent-setup step, a delegation failure stays non-fatal and does NOT fall back to the nudge; only a `runAgentSetup` placement failure does.
-**Why**: Inherits the standalone command's exact semantics — `delegateHexokitAgentSetup` warns with `(continuing)` and never fails placement; re-running `shll setup agent` would hit the same delegation failure, so nudging would dead-end (the same logic as the shell-half quiet edge states).
-**Rejected**: Plumbing a delegation-outcome signal out of `runAgentSetup` — changes the standalone command's contract for a nudge that would dead-end anyway.
-*Introduced by*: 260819-gjhx-install-auto-shell-agent-setup
+**Decision**: `shll install` uses `releases.InstallAll` (concurrency 4, fail-closed SHA256 verification, atomic symlink swap) into `SHLL_HOME` / `${XDG_DATA_HOME:-$HOME/.local/share}/shll` and drops the `hasBrew` requirement.
+**Why**: Eliminates `sudo`, Linuxbrew/CLT bootstraps, and sequential `brew install` stalls on fresh hosts while preserving atomic swaps and multi-file bundles such as `tu`.
+**Rejected**: Keeping Homebrew as a prerequisite (breaks Brew-free containers and causes multi-minute stalls).
+*Introduced by*: 261216-tc6j-direct-github-release-installer
 
-### The "Next steps:" block prints only when non-empty
-**Decision**: The block (header + lines) renders only when at least one line applies; the fully-wired happy path prints no header at all.
-**Why**: An empty header is noise; the happy-path output should read as "done and wired", with only the `exec $SHELL` reminder.
-**Rejected**: An unconditional header with an "all wired" line — a new string with no action for the user.
-*Introduced by*: 260819-gjhx-install-auto-shell-agent-setup
+### Recognize headless Linux `rk-desktop` refusal by token
 
-### Platform-gate detection by message matching
-**Decision**: An unsupported-platform refusal from `rk desktop …` is detected by matching the `rkDesktopRefusalToken` substring (`rk desktop is macOS-only` — the `errDesktopMacOnly` message in the run-kit repo) on either captured stream of the Probe invocation; a refusal prints a skip note and leaves the exit status unaffected. shll contains NO `runtime.GOOS`/darwin check for rk-desktop.
-**Why**: The message already exists and is the documented refusal — zero run-kit-repo changes, and matching is testable with a fake runner. When `rk desktop` grows Linux support, shll needs zero changes.
-**Rejected**: A dedicated exit code or stable stderr token (requires a HexoKit companion release before shll can land — the documented fallback if message matching proves unstable); a hardcoded `runtime.GOOS == "darwin"` gate (explicitly forbidden — it would refuse rk-desktop on Linux even after `rk desktop` ships Linux support).
-*Introduced by*: 260820-t26g-roster-desktop-entry
-
-### Two-phase install — brew-managed first, then delegated
-**Decision**: The install loop runs all brew-managed installs first, then delegated tools; on whole-roster runs each delegated tool is re-probed at its turn, so a failed hexokit install cascades rk-desktop to a skip-with-note (the prerequisite note naming hexokit's unavailability) instead of a doomed `rk desktop install`.
-**Why**: rk-desktop's prerequisite (the `rk` binary) is installed by the brew phase immediately before — roster adjacency puts rk-desktop directly behind hexokit — and one cheap re-probe turns a prerequisite failure into a note with correct exit semantics. No formula edge and no `depends_on`: the dependency is expressed as the runtime probe + roster adjacency only (install-composition standard, Policy A).
-**Rejected**: Delegating unconditionally and letting `rk desktop install` fail (a missing prerequisite would surface as a real install failure — wrong exit code, worse UX); a formula `depends_on` edge (rk-desktop has no formula, and Policy A forbids introducing one for this).
-*Introduced by*: 260820-t26g-roster-desktop-entry
-
-## Spec-locked Design Decisions for this subcommand
-
-### #1 Skip-already-installed semantics (not re-install)
-
-> *Why*: Idempotent re-runs are the common case for bootstrap — a user runs `shll install`, installs four tools, then later adds two more to the roster (after a shll release). The second `shll install` should pick up only the new ones. Re-installing what's already present is wasted I/O and noise.
-> *Rejected*: `--force` flag for re-install. YAGNI for v0.1.0; users can `brew reinstall sahil87/tap/<formula>` directly when they want it.
-
-### #2 No metadata refresh
-
-> *Why*: `brew install` resolves the formula via the tap directly without needing `brew update --quiet`. Skipping it is faster and the distinction from `shll update` is the point — install and update are separate lifecycle operations.
-> *Rejected*: running `brew update --quiet` for "freshness". `shll install` is not a brew metadata refresh tool — users who want a refresh have `brew update` directly, or `shll update` for the combined flow.
-
-### #3 Best-effort across the roster
-
-> *Why*: Mirrors `shll update`'s loop semantics (Constitution V — Graceful Degradation). One failed install (e.g. a tap-side transient error) shouldn't block the rest. The user gets exit 1 with a stderr line per failure and can retry.
-> *Rejected*: abort-on-first-failure. Less useful, and inconsistent with `update`.
-
-## Test seam
-
-All `install_test.go` tests inject a fake via `proc.Runner` (`installFakeRunner` t.Cleanup helper, shared with `update_test.go`). No real brew subprocess is ever spawned.
-
-Covered scenarios (`src/cmd/shll/install_test.go`):
-
-- `TestInstall_BrewMissing` — `proc.Run("brew", "--version")` returns `ErrNotFound` → stderr hint, exit 1, no install attempted.
-- `TestInstall_ShllFirstInformationalLine` *(bb7r)* — whole-roster run, all missing → the **first** stdout line is `shllSelfInstallNote` (`"shll — already present / self-managed"`), no `brew install` of the shll formula is ever recorded (informational only), and the line goes to stdout, never stderr.
-- `TestInstall_AllAlreadyInstalled` — every `brew list` succeeds → stdout `shllSelfInstallNote + "\nAll shll tools already installed.\n"` (the bb7r informational line precedes the nothing-to-do note), no install calls, exit 0.
-- `TestInstall_NoneInstalled` — every `brew list` exit-1 and the rk-desktop probe absent → install the whole roster: seven `brew install` calls plus the delegated `rk desktop install`, exit 0.
-- `TestInstall_PartialInstalled` — only `hop` and `wt` installed → install the other five brew tools, skip hop/wt, no stderr.
-- `TestInstall_NoBrewUpdateInvoked` — pin the no-metadata-refresh contract: `brew update --quiet` MUST NOT appear in the recorded calls.
-- `TestInstall_OneInstallFails` — one roster install (the `fab-kit` formula) exits non-zero → the loop continues and attempts every brew install plus the delegated `rk desktop install`, exit 1. The test pins the formula by name (`fab-kit`), not by roster position, and asserts brew install attempts == `len(Roster)-1` (the delegated entry installs via its own argv), so it is robust to the reorder.
-- `TestInstall_HeadersAndTail` — `hop`+`wt` installed (rk-desktop reported installed by the fake) → asserts the verbatim `[N/M]` headers over the missing subset (`==> [1/5] hexokit` … `==> [5/5] tu`, with `gig` third), the blank line before each subsequent header and before the tail, and the duration-bearing `Done — 5 of 5 tools succeeded in 1m12s.` tail (installs a deterministic clock).
-- `TestInstall_EmptyCaseNoHeaderNoTail` — all installed → the shll-first informational line then the nothing-to-do note (`shllSelfInstallNote + "\nAll shll tools already installed.\n"`), no `==>` header and no `Done —`/duration tail.
-- `TestInstall_PartialFailureTail` *(6vuo)* — all eight missing, `fab-kit` fails → partial-failure tail `7 succeeded, 1 failed in 1m12s — see above.` (duration before the em-dash).
-- `TestInstall_CounterPartialInstall` *(6vuo)* — only `idea` installed → missing subset `hexokit, fab-kit, gig, wt, tu, hop` (6 brew tools, roster order; rk-desktop reported installed) yields headers `[1/6]`..`[6/6]` and the `Done — 6 of 6 …` tail (counter correctness).
-- `TestInstall_DryRunPreview` *(6vuo)* — `hop`+`wt` installed → verbatim aligned-column preview `Would install 5 tools:` then `brew install sahil87/tap/<formula>` rows; asserts no "metadata refresh" mention.
-- `TestInstall_DryRunNoWrites` *(6vuo)* — `brew list` probe IS recorded; no `brew install` for any tool; zero `TransportForeground` calls.
-- `TestInstall_DryRunEmptyCase` *(6vuo)* — all installed → dry-run mirrors the nothing-to-do message, no preview table, no install, exit 0.
-- `TestInstall_RejectsPositionalArgsBeforeBrew` covers positional argument rejection without any Homebrew call.
-- `TestInstall_RepairsOnlyMissingGig` covers per-formula trust and install for one missing suite member.
-- `TestInstall_TrustsEachFormulaBeforeInstall` *(0854)* — per-tool `brew trust --formula sahil87/tap/<formula>` precedes that tool's `brew install` (asserts `trustIdx < installIdx`), and the trust call is per-formula, never `--tap`.
-- `TestInstall_NoTrustSkipsTrustStep` *(0854)* — `shll install --no-trust` → no `brew trust` invocation recorded, every missing tool still installed.
-- `TestInstall_TrustUnavailableSkipsGracefully` *(0854)* — older brew (no `brew trust`) → the trust step is skipped silently, install proceeds, exit 0.
-- `TestInstall_TrustFailureContinues` *(0854)* — a per-formula trust exits non-zero → a warning is written to stderr and `brew install` for that tool is still attempted; a trust failure alone does not flip the run to exit 1.
-- `TestInstall_RkDesktopWholeRosterRefusalSkipsWithNote` *(t26g)* — whole-roster run on an unsupported platform (the probe exits 1 with the `errDesktopMacOnly` message on stderr) → the rk-desktop skip note names the refusal, no `rk desktop install` runs, exit unaffected.
-- `TestInstall_RkDesktopInstallDelegates` verifies that an absent desktop app is installed via `rk desktop install`.
-- `TestInstall_RkDesktopHexokitFailedCascadeSkips` *(t26g)* — whole-roster run with a failing hexokit install (stateful fake: `rk` stays off PATH after the failed install) → the delegated re-probe reports the prerequisite missing, rk-desktop is skipped with the cascade note, no `rk desktop install`; hexokit's failure still drives exit 1.
-- `TestInstall_RkDesktopAlreadyInstalledSkips` *(t26g)* — probe reports `Installed: v…` → idempotent skip, nothing-to-do short-circuit, no delegated install.
-- `TestInstall_RkDesktopDryRunPreviewsDelegatedArgv` *(t26g)* — `--dry-run` previews the `rk desktop install` row and performs no write. The shared fakes `rkDesktopStatusResult`/`isRkDesktopProbe` (update_test.go) and `allInstalledButRkDesktop`/`brewFormulas` (install_test.go) build the probe/refusal states from the live Probe spec.
-- `TestInstall_NonTTYFailurePrintsNoTail` *(yud0)* — a failed install child prints no `--- last output ---` tail frame: the child's output is already fully present in the linear stream, and non-tty stdout carries zero escape sequences (the byte-identical guarantee).
-- `TestInstall_ProgressEmissionOrder_Success` / `TestInstall_ProgressErrorPulseAndErrorTail` / `TestInstall_ProgressSilentOnNonWritePaths` *(yud0)* — the determinate OSC 9;4 wiring: boundary `set((pos-1)*100/total)`, failure pulses, the final `set(100)`/`errorState(100)` + deferred `remove()`, and zero OSC bytes on the dry-run/short-circuit/brew-missing/positional-argument paths.
-
-The exact roster order is pinned by `TestRosterOrder` in `tools_test.go`.
-
-Per-tool header/tail behavior (y630) plus the change-6vuo `[N/M]` counter, duration, and install-preview helper are unit-tested against the `ui.go` helpers in `ui_test.go` (shared with `update`); `install_test.go` additionally asserts loop-path runs emit `==> [N/M] <tool>` headers and the plain tail to the **stdout** buffer (not stderr), and that the empty-case golden string is unchanged.
+**Decision**: `isRkDesktopRefusal` matches both `rkDesktopRefusalToken` (`"rk desktop is macOS-only"`) and `rkDesktopHeadlessLinuxToken` (`"requires a graphical display on Linux"`).
+**Why**: Headless Linux hosts without `DISPLAY`/`WAYLAND_DISPLAY` skip `rk-desktop` cleanly with a note instead of downloading an unusable desktop shell or failing the suite install.
+**Rejected**: Hardcoding `runtime.GOOS` or display-env checks in `shll` (coupling shll to upstream `rk desktop` eligibility rules).
+*Introduced by*: 261216-tc6j-direct-github-release-installer
 
 ## Cross-references
 
-- Subprocess wrapper conventions: [internal/proc](/internal/proc.md).
-- The hardcoded roster (importance-descending order, the `Install`/`Probe` delegated seam, `brewManaged()`, `rkDesktopRefusalToken`): [cli/commands](/cli/commands.md#hardcoded-tool-roster). The shared delegated-probe parse install's classification reuses (`parseProbeStatusLine`, `probeDelegatedVersion`): [cli/version §the shared install probe](/cli/version.md#the-shared-install-probe).
-- The shared `shllSelf` descriptor + the unified shll-first ordering (the informational line is install's instance): [cli/commands §the shared `shllSelf` descriptor](/cli/commands.md#the-shared-shllself-descriptor). The sibling inspect surfaces that render shll as a full entry: [cli/list](/cli/list.md#the-prepended-shll-first-row) and [cli/doctor](/cli/doctor.md#the-prepended-shll-first-row).
-- [cli/update](/cli/update.md) describes the upgrade path and the shared [per-tool header and tail](/cli/update.md#per-tool-output-separation).
-- [cli/uninstall](/cli/uninstall.md) describes whole-suite Homebrew removal.
-- Trust helpers `brewTrustFormula`/`brewTrustAvailable` live in `brew.go`: [cli/commands §brew.go helper inventory](/cli/commands.md#file-layout-srccmdshll). The read-only sibling check that surfaces an installed-but-untrusted tool: [cli/doctor §the trust sub-check](/cli/doctor.md#the-trust-sub-check).
-- **The read-only wiring detector the [post-install auto-run steps](#the-post-install-auto-run-steps-and-the-next-steps-block) gate on**: `resolveWiringFact` lives in `doctor.go` and is shared strictly read-only — [cli/doctor §the wiring fact](/cli/doctor.md#the-wiring-fact--resolvewiringfact-read-only-reuse), built on [cli/setup §block location and parsing](/cli/setup.md#block-location-and-parsing). When the gate reports unwired, install then drives the shell half's write path (`runShellSetupDefault`) in-process.
-- **The `shll setup agent` command the agent step runs (and the nudge points at)**: [cli/setup](/cli/setup.md). The two-step skill discovery it wires: [cli/skill](/cli/skill.md).
-- Shared UI helper (`ui.go`): [cli/commands](/cli/commands.md#file-layout-srccmdshll).
-- **The upstream bootstrap that hands off to this command: [ci/install-bootstrap](/ci/install-bootstrap.md)** (m1zt) — the `curl … | sh` script (`scripts/install.sh`, served at hexokit.com/install), its install-then-update convergence hand-off, and its hexokit.com raw-fetch URL contract.
-- Constitution I (Security First — the trust ceremony routes through `internal/proc`), III (Wrap, Don't Reinvent), IV (Composition, Not Replacement), V (Graceful Degradation — trust degrades, not aborts, when `brew trust` is absent or fails), VII (Minimal Surface Area — `--no-trust` is a flag on existing `install`, no new command).
+- Managed layout, extraction, verification, and `tmux` spec: [`internal/releases`](/internal/releases.md).
+- Roster & packaging metadata: [`cli/commands`](/cli/commands.md#hardcoded-tool-roster).
+- Post-install wiring commands: [`cli/setup`](/cli/setup.md).
+- Upstream curl bootstrap: [`ci/install-bootstrap`](/ci/install-bootstrap.md).
