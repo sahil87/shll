@@ -75,6 +75,7 @@ tar -xzf "${SRC_DIR}/ncurses.tar.gz" -C "$SRC_DIR"
     --with-normal \
     --without-debug \
     --without-ada \
+    --without-cxx-binding \
     --without-manpages \
     --without-progs \
     --without-tests \
@@ -84,8 +85,8 @@ tar -xzf "${SRC_DIR}/ncurses.tar.gz" -C "$SRC_DIR"
     --with-terminfo-dirs="$NCURSES_TERMINFO_DIRS" \
     --with-default-terminfo-dir=/usr/share/terminfo \
     CFLAGS="-O2"
-  make -j"$JOBS"
-  make install
+  make -j"$JOBS" libs
+  make install.libs install.includes
 )
 
 # 3. utf8proc (static .a archive)
