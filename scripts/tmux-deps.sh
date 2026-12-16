@@ -8,7 +8,7 @@ LIBEVENT_URL="https://github.com/libevent/libevent/releases/download/release-${L
 LIBEVENT_SHA256="92e6de1be9ec176428fd2367677e61ceffc2ee1cb119035037a27d346b0403bb"
 
 NCURSES_VERSION="6.5"
-NCURSES_URL="https://invisible-mirror.net/archives/ncurses/ncurses-${NCURSES_VERSION}.tar.gz"
+NCURSES_URL="https://ftpmirror.gnu.org/gnu/ncurses/ncurses-${NCURSES_VERSION}.tar.gz"
 NCURSES_FALLBACK_URL="https://ftp.gnu.org/gnu/ncurses/ncurses-${NCURSES_VERSION}.tar.gz"
 NCURSES_SHA256="136d91bc269a9a5785e5f9e980bc76ab57428f604ce3e5a5a90cebc767971cc6"
 NCURSES_FALLBACKS="xterm,xterm-256color,screen,screen-256color,tmux,tmux-256color,vt100,vt220,dumb"
@@ -61,21 +61,14 @@ verify_sha256() {
   echo "Verified SHA256 for $_file ($_actual)"
 }
 
-download_verified() {
+_fetch_and_verify() {
   _url="$1"
   _dest="$2"
   _expected_sha="$3"
-  _fallback_url="${4:-}"
 
   echo "Downloading $_url -> $_dest"
   if ! curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 30 "$_url" -o "$_dest"; then
-    if [ -n "$_fallback_url" ]; then
-      echo "Primary download failed; trying fallback $_fallback_url" >&2
-      curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 30 "$_fallback_url" -o "$_dest"
-    else
-      echo "ERROR: download failed for $_url" >&2
-      return 1
-    fi
+    return 1
   fi
 
   if [ -n "$_expected_sha" ]; then
@@ -84,6 +77,44 @@ download_verified() {
     _actual=$(compute_sha256 "$_dest") || return 1
     echo "Notice: unpinned version downloaded (SHA256: $_actual)"
   fi
+}
+
+download_verified() {
+  _url="$1"
+  _dest="$2"
+  _expected_sha="$3"
+  _fallback_url="${4:-}"
+
+  if _fetch_and_verify "$_url" "$_dest" "$_expected_sha"; then
+    return 0
+  fi
+
+  if [ -n "$_fallback_url" ]; then
+    echo "Primary download/verification failed; trying fallback $_fallback_url" >&2
+    rm -f "$_dest"
+    if _fetch_and_verify "$_fallback_url" "$_dest" "$_expected_sha"; then
+      return 0
+    fi
+  fi
+
+  echo "ERROR: download and verification failed for $_url" >&2
+  return 1
+}
+
+check_darwin_otool_deps() {
+  printf '%s\n' "$1" | tail -n +2 | awk '{print $1}' | while IFS= read -r _dep; do
+    [ -n "$_dep" ] || continue
+    case "$_dep" in
+      /usr/lib/libncurses*)
+        printf '%s (system ncurses should be statically linked)\n' "$_dep"
+        ;;
+      /usr/lib/*)
+        ;;
+      *)
+        printf '%s\n' "$_dep"
+        ;;
+    esac
+  done
 }
 
 verify_tmux_version() {

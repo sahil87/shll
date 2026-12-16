@@ -62,7 +62,9 @@ tar -xzf "${SRC_DIR}/libevent.tar.gz" -C "$SRC_DIR"
   make install
 )
 
-# 2. ncurses (static widec .a with compiled-in terminfo fallbacks)
+# 2. ncurses (static widec .a; macOS ships /usr/share/terminfo on the SSV,
+#    and Apple's /usr/bin/tic (ncurses 5.7) cannot compile ncurses 6.5's
+#    terminfo.src for --with-fallbacks)
 download_verified "$NCURSES_URL" "${SRC_DIR}/ncurses.tar.gz" "$NCURSES_SHA256" "$NCURSES_FALLBACK_URL"
 tar -xzf "${SRC_DIR}/ncurses.tar.gz" -C "$SRC_DIR"
 (
@@ -73,18 +75,18 @@ tar -xzf "${SRC_DIR}/ncurses.tar.gz" -C "$SRC_DIR"
     --with-normal \
     --without-debug \
     --without-ada \
+    --without-cxx-binding \
     --without-manpages \
     --without-progs \
     --without-tests \
     --enable-widec \
     --enable-pc-files \
     --with-pkg-config-libdir="${PREFIX}/lib/pkgconfig" \
-    --with-fallbacks="$NCURSES_FALLBACKS" \
     --with-terminfo-dirs="$NCURSES_TERMINFO_DIRS" \
     --with-default-terminfo-dir=/usr/share/terminfo \
     CFLAGS="-O2"
-  make -j"$JOBS"
-  make install
+  make -j"$JOBS" libs
+  make install.libs install.includes
 )
 
 # 3. utf8proc (static .a archive)
@@ -118,7 +120,8 @@ tar -xzf "${SRC_DIR}/tmux.tar.gz" -C "$SRC_DIR"
   LIBUTF8PROC_LIBS="${PREFIX}/lib/libutf8proc.a" \
     ./configure \
       --prefix="$PREFIX" \
-      --enable-utf8proc
+      --enable-utf8proc \
+      --disable-jemalloc
   make -j"$JOBS"
 )
 
@@ -134,18 +137,7 @@ OTOOL_OUT=$(otool -L "$TMUX_BIN")
 echo "otool -L:"
 printf '%s\n' "$OTOOL_OUT"
 
-BAD_DEPS=$(printf '%s\n' "$OTOOL_OUT" | tail -n +2 | awk '{print $1}' | while IFS= read -r dep; do
-  case "$dep" in
-    /usr/lib/libncurses*)
-      printf '%s (system ncurses should be statically linked)\n' "$dep"
-      ;;
-    /usr/lib/*)
-      ;;
-    *)
-      printf '%s\n' "$dep"
-      ;;
-  esac
-done)
+BAD_DEPS=$(check_darwin_otool_deps "$OTOOL_OUT")
 
 if [ -n "$BAD_DEPS" ]; then
   echo "ERROR: tmux links disallowed dynamic libraries:" >&2
@@ -155,7 +147,7 @@ fi
 
 # Verify version & smoke test
 verify_tmux_version "$TMUX_BIN" "$TMUX_VERSION"
-TERMINFO=/nonexistent smoke_test_tmux "$TMUX_BIN"
+smoke_test_tmux "$TMUX_BIN"
 
 # Package tarball with tmux at archive root
 STAGE_DIR="${WORK_DIR}/stage"
