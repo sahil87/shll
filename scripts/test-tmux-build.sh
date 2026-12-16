@@ -118,7 +118,7 @@ for pattern in \
   'contents: write' \
   'ubuntu-latest' \
   'ubuntu-24.04-arm' \
-  'macos-14' \
+  'macos-latest' \
   'macos-15-intel' \
   "if: github.ref == 'refs/heads/main'" \
   'tag_name: tmux-v\$\{\{ env.TMUX_VERSION \}\}' \
@@ -129,27 +129,23 @@ for pattern in \
   grep -Eq "$pattern" "$workflow" || fail "missing expected pattern '$pattern' in $workflow"
 done
 
-# ── 5. Darwin otool -L dependency filter logic ───────────────────────
+# ── 5. download_verified fallback on SHA256 mismatch ─────────────────
 
-check_darwin_deps() {
-  printf '%s\n' "$1" | tail -n +2 | awk '{print $1}' | while IFS= read -r dep; do
-    case "$dep" in
-      /usr/lib/libncurses*)
-        printf '%s\n' "$dep"
-        ;;
-      /usr/lib/*)
-        ;;
-      *)
-        printf '%s\n' "$dep"
-        ;;
-    esac
-  done
-}
+bad_src="$work/bad.bin"
+printf 'rate limit html page\n' >"$bad_src"
+dl_out="$work/dl.bin"
+download_verified "file://$bad_src" "$dl_out" "$good_sha" "file://$sample" >/dev/null 2>&1 ||
+  fail "download_verified did not fall back on primary SHA256 mismatch"
+if download_verified "file://$bad_src" "$dl_out" "$good_sha" "file://$bad_src" >/dev/null 2>&1; then
+  fail "download_verified accepted when both primary and fallback mismatched SHA256"
+fi
+
+# ── 6. Darwin otool -L dependency filter logic (shared helper) ───────
 
 ok_otool="tmux:
 	/usr/lib/libSystem.B.dylib (compatibility version 1.0.0)
 	/usr/lib/libresolv.9.dylib (compatibility version 1.0.0)"
-[ -z "$(check_darwin_deps "$ok_otool")" ] || fail "darwin otool filter rejected valid /usr/lib deps"
+[ -z "$(check_darwin_otool_deps "$ok_otool")" ] || fail "darwin otool filter rejected valid /usr/lib deps"
 
 for bad_line in \
   "	/opt/homebrew/opt/libevent/lib/libevent_core-2.1.7.dylib (compatibility version 8.0.0)" \
@@ -159,7 +155,7 @@ for bad_line in \
   bad_otool="tmux:
 	/usr/lib/libSystem.B.dylib (compatibility version 1.0.0)
 ${bad_line}"
-  [ -n "$(check_darwin_deps "$bad_otool")" ] || fail "darwin otool filter allowed disallowed dep: $bad_line"
+  [ -n "$(check_darwin_otool_deps "$bad_otool")" ] || fail "darwin otool filter allowed disallowed dep: $bad_line"
 done
 
 echo "PASS: all tmux build script and workflow invariant checks succeeded"
