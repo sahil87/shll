@@ -120,7 +120,8 @@ tar -xzf "${SRC_DIR}/tmux.tar.gz" -C "$SRC_DIR"
   LIBUTF8PROC_LIBS="${PREFIX}/lib/libutf8proc.a" \
     ./configure \
       --prefix="$PREFIX" \
-      --enable-utf8proc
+      --enable-utf8proc \
+      --disable-jemalloc
   make -j"$JOBS"
 )
 
