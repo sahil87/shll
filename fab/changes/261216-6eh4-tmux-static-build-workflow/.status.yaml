@@ -1,0 +1,58 @@
+id: 6eh4
+name: 261216-6eh4-tmux-static-build-workflow
+created: 2026-12-16T09:21:56Z
+created_by: sahil-noon
+change_type: ci
+issues: []
+progress:
+    intake: done
+    apply: done
+    review: done
+    hydrate: done
+    ship: done
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 4
+    acceptance_count: 14
+    acceptance_completed: 14
+confidence:
+    certain: 3
+    confident: 5
+    tentative: 0
+    unresolved: 0
+    score: 4.9
+    fuzzy: true
+    dimensions:
+        signal: 77.5
+        reversibility: 90.6
+        competence: 85.0
+        disambiguation: 81.9
+stage_metrics:
+    intake: {started_at: "2026-12-16T09:21:56Z", driver: fab-new, iterations: 1, completed_at: "2026-12-16T09:28:41Z", first_started_at: "2026-12-16T09:21:56Z", active_s: 129}
+    apply: {started_at: "2026-12-16T09:28:41Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-16T09:35:59Z", first_started_at: "2026-12-16T09:28:41Z", active_s: 438}
+    review: {started_at: "2026-12-16T09:35:59Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-16T09:44:21Z", first_started_at: "2026-12-16T09:35:59Z", active_s: 502}
+    hydrate: {started_at: "2026-12-16T09:44:21Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-16T09:45:14Z", first_started_at: "2026-12-16T09:44:21Z", active_s: 53}
+    ship: {started_at: "2026-12-16T09:45:14Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-16T09:45:51Z", first_started_at: "2026-12-16T09:45:14Z", active_s: 37}
+prs:
+    - https://github.com/sahil87/shll/pull/136
+change_type_source: explicit
+base_branch: main
+true_impact:
+    added: 1199
+    deleted: 2
+    net: 1197
+    excluding:
+        added: 837
+        deleted: 0
+        net: 837
+    tests:
+        added: 0
+        deleted: 0
+        net: 0
+    computed_at: "2026-12-16T09:45:51Z"
+    computed_at_stage: ship
+summary: 'Add static/self-contained tmux >= 3.8 build and release workflow (tmux-v3.8a, make_latest: false) with platform scripts and invariant tests.'
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2026-12-16T09:45:51Z
