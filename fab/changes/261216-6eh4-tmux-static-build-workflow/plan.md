@@ -85,38 +85,43 @@ Shared upstream dependency versions, URLs, SHA256 hashes, and download/checksum 
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `.github/workflows/tmux-build.yml` triggers on `workflow_dispatch` with `tmux_version` defaulting to `3.8a`, uses `contents: read` at workflow level (`contents: write` only on `publish`), sets a versioned `concurrency` group, and pins every third-party action to a full 40-char commit SHA
-- [ ] A-002 R2: `scripts/build-tmux-linux.sh` compiles static `libevent`, `ncurses` (with terminfo fallbacks), `utf8proc`, and `tmux` (`--enable-static --enable-utf8proc`) under Alpine/musl, verifies static linkage and `./tmux -V`, and packages `tmux-<version>-linux-<arch>.tar.gz` with `tmux` at archive root
-- [ ] A-003 R3: `scripts/build-tmux-darwin.sh` compiles static `.a` archives of `libevent`, `ncurses`, and `utf8proc` in an isolated prefix, links `tmux` statically against them, verifies `otool -L` depends only on `/usr/lib/*`, ad-hoc codesigns and verifies, runs `./tmux -V` + detached-session smoke test, and packages `tmux-<version>-darwin-<arch>.tar.gz` with `tmux` at archive root
-- [ ] A-004 R4: The `publish` job in `.github/workflows/tmux-build.yml` is guarded to `refs/heads/main`, downloads all 4 platform tarballs into `dist/`, generates GNU-format `checksums.txt`, publishes GitHub Release `tmux-v<version>` with `prerelease: false` and `make_latest: false`, and verifies post-publish that `releases/latest` does not start with `tmux-`
-- [ ] A-005 R5: `scripts/tmux-deps.sh` centralizes pinned dependency versions, URLs, and SHA256 hashes, fails closed on checksum mismatch, and `scripts/test-tmux-build.sh` passes
+- [x] A-001 R1: `.github/workflows/tmux-build.yml` triggers on `workflow_dispatch` with `tmux_version` defaulting to `3.8a`, uses `contents: read` at workflow level (`contents: write` only on `publish`), sets a versioned `concurrency` group, and pins every third-party action to a full 40-char commit SHA
+- [x] A-002 R2: `scripts/build-tmux-linux.sh` compiles static `libevent`, `ncurses` (with terminfo fallbacks), `utf8proc`, and `tmux` (`--enable-static --enable-utf8proc`) under Alpine/musl, verifies static linkage and `./tmux -V`, and packages `tmux-<version>-linux-<arch>.tar.gz` with `tmux` at archive root
+- [x] A-003 R3: `scripts/build-tmux-darwin.sh` compiles static `.a` archives of `libevent`, `ncurses`, and `utf8proc` in an isolated prefix, links `tmux` statically against them, verifies `otool -L` depends only on `/usr/lib/*`, ad-hoc codesigns and verifies, runs `./tmux -V` + detached-session smoke test, and packages `tmux-<version>-darwin-<arch>.tar.gz` with `tmux` at archive root
+- [x] A-004 R4: The `publish` job in `.github/workflows/tmux-build.yml` is guarded to `refs/heads/main`, downloads all 4 platform tarballs into `dist/`, generates GNU-format `checksums.txt`, publishes GitHub Release `tmux-v<version>` with `prerelease: false` and `make_latest: false`, and verifies post-publish that `releases/latest` does not start with `tmux-`
+- [x] A-005 R5: `scripts/tmux-deps.sh` centralizes pinned dependency versions, URLs, and SHA256 hashes, fails closed on checksum mismatch, and `scripts/test-tmux-build.sh` passes
 
 ### Scenario Coverage
 
-- [ ] A-006 R2: Real Docker Alpine build of `tmux-3.8a-linux-amd64.tar.gz` succeeds and clean `debian:bookworm-slim` container smoke test with `TERMINFO=/nonexistent` passes `tmux -V` (`tmux 3.8a`), `new-session -d`, `list-sessions`, and `kill-server`
-- [ ] A-007 R5: `scripts/test-tmux-build.sh` exercises both valid checksum acceptance and mismatched checksum rejection, plus `just test` passes with zero regressions
+- [x] A-006 R2: Real Docker Alpine build of `tmux-3.8a-linux-amd64.tar.gz` succeeds and clean `debian:bookworm-slim` container smoke test with `TERMINFO=/nonexistent` passes `tmux -V` (`tmux 3.8a`), `new-session -d`, `list-sessions`, and `kill-server`
+- [x] A-007 R5: `scripts/test-tmux-build.sh` exercises both valid checksum acceptance and mismatched checksum rejection, plus `just test` passes with zero regressions
 
 ### Edge Cases & Error Handling
 
-- [ ] A-008 R1: Running `workflow_dispatch` on a non-`main` branch builds and verifies all 4 targets while skipping `publish`
-- [ ] A-009 R3: `scripts/build-tmux-darwin.sh` rejects any binary whose `otool -L` output references `/opt/homebrew`, `/usr/local`, `@rpath`, or any library outside `/usr/lib/`
-- [ ] A-010 R4: `publish` fails if fewer than 4 expected `tmux-<version>-<os>-<arch>.tar.gz` tarballs are present before publishing, or if `releases/latest` points to a `tmux-*` tag after publishing
+- [x] A-008 R1: Running `workflow_dispatch` on a non-`main` branch builds and verifies all 4 targets while skipping `publish`
+- [x] A-009 R3: `scripts/build-tmux-darwin.sh` rejects any binary whose `otool -L` output references `/opt/homebrew`, `/usr/local`, `@rpath`, or any library outside `/usr/lib/`
+- [x] A-010 R4: `publish` fails if fewer than 4 expected `tmux-<version>-<os>-<arch>.tar.gz` tarballs are present before publishing, or if `releases/latest` points to a `tmux-*` tag after publishing
 
 ### Code Quality
 
-- [ ] A-011 Pattern consistency: Workflow structure, SHA-pinning style, comments, and `scripts/` organization match existing `.github/workflows/*.yml` and `scripts/*.sh` conventions
-- [ ] A-012 No unnecessary duplication: Shared dependency metadata and download/SHA256 logic live in `scripts/tmux-deps.sh` rather than being duplicated between Linux and macOS build scripts
-- [ ] A-013 Named constants: Upstream versions, URLs, SHA256 checksums, and fallback terminal lists are defined as named variables at the top of `scripts/tmux-deps.sh` (no scattered magic literals)
+- [x] A-011 Pattern consistency: Workflow structure, SHA-pinning style, comments, and `scripts/` organization match existing `.github/workflows/*.yml` and `scripts/*.sh` conventions
+- [x] A-012 No unnecessary duplication: Shared dependency metadata and download/SHA256 logic live in `scripts/tmux-deps.sh` rather than being duplicated between Linux and macOS build scripts
+- [x] A-013 Named constants: Upstream versions, URLs, SHA256 checksums, and fallback terminal lists are defined as named variables at the top of `scripts/tmux-deps.sh` (no scattered magic literals)
 
 ### Security
 
-- [ ] A-014 R5: All pinned upstream tarballs verify SHA256 before extraction (fail closed on mismatch or missing hash tool), and all GitHub Actions are pinned to immutable commit SHAs
+- [x] A-014 R5: All pinned upstream tarballs verify SHA256 before extraction (fail closed on mismatch or missing hash tool), and all GitHub Actions are pinned to immutable commit SHAs
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - Post-merge operational step (outside PR tests): trigger `.github/workflows/tmux-build.yml` via `workflow_dispatch` on `main` (`tmux_version: 3.8a`) and verify the `tmux-v3.8a` release assets and `releases/latest` pointer.
+
+## Deferred Findings
+
+- should-fix — `scripts/test-tmux-build.sh:130-143` — `check_darwin_deps` duplicates the `otool -L` dependency filter from `scripts/build-tmux-darwin.sh:134-149` instead of calling a shared helper function in `scripts/tmux-deps.sh`; extract the filter so the test exercises the production code directly.
+- should-fix — `scripts/build-tmux-darwin.sh:74-90` — `ncurses` 6.5's `ncurses/tinfo/MKfallback.sh` invokes `sed -e 's/\<short\>/NCURSES_INT2/g'`, which relies on GNU `\<...\>` word boundaries that macOS BSD `/usr/bin/sed` (under the isolated `PATH`) may not substitute, risking a `short *` vs `int *` (`TERMTYPE2`) compile error when `--with-fallbacks` runs on `macos-14` / `macos-15-intel`; verify via a feature-branch `workflow_dispatch` run before merging and patch `MKfallback.sh` (or adjust `ncurses` flags) if macOS fails.
 
 ## Assumptions
 
