@@ -10,4 +10,4 @@
 |------|-------------|
 | [demo](demo.md) | `just demo` produces text PR evidence from committed command lists. Covers Before commit selection, isolated shll builds with fake tools, transcript and report formats, exit codes, and the roster drift guard. |
 | [install-bootstrap](install-bootstrap.md) | `scripts/install.sh` — Brew-free, sudo-free POSIX `sh` bootstrap served at hexokit.com/install: `curl` + `tar` preflight, SHA256 verification against `checksums.txt`, atomic layout install into `SHLL_HOME`, `rk/shims`-preserving `PATH` setup, single-pass `exec shll update --setup`, and `main "$@"` guard. |
-| [release-workflow](release-workflow.md) | shll release and CI workflows. Covers v* tag selection, release artifacts, Homebrew tap updates, local and CI coverage of the shll and telemetry Go modules, and the static tmux build/release workflow. |
+| [release-workflow](release-workflow.md) | shll release and CI workflows. Covers v* tag selection, release artifacts, Homebrew tap updates, and local and CI coverage of the shll and telemetry Go modules. |

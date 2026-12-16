@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "`internal/releases` — shll's isolated direct GitHub Release engine: managed directory layout (`SHLL_HOME` / XDG), GitHub API release resolution with `versions.json` fallback, fail-closed SHA256 verification, bounded retries, pure-Go tar.gz extraction, atomic symlink swaps, concurrency-4 worker pool, and managed `tmux >= 3.8` metadata."
+description: "`internal/releases` — shll's isolated direct GitHub Release engine: managed directory layout (`SHLL_HOME` / XDG), GitHub API release resolution with `versions.json` and fallback-tag support, fail-closed SHA256 verification, bounded retries, pure-Go tar.gz extraction, atomic symlink swaps, concurrency-4 worker pool, and `sahil87/tmux` metadata."
 ---
 # internal/releases
 
@@ -30,8 +30,8 @@ Direct GitHub Release installation engine in `src/internal/releases/` (`layout.g
 ## Release resolution, verification, retries & pool (`releases.go`)
 
 - **Resolution (`ResolveRelease`, `ResolveAll`)**:
-  - Primary: GitHub Releases API (`GET /repos/sahil87/<repo>/releases/latest`, or `/releases/tags/<tag>` for pinned tags such as `tmux-v3.8a`), sending `Accept: application/vnd.github+json` and `Authorization: Bearer <token>` when `GITHUB_TOKEN` or `GH_TOKEN` is set.
-  - Fallback on API error: pinned-tag specs resolve directly to `<downloadBaseURL>/sahil87/<repo>/releases/download/<tag>/...`; unpinned specs consult [`versions.FetchManifest`](/internal/versions.md) and construct direct release asset URLs under `v<latest>`.
+  - Primary: GitHub Releases API (`GET /repos/sahil87/<repo>/releases/latest`, or `/releases/tags/<tag>` when `Tag` is pinned), sending `Accept: application/vnd.github+json` and `Authorization: Bearer <token>` when `GITHUB_TOKEN` or `GH_TOKEN` is set. `PlatformVersionTarball(pattern, version)` substitutes `{version}`, `{os}`, and `{arch}` (while `PlatformTarball` substitutes `{os}` and `{arch}`).
+  - Fallback on API error: pinned-tag specs resolve directly to `<downloadBaseURL>/sahil87/<repo>/releases/download/<tag>/...`; unpinned specs consult [`versions.FetchManifest`](/internal/versions.md) and construct direct release asset URLs under `v<latest>`; when the manifest fails or lacks an entry and `FallbackTag` is set (such as `TmuxSpec()`), `ResolveRelease` falls back to `<downloadBaseURL>/sahil87/<repo>/releases/download/<FallbackTag>/...` using `FallbackVersion`.
 - **Fail-closed SHA256 verification (`VerifyAndInstall`)**: checks GitHub Release asset `digest` (`sha256:<hex>`), then `checksums.txt`, then `SHA256SUMS`. Missing digests, malformed lines, or constant-time digest mismatches fail closed without touching `libexec/` or `bin/` (checksum mismatches are never retried).
 - **Timeouts & retries**: custom `http.Transport` enforces 30s dial/TLS/response-header timeouts; API/checksum fetches use 30s per-attempt timeouts; tarball downloads use 5m per-attempt body timeouts. Transient network errors, HTTP 429, and HTTP 5xx retry up to 3 times with exponential backoff (`500ms`, `1s`, `2s`); 4xx responses (other than 429) never retry.
 - **Worker pool**: `ResolveAll` and `InstallAll` execute with bounded concurrency (`defaultConcurrency = 4`) and return results indexed in deterministic input order.
@@ -39,11 +39,19 @@ Direct GitHub Release installation engine in `src/internal/releases/` (`layout.g
 
 ## Managed `tmux >= 3.8` (`tmux.go`)
 
-- Constants: `TmuxMinMajor = 3`, `TmuxMinMinor = 8`, `TmuxReleaseTag = "tmux-v3.8a"`, `TmuxReleaseVersion = "3.8a"`, `TmuxTarballPattern = "tmux-3.8a-{os}-{arch}.tar.gz"`, `TmuxSourceSystem = "system"`, `TmuxSourceManaged = "shll-managed"`.
-- `TmuxSpec()` returns the `ToolSpec` for static managed `tmux 3.8a`.
-- `ParseTmuxVersion`, `MeetsTmuxFloor`, `TmuxVersionMeetsFloor`, and `TmuxSocketVersionMeetsFloor` parse `tmux -V` (`tmux 3.8a`) and `display-message -p '#{version}'` (`3.5a`, `next-3.9`) outputs against the `>= 3.8` floor.
+- Constants: `TmuxMinMajor = 3`, `TmuxMinMinor = 8`, `TmuxRepo = "tmux"`, `TmuxReleaseTag = "v3.8a-hk1"`, `TmuxReleaseVersion = "3.8a-hk1"`, `TmuxTarballPattern = "tmux-{version}-{os}-{arch}.tar.gz"`, `TmuxBinaryName = "tmux"`, `TmuxSourceSystem = "system"`, `TmuxSourceManaged = "shll-managed"`.
+- `TmuxSpec()` returns the `ToolSpec` targeting `sahil87/tmux` `/releases/latest` (`Tag: ""`) with `FallbackTag: "v3.8a-hk1"`, `FallbackVersion: "3.8a-hk1"`, and dynamic `TarballPattern: "tmux-{version}-{os}-{arch}.tar.gz"`.
+- `ParseTmuxVersion`, `MeetsTmuxFloor`, `TmuxVersionMeetsFloor`, and `TmuxSocketVersionMeetsFloor` parse `tmux -V` (`tmux 3.8a`, `tmux 3.8a-hk1`) and `display-message -p '#{version}'` (`3.5a`, `3.8a-hk1`, `next-3.9`) outputs against the `>= 3.8` floor.
+- `CompareTmuxVersion(a, b)` compares `<major>.<minor><letter>[-hk<N>]` (stripping optional leading `v` or `next-`) numerically by major, minor, letter suffix, and optional `-hkN` patch integer (`0` when absent), ordering `3.8 < 3.8a < 3.8a-hk1 < 3.8a-hk2 < 3.8a-hk10 < 3.8b-hk1 < 3.9-hk1`.
 
 ## Design Decisions
+
+### Source managed `tmux` from `sahil87/tmux` `/releases/latest` with `v3.8a-hk1` fallback
+
+**Decision**: Configure `TmuxSpec()` with `Repo: "tmux"`, `Tag: ""`, `FallbackTag: "v3.8a-hk1"`, `FallbackVersion: "3.8a-hk1"`, and `TarballPattern: "tmux-{version}-{os}-{arch}.tar.gz"`.
+**Why**: Allows `shll update` to pick up newer `sahil87/tmux` patch releases (`v3.8a-hk2`, `v3.9-hk1`) automatically while still installing `v3.8a-hk1` with fail-closed `checksums.txt` SHA256 verification when GitHub API is rate-limited and `versions.json` does not list `tmux`.
+**Rejected**: Pinning `Tag: "v3.8a-hk1"` (prevents automatic `shll update` upgrades when `sahil87/tmux` cuts newer releases) or hosting `tmux-v*` builds inside `sahil87/shll` (duplicates the fork's release CI and pollutes `sahil87/shll` releases).
+*Introduced by*: 261216-ey4d-shll-managed-custom-tmux
 
 ### Isolate direct-release HTTP, extraction, and atomic layout in `internal/releases`
 

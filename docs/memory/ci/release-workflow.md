@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "shll release and CI workflows. Covers v* tag selection, release artifacts, Homebrew tap updates, local and CI coverage of the shll and telemetry Go modules, and the static tmux build/release workflow."
+description: "shll release and CI workflows. Covers v* tag selection, release artifacts, Homebrew tap updates, and local and CI coverage of the shll and telemetry Go modules."
 ---
 # ci/release-workflow
 
@@ -44,32 +44,11 @@ The JSON contract `help-dump` produces is documented in [cli/help-dump-contract]
 
 The release 1 template carries no toolkit `depends_on` entries. Release 1 supplies formula dependency trust in `shll update` and the bootstrap, plus whole-suite install and uninstall. Release 2 is the formula-bundle step defined by the [roster contract](/cli/commands.md#homebrew-suite-formula).
 
-## Static tmux build workflow
+## Managed custom `tmux` releases
 
-`.github/workflows/tmux-build.yml` builds and publishes static/self-contained `tmux >= 3.8` tarballs for all four shll platforms (`linux/darwin` × `amd64/arm64`) under the isolated `tmux-v<version>` tag namespace. (6eh4)
-
-- **Trigger & inputs**: `workflow_dispatch` with `tmux_version` (string, default `3.8a`). Concurrency serializes per version (`tmux-build-<version>`). Workflow permissions default to `contents: read`; only `publish` requests `contents: write`. All third-party actions are pinned to commit SHAs.
-- **Native 4-target build matrix**:
-  - `build-linux` (`ubuntu-latest` for `amd64`, `ubuntu-24.04-arm` for `arm64`): runs `scripts/build-tmux-linux.sh` inside `alpine:3.21`, compiling SHA256-verified `libevent`, `ncurses` (with compiled-in terminfo fallbacks), `utf8proc`, and `tmux` (`--enable-static --enable-utf8proc`). Verifies static linkage (`file`, `readelf`, `ldd`), `./tmux -V`, and smoke-tests the extracted tarball inside clean `debian:bookworm-slim` and `alpine:3.21` containers with `TERMINFO=/nonexistent`.
-  - `build-darwin` (`macos-latest` for `arm64`, `macos-15-intel` for `amd64`): runs `scripts/build-tmux-darwin.sh` under an isolated Apple-system `PATH`, compiling static `.a` archives of `libevent`, `ncurses` (using macOS's built-in `/usr/share/terminfo`), and `utf8proc` and linking `tmux` directly against them. Verifies `otool -L` depends exclusively on `/usr/lib/*` (excluding system `libncurses`), ad-hoc signs with `codesign --force --sign -` + `codesign --verify --strict`, and smoke-tests a detached session.
-- **Shared dependency definitions & tests**: `scripts/tmux-deps.sh` holds the pinned dependency versions, URLs, SHA256 digests, and fail-closed verification helpers. `scripts/test-tmux-build.sh` validates shell syntax, workflow invariants, SHA256 accept/reject paths, and the macOS dependency filter without network access.
-- **Release contract & isolation**: The `publish` job runs only on `refs/heads/main`, downloads all four `tmux-<version>-<os>-<arch>.tar.gz` tarballs (each containing `tmux` at archive root), generates GNU-format `checksums.txt`, and publishes GitHub Release `tmux-v<version>` with `prerelease: false` and `make_latest: false`. A post-publish `gh api` check confirms `repos/sahil87/shll/releases/latest` does not start with `tmux-`. Because `release.yml`, `scripts/release.sh`, `scripts/build.sh`, and `scripts/demo.sh` all scope tag queries to `v*`, `tmux-v*` tags stay isolated from shll releases and `git describe` stamping.
+Static 4-platform custom `tmux` builds (`tmux-{version}-{os}-{arch}.tar.gz` + `checksums.txt`, exposing `#{hexokit_features}`) are built and released in `sahil87/tmux` rather than inside `sahil87/shll`. `shll` resolves and verifies them directly from `sahil87/tmux` GitHub Releases via [`internal/releases`](/internal/releases.md).
 
 ## Design Decisions
-
-### Single-binary terminfo portability via ncurses `--with-fallbacks`
-
-**Decision**: Compile `ncurses` with `--with-fallbacks=xterm,xterm-256color,screen,screen-256color,tmux,tmux-256color,vt100,vt220,dumb` alongside standard system terminfo search paths (`/etc/terminfo:/lib/terminfo:/usr/share/terminfo`), packaging only the single `tmux` binary in each tarball.
-**Why**: Bare containers without `/usr/share/terminfo` run detached and interactive sessions with zero extra wrapper scripts or `TERMINFO` setup, while full hosts still resolve extended system terminfo databases.
-**Rejected**: Bundling a sidecar `terminfo/` directory and wrapper script — adds packaging and environment plumbing when compiled-in ncurses fallbacks cover standard terminals natively.
-*Introduced by*: 261216-6eh4-tmux-static-build-workflow
-
-### Shared `scripts/tmux-deps.sh` sourced by platform build scripts
-
-**Decision**: Centralize pinned upstream dependency versions, URLs, SHA256 digests, and download/checksum verification helpers in `scripts/tmux-deps.sh`, sourced by `scripts/build-tmux-linux.sh` and `scripts/build-tmux-darwin.sh`.
-**Why**: Eliminates duplicated metadata and SHA256 logic between Linux and macOS builds and keeps `.github/workflows/tmux-build.yml` thin and testable under local Docker and `shellcheck` (Constitution VI).
-**Rejected**: Inlining build logic directly into `.github/workflows/tmux-build.yml` — harder to lint, test locally, and keep consistent across four matrix jobs.
-*Introduced by*: 261216-6eh4-tmux-static-build-workflow
 
 ### Ship dependency trust before formula edges
 

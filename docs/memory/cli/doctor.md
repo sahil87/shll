@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "`shll doctor` — read-only per-tool verification (binary on PATH, reports a version, `/Cellar/`-scoped formula trust, shell-init wired; delegated `rk-desktop` probe; `tmux >= 3.8` check with `system`/`shll-managed` source), worst-check-wins `OK`/`WARN`/`FAIL` markers, `--json` mode, any-FAIL→exit-1."
+description: "`shll doctor` — read-only per-tool verification (binary on PATH, reports a version, `/Cellar/`-scoped formula trust, shell-init wired; delegated `rk-desktop` probe; managed-first `tmux >= 3.8` check with `system`/`shll-managed` source and `hexokit_features`), worst-check-wins `OK`/`WARN`/`FAIL` markers, `--json` mode, any-FAIL→exit-1."
 ---
 # cli/doctor
 
@@ -22,14 +22,14 @@ wt         OK    v1.4.0   wired
 idea       OK    v0.3.1
 tu         WARN  v2.0.0   not wired — run 'shll setup shell' then 'exec $SHELL'
 hop        FAIL           run 'shll install'
-tmux       OK    3.8a     shll-managed
+tmux       OK    3.8a-hk1 shll-managed (hexokit_features: option-notify,no-target,no-pty)
 
 4 of 10 tools have problems. Run the suggested commands above, then re-run shll doctor.
 ```
 
 - Ordering is **shll-first, then roster-declared order, then `tmux`**: the `shll` row is prepended, followed by the `Roster` in its declared `hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop` order, followed by the `tmux >= 3.8` check (`evaluateTmux`).
 - **The problem-count denominator is every rendered row, shll and `tmux` included.** The denominator is `len(results)` (`len(Roster)+2`).
-- The `<detail>` column is the suggestion on non-OK lines; on an OK wired shell-init tool it is `wired`; on an OK `tmux` row it is `r.Source` (`system` or `shll-managed`); otherwise empty.
+- The `<detail>` column is the suggestion on non-OK lines; on an OK wired shell-init tool it is `wired`; on an OK `tmux` row it is `<source> (hexokit_features: <comma-joined>)` when `HexokitFeatures` is non-empty or plain `<source>` (`system` or `shll-managed`) when empty; otherwise empty.
 - Color: the **OK** marker MAY be colored green on a real TTY (`colorEnabled(stdout)` — TTY + `NO_COLOR` gated, via `markerGlyph`). WARN/FAIL are left plain in both modes (no green-equivalent affordance in `ui.go`'s palette, and the wording carries the signal). `doctor`'s stdout is human-facing, not eval-consumed, so the `shell-init` eval-safety color exception does NOT apply here — color is appropriate, mirroring `update`/`install`.
 - The problem-count tail (`%d of %d tools have problems. ...`) is printed only when at least one tool is non-OK (WARN counts as a "problem" for the tail count, even though WARN does not affect the exit code).
 
@@ -43,7 +43,7 @@ For each brew-managed `Tool` in `Roster`, `doctor` runs up to four checks (a del
 2. **Reports a version** — the binary on PATH must *also* successfully report a non-empty normalized version. A binary that exists but whose `--version` errors, times out, or normalizes to `""` is the "half-installed / stale brew link" case. Checks 1 and 2 are a **single** `<tool> --version` subprocess (one probe per tool, matching `toolVersion`).
 3. **Formula trusted (Homebrew `/Cellar/` installs only)** — `isBrewCellarTool(home, tool)` checks that the tool is not direct-managed under `home` and resolves on `PATH` (via `evalSymlinksFunc`) to a `/Cellar/` path. Only those Homebrew-managed tools check `trust.available && !trust.trusts(tool.Formula)` → **WARN**; direct-managed tools under `<shll-home>` verify SHA256 digests and skip brew trust.
 4. **Shell integration wired** — runs **only** for tools where `len(tool.ShellInit) > 0`.
-5. **`tmux >= 3.8` (`evaluateTmux`)** — calls `probeTmuxStatus(ctx, home)`: `OK` when `MeetsFloor` with `Source` (`system` or `shll-managed`), `FAIL` with `suggestTmuxBelowFloorFmt` when `< 3.8`, and `FAIL` with `suggestMissing` when missing.
+5. **`tmux >= 3.8` (`evaluateTmux`)** — calls `probeTmuxStatus(ctx, home)` (`src/cmd/shll/direct.go`), which checks `<home>/libexec/tmux/current/tmux` before non-managed `PATH` `tmux` (preferring `shll-managed` over `system` when both exist) and runs `probeTmuxFeatures(ctx, binPath)` via `internal/proc` (`proc.RunCapturedEnv` with `TMUX=`/`TMUX_PANE=` and bounded `versionTimeout` against an isolated `-S <tmpDir>/probe.sock` server cleaned up via `defer os.RemoveAll(tmpDir)`). `evaluateTmux` sets `OK` when `MeetsFloor` (both `shll-managed` and stock `system >= 3.8` without features), populates `HexokitFeatures` when non-empty, sets `FAIL` with `suggestTmuxBelowFloorFmt` when `< 3.8`, and sets `FAIL` with `suggestMissing` when missing.
 
 **Which tools get the wiring check (derived from `Roster`, not the backlog prose).** "Ships shell-init" is `len(tool.ShellInit) > 0`, evaluated against the live `Roster`. The shell-init integrators are exactly **`hexokit`, `wt`, `tu`, `hop`**. `idea`, `fab-kit`, and `gig` carry an empty `ShellInit` slice and get **checks 1+2 only** (`shell_init:false`, no wiring check). `idea` ships no shell-init, so it is NOT wiring-checked. `rk-desktop` ships no shell-init either — and as a delegated (formula-less) tool it never reaches `evaluateTool` at all (t26g). Per Constitution III (Tool Roster Source of Truth), `doctor` derives this from `Roster` so it stays correct as the roster evolves.
 
@@ -211,15 +211,16 @@ The array is a marshal of the typed `doctorResult` struct (no hand-built JSON), 
 
 ```go
 type doctorResult struct {
-    Tool       string `json:"tool"`
-    Status     string `json:"status"`
-    Version    string `json:"version"`
-    Source     string `json:"source,omitempty"`
-    OnPath     bool   `json:"on_path"`
-    VersionOK  bool   `json:"version_ok"`
-    ShellInit  bool   `json:"shell_init"`
-    Wired      bool   `json:"wired"`
-    Suggestion string `json:"suggestion"`
+    Tool            string   `json:"tool"`
+    Status          string   `json:"status"`
+    Version         string   `json:"version"`
+    Source          string   `json:"source,omitempty"`
+    HexokitFeatures []string `json:"hexokit_features,omitempty"`
+    OnPath          bool     `json:"on_path"`
+    VersionOK       bool     `json:"version_ok"`
+    ShellInit       bool     `json:"shell_init"`
+    Wired           bool     `json:"wired"`
+    Suggestion      string   `json:"suggestion"`
 }
 ```
 
@@ -316,6 +317,12 @@ legacy-name fallback guard:
 **Why**: there is no formula to trust and no shell-init to wire, and the artifact is a macOS app rather than a CLI — rk-desktop ships no `--version` surface, so the `Installed:` line of `rk desktop status` is the only honest installed/version fact. The brew-centric checks would WARN/FAIL on states that cannot exist for it.
 **Rejected**: running the shared trust/wiring checks against a formula-less tool (a `trusts("")` lookup is meaningless, and there is no rc-file wiring to verify); probing `<name> --version` like a brew tool (no version subcommand exists to probe).
 *Introduced by*: `260820-t26g-roster-desktop-entry`
+
+### Isolated temp-socket probe for `#{hexokit_features}`
+**Decision**: Probe `#{hexokit_features}` via `internal/proc` using `tmux -S <tmpDir>/probe.sock -f /dev/null start-server ; display-message -p #{hexokit_features} ; kill-server` with `TMUX`/`TMUX_PANE` scrubbed (`TMUX=`, `TMUX_PANE=`) and `defer os.RemoveAll(tmpDir)`.
+**Why**: `tmux display-message -p` requires a tmux server; an ephemeral `-S` socket inside `os.MkdirTemp` works when no server is running, never touches live user or `rk-daemon` servers, and leaves zero socket residue in `/tmp/tmux-<uid>/`.
+**Rejected**: Using `-L <name>` (leaves stale socket entries in `/tmp/tmux-<uid>/`), connecting to an existing server (fails when no server is running or queries the wrong binary's server), or inferring features solely from `-V` string matching (violates Constitution III — probe capabilities from the binary rather than hardcoding version tables).
+*Introduced by*: 261216-ey4d-shll-managed-custom-tmux
 
 ## Cross-references
 
