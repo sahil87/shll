@@ -28,6 +28,22 @@ const noToolsInstalledMsg = "No shll tools installed."
 const updatePreviewSkillRefreshFmt = "Then: %s (" + agentRefreshPurpose + ")"
 
 const (
+	shllReexecEnv               = "SHLL_REEXEC"
+	shllReexecVal               = "1"
+	updateSelfReexecFmt         = "Updated shll %s -> %s — re-running with the new shll to finish updating..."
+	updateSelfReexecInstallFmt  = "Installed shll %s — re-running with the new shll to finish updating..."
+	updateSelfReexecFallbackMsg = "Action required: shll updated itself — re-run 'shll update' to complete the remaining updates."
+	gigToolName                 = "gig"
+	fabKitToolName              = "fab-kit"
+)
+
+var (
+	reexecSelfFn = proc.ExecSelf
+	osArgsFn     = func() []string { return os.Args }
+	osEnvironFn  = os.Environ
+)
+
+const (
 	updatePreviewShellSetupLine   = "Then: shll setup shell (persist shll/bin on PATH)"
 	updateShellSetupAutoRunWarn   = "shll update: automatic shell setup failed (continuing)"
 	updateShellSetupUnresolvedFmt = "shll update: cannot wire shell rc automatically ($SHELL=%q is unsupported; continuing)"
@@ -162,6 +178,8 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 		return errSilent
 	}
 
+	reexeced := env(shllReexecEnv) == shllReexecVal
+
 	printAliasNotices(stdout, aliased)
 	fmt.Fprintln(stdout, updateStatusLine)
 
@@ -252,6 +270,15 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 		} else if !c.hasDirect || changelog.CompareVer(c.resolved.Version, c.beforeVer) > 0 {
 			c.needsSwap = true
 			swaps = append(swaps, *c)
+		}
+	}
+
+	// When shll itself needs updating and this invocation has not already
+	// re-exec'd, swap only shll first and replace the running process with the
+	// new binary before evaluating --allow-major or touching any other target.
+	if !opts.dryRun && !reexeced {
+		if selfSwap, ok := findSelfSwap(swaps); ok {
+			return swapSelfAndReexec(ctx, home, selfSwap, stdout, stderr)
 		}
 	}
 
@@ -355,8 +382,10 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 		if opts.setup {
 			runPostInstallSetup(ctx, env, stdout, stderr, color, opts.noShellSetup, opts.noAgentSetup)
 		} else {
-			nextSteps := ensureUpdateShellWiring(env, home, stdout, stderr, color, opts, false, false)
-			refreshPlacedAgentSkills(ctx, env, stdout, stderr)
+			nextSteps := ensureUpdateShellWiring(env, home, stdout, stderr, color, opts, false, reexeced)
+			if reexeced {
+				refreshPlacedAgentSkills(ctx, env, stdout, stderr)
+			}
 			printUpdateNextSteps(stdout, nextSteps)
 		}
 		return nil
@@ -392,6 +421,7 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 	tmuxSwapFailed := false
 	swappedFromBrew := false
 	selfFirstDirect := false
+	agentToolSwapped := reexeced
 	deferCycleHook := len(oldTmuxServers) > 0 && opts.allowMajor
 	if len(swaps) > 0 {
 		reqs := make([]releases.InstallRequest, len(swaps))
@@ -456,6 +486,9 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 			}
 			if sw.tool.Name == hexokitToolName {
 				hexokitSwapped = true
+			}
+			if isAgentRelevantTool(sw.tool.Name) {
+				agentToolSwapped = true
 			}
 			if len(sw.tool.PostUpdate) > 0 && !(deferCycleHook && sw.tool.Name == hexokitToolName) {
 				runPostUpdateHook(ctx, home, stdout, stderr, "shll update", sw.tool)
@@ -535,12 +568,14 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 	if opts.setup {
 		wBefore := resolveWiringFact(env)
 		runPostInstallSetup(ctx, env, stdout, stderr, color, opts.noShellSetup, opts.noAgentSetup)
-		if wBefore.wired && (migratedFromBrew || selfFirstDirect) && !pathContainsDir(env("PATH"), releases.BinDir(home)) {
+		if wBefore.wired && (migratedFromBrew || selfFirstDirect || reexeced) && !pathContainsDir(env("PATH"), releases.BinDir(home)) {
 			nextSteps = append(nextSteps, updateReloadStep(color, releases.BinDir(home), wBefore))
 		}
 	} else {
-		nextSteps = ensureUpdateShellWiring(env, home, stdout, stderr, color, opts, migratedFromBrew, selfFirstDirect)
-		refreshPlacedAgentSkills(ctx, env, stdout, stderr)
+		nextSteps = ensureUpdateShellWiring(env, home, stdout, stderr, color, opts, migratedFromBrew, selfFirstDirect || reexeced)
+		if agentToolSwapped || migratedFromBrew {
+			refreshPlacedAgentSkills(ctx, env, stdout, stderr)
+		}
 	}
 
 	if total > 0 {
@@ -781,9 +816,94 @@ func previewDirectUpdate(ctx context.Context, env func(string) string, stdout, s
 				fmt.Fprintln(stdout, updatePreviewShellSetupLine)
 			}
 		}
-		if placed, _ := agentSkillPlacementState(env); placed {
-			fmt.Fprintf(stdout, updatePreviewSkillRefreshFmt+"\n", argvString(refreshArgv()...))
+		agentRelevant := len(legacyCleanups) > 0
+		for _, sw := range swaps {
+			if isAgentRelevantTool(sw.tool.Name) || sw.fromBrew {
+				agentRelevant = true
+				break
+			}
 		}
+		if agentRelevant {
+			if placed, _ := agentSkillPlacementState(env); placed {
+				fmt.Fprintf(stdout, updatePreviewSkillRefreshFmt+"\n", argvString(refreshArgv()...))
+			}
+		}
+	}
+}
+
+func findSelfSwap(swaps []updateDirectTarget) (updateDirectTarget, bool) {
+	for _, sw := range swaps {
+		if sw.isSelf {
+			return sw, true
+		}
+	}
+	return updateDirectTarget{}, false
+}
+
+// swapSelfAndReexec downloads, SHA256-verifies, and atomically swaps only
+// shll (self), then hands off execution to the newly installed binary with
+// SHLL_REEXEC=1 so newly shipped updater logic runs in the same invocation.
+func swapSelfAndReexec(ctx context.Context, home string, selfSwap updateDirectTarget, stdout, stderr io.Writer) error {
+	results := releases.InstallAll(ctx, home, []releases.InstallRequest{{
+		Spec:     selfSwap.spec,
+		Resolved: selfSwap.resolved,
+	}}, nil)
+	if len(results) == 0 || results[0].Err != nil {
+		var installErr error
+		if len(results) > 0 {
+			installErr = results[0].Err
+		} else {
+			installErr = errors.New("no install result returned")
+		}
+		fmt.Fprintf(stderr, "shll update: %s: %v\n", selfSwap.label, installErr)
+		return errSilent
+	}
+
+	afterVer := results[0].Version
+	if selfSwap.beforeVer != "" {
+		fmt.Fprintf(stdout, updateSelfReexecFmt+"\n", selfSwap.beforeVer, afterVer)
+	} else {
+		fmt.Fprintf(stdout, updateSelfReexecInstallFmt+"\n", afterVer)
+	}
+
+	newBin := filepath.Join(releases.BinDir(home), shllSelf.Name)
+	envv := withEnvVar(osEnvironFn(), shllReexecEnv, shllReexecVal)
+	err := reexecSelfFn(newBin, osArgsFn(), envv)
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, proc.ErrExecUnsupported) {
+		fmt.Fprintln(stdout, updateSelfReexecFallbackMsg)
+		return nil
+	}
+	fmt.Fprintf(stderr, "shll update: re-exec %s: %v\n", newBin, err)
+	fmt.Fprintln(stdout, updateSelfReexecFallbackMsg)
+	return errSilent
+}
+
+// withEnvVar returns a copy of env with any existing key= entries removed and
+// key=val appended once.
+func withEnvVar(env []string, key, val string) []string {
+	prefix := key + "="
+	out := make([]string, 0, len(env)+1)
+	for _, entry := range env {
+		if strings.HasPrefix(entry, prefix) {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return append(out, prefix+val)
+}
+
+// isAgentRelevantTool reports whether swapping name can affect placed agent
+// skills or HexoKit/gig agent hooks and therefore warrants running
+// refreshPlacedAgentSkills on a non-`--setup` `shll update`.
+func isAgentRelevantTool(name string) bool {
+	switch name {
+	case shllSelf.Name, hexokitToolName, gigToolName, fabKitToolName:
+		return true
+	default:
+		return false
 	}
 }
 

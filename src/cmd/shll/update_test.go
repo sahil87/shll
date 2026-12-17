@@ -166,7 +166,7 @@ func TestUpdate_DirectWholeRosterBrewFreeAndSkipUpToDate(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), env, &stdout, &stderr, false, nil); err != nil {
+	if err := runUpdate(context.Background(), withReexecEnv(env), &stdout, &stderr, false, nil); err != nil {
 		t.Fatalf("runUpdate err = %v, stderr: %s", err, stderr.String())
 	}
 
@@ -226,7 +226,7 @@ func TestUpdate_SubsetAndAliasOrder(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), env, &stdout, &stderr, false, []string{"wt", "rk", "shll"}); err != nil {
+	if err := runUpdate(context.Background(), withReexecEnv(env), &stdout, &stderr, false, []string{"wt", "rk", "shll"}); err != nil {
 		t.Fatalf("runUpdate subset err = %v, stderr: %s", err, stderr.String())
 	}
 
@@ -370,7 +370,7 @@ func TestUpdate_SetupFlagVsManualSkillRefresh(t *testing.T) {
 		}
 	})
 
-	t.Run("manual update refreshes stale placed agent skills even when tools already up-to-date", func(t *testing.T) {
+	t.Run("manual update skips agent skill refresh when nothing agent-relevant changed", func(t *testing.T) {
 		assets := map[string]fakeAssetSpec{
 			"wt": {version: "0.5.0", files: map[string]string{"wt": "wt-v5"}},
 		}
@@ -400,11 +400,11 @@ func TestUpdate_SetupFlagVsManualSkillRefresh(t *testing.T) {
 		if err := runUpdate(context.Background(), env, &stdout, &stderr, false, []string{"wt"}); err != nil {
 			t.Fatalf("runUpdate err = %v, stderr: %s", err, stderr.String())
 		}
-		if !invocationsContain(f.recordedCalls(), "shll", "setup", "agent", "--yes") {
-			t.Errorf("expected `shll setup agent --yes` when placed skills exist and total == 0, calls: %+v", f.recordedCalls())
+		if invocationsContain(f.recordedCalls(), "shll", "setup", "agent", "--yes") {
+			t.Errorf("unexpected `shll setup agent --yes` when nothing changed, calls: %+v", f.recordedCalls())
 		}
-		if !strings.Contains(stdout.String(), agentSkillRefreshHeader) {
-			t.Errorf("stdout missing agent skill refresh header:\n%s", stdout.String())
+		if strings.Contains(stdout.String(), agentSkillRefreshHeader) {
+			t.Errorf("stdout should not include agent skill refresh header:\n%s", stdout.String())
 		}
 	})
 }
@@ -750,7 +750,7 @@ func TestUpdate_ShllBrewMigrationPersistsPathAndReloadHint(t *testing.T) {
 		installFakeRunner(t, brewShllFake())
 
 		var stdout, stderr bytes.Buffer
-		if err := runUpdate(context.Background(), env, &stdout, &stderr, false, []string{"shll"}); err != nil {
+		if err := runUpdate(context.Background(), withReexecEnv(env), &stdout, &stderr, false, []string{"shll"}); err != nil {
 			t.Fatalf("runUpdate err = %v, stderr: %s", err, stderr.String())
 		}
 		rc, _ := os.ReadFile(filepath.Join(dir, ".zshrc"))
@@ -773,7 +773,7 @@ func TestUpdate_ShllBrewMigrationPersistsPathAndReloadHint(t *testing.T) {
 		installFakeRunner(t, brewShllFake())
 
 		var stdout, stderr bytes.Buffer
-		if err := runUpdate(context.Background(), env, &stdout, &stderr, false, []string{"shll"}); err != nil {
+		if err := runUpdate(context.Background(), withReexecEnv(env), &stdout, &stderr, false, []string{"shll"}); err != nil {
 			t.Fatalf("runUpdate err = %v, stderr: %s", err, stderr.String())
 		}
 		rc, _ := os.ReadFile(filepath.Join(dir, ".zshrc"))
@@ -795,7 +795,7 @@ func TestUpdate_ShllBrewMigrationPersistsPathAndReloadHint(t *testing.T) {
 		installFakeRunner(t, brewShllFake())
 
 		var stdout, stderr bytes.Buffer
-		if err := runUpdate(context.Background(), env, &stdout, &stderr, false, []string{"shll"}); err != nil {
+		if err := runUpdate(context.Background(), withReexecEnv(env), &stdout, &stderr, false, []string{"shll"}); err != nil {
 			t.Fatalf("runUpdate err = %v, stderr: %s", err, stderr.String())
 		}
 		rc, _ := os.ReadFile(filepath.Join(dir, ".zshrc"))
@@ -815,7 +815,7 @@ func TestUpdate_ShllBrewMigrationPersistsPathAndReloadHint(t *testing.T) {
 		installFakeRunner(t, brewShllFake())
 
 		var stdout, stderr bytes.Buffer
-		err := runUpdateWithOptions(context.Background(), env, &stdout, &stderr, updateOptions{noShellSetup: true}, []string{"shll"})
+		err := runUpdateWithOptions(context.Background(), withReexecEnv(env), &stdout, &stderr, updateOptions{noShellSetup: true}, []string{"shll"})
 		if err != nil {
 			t.Fatalf("runUpdate err = %v, stderr: %s", err, stderr.String())
 		}
@@ -883,7 +883,7 @@ func TestUpdate_ShllBrewMigrationPersistsPathAndReloadHint(t *testing.T) {
 		installFakeRunner(t, f)
 
 		var stdout, stderr bytes.Buffer
-		if err := runUpdate(context.Background(), env, &stdout, &stderr, false, []string{"shll"}); err != nil {
+		if err := runUpdate(context.Background(), withReexecEnv(env), &stdout, &stderr, false, []string{"shll"}); err != nil {
 			t.Fatalf("runUpdate err = %v, stderr: %s", err, stderr.String())
 		}
 		if !invocationsContain(f.recordedCalls(), directShll, "setup", "agent", "--yes") {
@@ -1200,7 +1200,7 @@ func TestUpdate_BrewWithoutTapSkipsLegacyProbes(t *testing.T) {
 			installFakeRunner(t, f)
 
 			var stdout, stderr bytes.Buffer
-			if err := runUpdate(context.Background(), env, &stdout, &stderr, false, nil); err != nil {
+			if err := runUpdate(context.Background(), withReexecEnv(env), &stdout, &stderr, false, nil); err != nil {
 				t.Fatalf("runUpdate err = %v, stderr: %s", err, stderr.String())
 			}
 			if stderr.Len() != 0 {
@@ -1219,4 +1219,581 @@ func TestUpdate_BrewWithoutTapSkipsLegacyProbes(t *testing.T) {
 			assertBrewQuietEnv(t, brewCalls[0])
 		})
 	}
+}
+
+func withReexecEnv(base func(string) string) func(string) string {
+	return func(k string) string {
+		if k == shllReexecEnv {
+			return shllReexecVal
+		}
+		return base(k)
+	}
+}
+
+type recordedReexec struct {
+	argv0 string
+	argv  []string
+	envv  []string
+}
+
+func installFakeReexec(t *testing.T, args, environ []string, retErr error) *[]recordedReexec {
+	t.Helper()
+	prevReexec := reexecSelfFn
+	prevArgs := osArgsFn
+	prevEnv := osEnvironFn
+	t.Cleanup(func() {
+		reexecSelfFn = prevReexec
+		osArgsFn = prevArgs
+		osEnvironFn = prevEnv
+	})
+	var calls []recordedReexec
+	reexecSelfFn = func(argv0 string, argv []string, envv []string) error {
+		calls = append(calls, recordedReexec{
+			argv0: argv0,
+			argv:  append([]string(nil), argv...),
+			envv:  append([]string(nil), envv...),
+		})
+		return retErr
+	}
+	osArgsFn = func() []string { return append([]string(nil), args...) }
+	osEnvironFn = func() []string { return append([]string(nil), environ...) }
+	return &calls
+}
+
+func seedPlacedSkill(t *testing.T, homeDir string) {
+	t.Helper()
+	skillPath := filepath.Join(homeDir, ".agents", "skills", skillDirName, skillFileName)
+	if err := os.MkdirAll(filepath.Dir(skillPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(skillPath, []byte("# placed skill\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUpdate_SelfReexecHandoff(t *testing.T) {
+	clSrv := httptest.NewServer(http.NotFoundHandler())
+	defer clSrv.Close()
+	restoreCL := changelog.SetTransportForTest(clSrv.URL, clSrv.Client())
+	defer restoreCL()
+
+	noBrewFake := func() *fakeRunner {
+		return &fakeRunner{respond: func(req proc.Request) proc.Result {
+			return proc.Result{Err: proc.ErrNotFound}
+		}}
+	}
+
+	t.Run("swaps only shll first and execs new binary with original args and deduplicated SHLL_REEXEC=1", func(t *testing.T) {
+		assets := defaultDirectAssets()
+		assets["shll"] = fakeAssetSpec{version: "0.3.16", files: map[string]string{"shll": "shll-0.3.16"}}
+		assets["wt"] = fakeAssetSpec{version: "0.5.0", files: map[string]string{"wt": "wt-0.5.0"}}
+		startReleaseServer(t, assets, nil, "")
+		installTmuxPathFake(t, "/usr/bin/tmux")
+
+		env, dir := installWiredEnvDir(t)
+		home := filepath.Join(dir, "shll-home")
+		seedDirectInstall(t, home, "shll", "0.3.11", map[string]string{"shll": "shll-0.3.11"}, shllSelf.releaseSpec().Symlinks)
+		wtTool, _ := rosterTool("wt")
+		seedDirectInstall(t, home, "wt", "0.4.0", map[string]string{"wt": "wt-0.4.0"}, wtTool.releaseSpec().Symlinks)
+
+		installFakeRunner(t, noBrewFake())
+		wantArgs := []string{"shll", "update", "--allow-major"}
+		calls := installFakeReexec(t, wantArgs, []string{"HOME=" + dir, "SHLL_REEXEC=0", "PATH=/usr/bin"}, nil)
+
+		var stdout, stderr bytes.Buffer
+		err := runUpdateWithOptions(context.Background(), env, &stdout, &stderr, updateOptions{allowMajor: true}, nil)
+		if err != nil {
+			t.Fatalf("runUpdate err = %v, stderr: %s", err, stderr.String())
+		}
+
+		// Only shll was swapped; wt and tmux remained untouched.
+		if ver, ok := releases.InstalledVersion(home, "shll", "shll"); !ok || ver != "0.3.16" {
+			t.Fatalf("shll InstalledVersion = (%q, %v), want 0.3.16", ver, ok)
+		}
+		if ver, ok := releases.InstalledVersion(home, "wt", "wt"); !ok || ver != "0.4.0" {
+			t.Fatalf("wt should not have been swapped before re-exec, got (%q, %v)", ver, ok)
+		}
+		if _, ok := releases.InstalledVersion(home, "tmux", "tmux"); ok {
+			t.Fatalf("tmux should not have been installed before re-exec")
+		}
+
+		wantMsg := "Updated shll 0.3.11 -> 0.3.16 — re-running with the new shll to finish updating..."
+		if !strings.Contains(stdout.String(), wantMsg) {
+			t.Errorf("stdout missing handoff message %q:\n%s", wantMsg, stdout.String())
+		}
+
+		if len(*calls) != 1 {
+			t.Fatalf("reexecSelfFn calls = %d, want 1", len(*calls))
+		}
+		got := (*calls)[0]
+		wantBin := filepath.Join(releases.BinDir(home), "shll")
+		if got.argv0 != wantBin {
+			t.Errorf("reexec argv0 = %q, want %q", got.argv0, wantBin)
+		}
+		if !slices.Equal(got.argv, wantArgs) {
+			t.Errorf("reexec argv = %v, want %v", got.argv, wantArgs)
+		}
+		reexecCount := 0
+		for _, kv := range got.envv {
+			if strings.HasPrefix(kv, shllReexecEnv+"=") {
+				reexecCount++
+				if kv != "SHLL_REEXEC=1" {
+					t.Errorf("unexpected reexec env entry %q", kv)
+				}
+			}
+		}
+		if reexecCount != 1 {
+			t.Errorf("SHLL_REEXEC count in envv = %d, want 1; envv=%v", reexecCount, got.envv)
+		}
+	})
+
+	t.Run("first direct install prints Installed copy and preserves scoped args", func(t *testing.T) {
+		assets := map[string]fakeAssetSpec{
+			"shll": {version: "0.3.16", files: map[string]string{"shll": "shll-0.3.16"}},
+			"wt":   {version: "0.5.0", files: map[string]string{"wt": "wt-0.5.0"}},
+		}
+		startReleaseServer(t, assets, nil, "")
+		installTmuxPathFake(t, "/usr/bin/tmux")
+
+		env, dir := installWiredEnvDir(t)
+		installFakeRunner(t, noBrewFake())
+		wantArgs := []string{"shll", "update", "shll", "wt"}
+		calls := installFakeReexec(t, wantArgs, []string{"HOME=" + dir}, nil)
+
+		var stdout, stderr bytes.Buffer
+		if err := runUpdate(context.Background(), env, &stdout, &stderr, false, []string{"shll", "wt"}); err != nil {
+			t.Fatalf("runUpdate err = %v, stderr: %s", err, stderr.String())
+		}
+		wantMsg := "Installed shll 0.3.16 — re-running with the new shll to finish updating..."
+		if !strings.Contains(stdout.String(), wantMsg) {
+			t.Errorf("stdout missing install handoff %q:\n%s", wantMsg, stdout.String())
+		}
+		if len(*calls) != 1 || !slices.Equal((*calls)[0].argv, wantArgs) {
+			t.Fatalf("reexec calls = %+v, want argv %v", *calls, wantArgs)
+		}
+	})
+
+	t.Run("re-execs before --allow-major refusal so new shll evaluates major guard", func(t *testing.T) {
+		assets := defaultDirectAssets()
+		assets["shll"] = fakeAssetSpec{version: "0.3.16", files: map[string]string{"shll": "shll-0.3.16"}}
+		assets["hexokit"] = fakeAssetSpec{version: "4.0.5", files: map[string]string{"hexokit": "hk-4.0.5"}}
+		startReleaseServer(t, assets, nil, "")
+		installTmuxPathFake(t, "/usr/bin/tmux")
+
+		prevProbe := probeLiveOldTmuxServersFn
+		t.Cleanup(func() { probeLiveOldTmuxServersFn = prevProbe })
+		probeLiveOldTmuxServersFn = func(context.Context, func(string) string) []string { return nil }
+
+		env, dir := installWiredEnvDir(t)
+		home := filepath.Join(dir, "shll-home")
+		seedDirectInstall(t, home, "shll", "0.3.11", map[string]string{"shll": "shll-0.3.11"}, shllSelf.releaseSpec().Symlinks)
+		hkTool, _ := rosterTool("hexokit")
+		seedDirectInstall(t, home, "hexokit", "3.44.0", map[string]string{"hexokit": "hk-3.44.0"}, hkTool.releaseSpec().Symlinks)
+
+		installFakeRunner(t, noBrewFake())
+		calls := installFakeReexec(t, []string{"shll", "update"}, []string{"HOME=" + dir}, nil)
+
+		var stdout, stderr bytes.Buffer
+		if err := runUpdateWithOptions(context.Background(), env, &stdout, &stderr, updateOptions{allowMajor: false}, nil); err != nil {
+			t.Fatalf("pass 1 should self-reexec before --allow-major refusal, got err=%v stderr=%s", err, stderr.String())
+		}
+		if len(*calls) != 1 {
+			t.Fatalf("expected 1 reexec call on pass 1, got %d", len(*calls))
+		}
+		if ver, _ := releases.InstalledVersion(home, "hexokit", "hexokit"); ver != "3.44.0" {
+			t.Fatalf("hexokit should remain 3.44.0 on pass 1, got %q", ver)
+		}
+
+		// Pass 2 (with SHLL_REEXEC=1 and still without --allow-major) refuses cleanly.
+		stdout.Reset()
+		stderr.Reset()
+		err := runUpdateWithOptions(context.Background(), withReexecEnv(env), &stdout, &stderr, updateOptions{allowMajor: false}, nil)
+		if !errors.Is(err, errSilent) || !strings.Contains(stderr.String(), "--allow-major") {
+			t.Fatalf("pass 2 expected --allow-major refusal, got err=%v stderr=%q", err, stderr.String())
+		}
+		if len(*calls) != 1 {
+			t.Fatalf("pass 2 must not re-exec again, total calls = %d", len(*calls))
+		}
+	})
+
+	t.Run("SHLL_REEXEC=1 disables re-exec and completes normally even when shll is in swaps", func(t *testing.T) {
+		assets := map[string]fakeAssetSpec{
+			"shll": {version: "0.3.16", files: map[string]string{"shll": "shll-0.3.16"}},
+			"wt":   {version: "0.5.0", files: map[string]string{"wt": "wt-0.5.0"}},
+		}
+		startReleaseServer(t, assets, nil, "")
+		installTmuxPathFake(t, "/usr/bin/tmux")
+
+		env, dir := installWiredEnvDir(t)
+		home := filepath.Join(dir, "shll-home")
+		seedDirectInstall(t, home, "shll", "0.3.11", map[string]string{"shll": "shll-0.3.11"}, shllSelf.releaseSpec().Symlinks)
+		wtTool, _ := rosterTool("wt")
+		seedDirectInstall(t, home, "wt", "0.4.0", map[string]string{"wt": "wt-0.4.0"}, wtTool.releaseSpec().Symlinks)
+
+		installFakeRunner(t, noBrewFake())
+		calls := installFakeReexec(t, []string{"shll", "update", "shll", "wt"}, []string{"HOME=" + dir}, nil)
+
+		var stdout, stderr bytes.Buffer
+		if err := runUpdate(context.Background(), withReexecEnv(env), &stdout, &stderr, false, []string{"shll", "wt"}); err != nil {
+			t.Fatalf("runUpdate err = %v, stderr: %s", err, stderr.String())
+		}
+		if len(*calls) != 0 {
+			t.Fatalf("expected 0 reexec calls when SHLL_REEXEC=1, got %d", len(*calls))
+		}
+		if ver, ok := releases.InstalledVersion(home, "shll", "shll"); !ok || ver != "0.3.16" {
+			t.Errorf("shll InstalledVersion = (%q, %v), want 0.3.16", ver, ok)
+		}
+		if ver, ok := releases.InstalledVersion(home, "wt", "wt"); !ok || ver != "0.5.0" {
+			t.Errorf("wt InstalledVersion = (%q, %v), want 0.5.0", ver, ok)
+		}
+	})
+
+	t.Run("non-Unix ErrExecUnsupported prints action-required notice and exits 0", func(t *testing.T) {
+		assets := map[string]fakeAssetSpec{
+			"shll": {version: "0.3.16", files: map[string]string{"shll": "shll-0.3.16"}},
+		}
+		startReleaseServer(t, assets, nil, "")
+		env, dir := installWiredEnvDir(t)
+		home := filepath.Join(dir, "shll-home")
+		seedDirectInstall(t, home, "shll", "0.3.11", map[string]string{"shll": "shll-0.3.11"}, shllSelf.releaseSpec().Symlinks)
+
+		installFakeRunner(t, noBrewFake())
+		installFakeReexec(t, []string{"shll", "update", "shll"}, []string{"HOME=" + dir}, proc.ErrExecUnsupported)
+
+		var stdout, stderr bytes.Buffer
+		if err := runUpdate(context.Background(), env, &stdout, &stderr, false, []string{"shll"}); err != nil {
+			t.Fatalf("expected nil error on ErrExecUnsupported fallback, got %v (stderr=%s)", err, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), updateSelfReexecFallbackMsg) {
+			t.Errorf("stdout missing fallback notice %q:\n%s", updateSelfReexecFallbackMsg, stdout.String())
+		}
+	})
+
+	t.Run("unexpected re-exec error logs stderr, prints fallback notice, and returns errSilent", func(t *testing.T) {
+		assets := map[string]fakeAssetSpec{
+			"shll": {version: "0.3.16", files: map[string]string{"shll": "shll-0.3.16"}},
+		}
+		startReleaseServer(t, assets, nil, "")
+		env, dir := installWiredEnvDir(t)
+		home := filepath.Join(dir, "shll-home")
+		seedDirectInstall(t, home, "shll", "0.3.11", map[string]string{"shll": "shll-0.3.11"}, shllSelf.releaseSpec().Symlinks)
+
+		installFakeRunner(t, noBrewFake())
+		installFakeReexec(t, []string{"shll", "update", "shll"}, []string{"HOME=" + dir}, errors.New("permission denied"))
+
+		var stdout, stderr bytes.Buffer
+		err := runUpdate(context.Background(), env, &stdout, &stderr, false, []string{"shll"})
+		if !errors.Is(err, errSilent) {
+			t.Fatalf("expected errSilent on unexpected exec error, got %v", err)
+		}
+		if !strings.Contains(stderr.String(), "permission denied") {
+			t.Errorf("stderr missing exec error: %q", stderr.String())
+		}
+		if !strings.Contains(stdout.String(), updateSelfReexecFallbackMsg) {
+			t.Errorf("stdout missing fallback notice: %q", stdout.String())
+		}
+	})
+
+	t.Run("dry-run neither swaps shll nor calls reexecSelfFn", func(t *testing.T) {
+		assets := map[string]fakeAssetSpec{
+			"shll": {version: "0.3.16", files: map[string]string{"shll": "shll-0.3.16"}},
+		}
+		startReleaseServer(t, assets, nil, "")
+		env, dir := installWiredEnvDir(t)
+		home := filepath.Join(dir, "shll-home")
+		seedDirectInstall(t, home, "shll", "0.3.11", map[string]string{"shll": "shll-0.3.11"}, shllSelf.releaseSpec().Symlinks)
+
+		installFakeRunner(t, noBrewFake())
+		calls := installFakeReexec(t, []string{"shll", "update", "--dry-run", "shll"}, []string{"HOME=" + dir}, nil)
+
+		var stdout, stderr bytes.Buffer
+		if err := runUpdate(context.Background(), env, &stdout, &stderr, true, []string{"shll"}); err != nil {
+			t.Fatalf("dry-run err = %v, stderr: %s", err, stderr.String())
+		}
+		if len(*calls) != 0 {
+			t.Fatalf("dry-run must not call reexecSelfFn, got %d calls", len(*calls))
+		}
+		if ver, _ := releases.InstalledVersion(home, "shll", "shll"); ver != "0.3.11" {
+			t.Fatalf("dry-run must not mutate shll, got %q", ver)
+		}
+	})
+
+	t.Run("failed self-swap does not call reexecSelfFn and returns errSilent", func(t *testing.T) {
+		assets := map[string]fakeAssetSpec{
+			"shll": {version: "0.3.16", files: map[string]string{"shll": "shll-0.3.16"}},
+		}
+		startReleaseServer(t, assets, nil, "shll-linux-amd64.tar.gz")
+		env, dir := installWiredEnvDir(t)
+		home := filepath.Join(dir, "shll-home")
+		seedDirectInstall(t, home, "shll", "0.3.11", map[string]string{"shll": "shll-0.3.11"}, shllSelf.releaseSpec().Symlinks)
+
+		installFakeRunner(t, noBrewFake())
+		calls := installFakeReexec(t, []string{"shll", "update", "shll"}, []string{"HOME=" + dir}, nil)
+
+		var stdout, stderr bytes.Buffer
+		err := runUpdate(context.Background(), env, &stdout, &stderr, false, []string{"shll"})
+		if !errors.Is(err, errSilent) {
+			t.Fatalf("expected errSilent on failed self-swap, got %v", err)
+		}
+		if len(*calls) != 0 {
+			t.Fatalf("failed self-swap must not call reexecSelfFn, got %d calls", len(*calls))
+		}
+		if !strings.Contains(stderr.String(), shllSelfLabel) {
+			t.Errorf("stderr missing %q: %q", shllSelfLabel, stderr.String())
+		}
+	})
+}
+
+func TestUpdate_ConditionalAgentSkillRefresh(t *testing.T) {
+	clSrv := httptest.NewServer(http.NotFoundHandler())
+	defer clSrv.Close()
+	restoreCL := changelog.SetTransportForTest(clSrv.URL, clSrv.Client())
+	defer restoreCL()
+
+	seedAllUpToDate := func(t *testing.T, home string, assets map[string]fakeAssetSpec) {
+		t.Helper()
+		seedDirectInstall(t, home, "shll", assets["shll"].version, assets["shll"].files, shllSelf.releaseSpec().Symlinks)
+		for _, tool := range Roster {
+			if !tool.directManaged() {
+				continue
+			}
+			a := assets[tool.Name]
+			seedDirectInstall(t, home, tool.Name, a.version, a.files, tool.releaseSpec().Symlinks)
+		}
+		seedDirectInstall(t, home, "tmux", testTmuxVersion, map[string]string{"tmux": "tmux-old"}, releases.TmuxSpec().Symlinks)
+	}
+
+	makeFakeRunner := func() *fakeRunner {
+		return &fakeRunner{respond: func(req proc.Request) proc.Result {
+			if req.Name == brewBinary {
+				return proc.Result{Err: proc.ErrNotFound}
+			}
+			if filepath.Base(req.Name) == hexokitToolName && len(req.Args) == 2 && req.Args[0] == "update" && req.Args[1] == "--help" {
+				return proc.Result{Stdout: []byte("  --post-swap\n")}
+			}
+			if filepath.Base(req.Name) == rkBinary && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "status" {
+				return proc.Result{ExitCode: 1, Stderr: []byte("Error: xk desktop requires a graphical display on Linux\n")}
+			}
+			return proc.Result{}
+		}}
+	}
+
+	agentRefreshCalled := func(calls []proc.Request) bool {
+		for _, c := range calls {
+			if filepath.Base(c.Name) == shllTargetToken && slices.Equal(c.Args, []string{setupSub, setupAgentLeaf, "--" + yesFlag}) {
+				return true
+			}
+		}
+		return false
+	}
+
+	t.Run("skips refresh on tmux-only swap", func(t *testing.T) {
+		assets := defaultDirectAssets()
+		assets["shll"] = fakeAssetSpec{version: "0.3.16", files: map[string]string{"shll": "shll-0.3.16"}}
+		tmuxAsset := &fakeAssetSpec{version: "3.8a-hk3", files: map[string]string{"tmux": "tmux-hk3"}}
+		startReleaseServer(t, assets, tmuxAsset, "")
+		installTmuxPathFake(t, "/usr/bin/tmux")
+
+		prevProbe := probeLiveOldTmuxServersFn
+		t.Cleanup(func() { probeLiveOldTmuxServersFn = prevProbe })
+		probeLiveOldTmuxServersFn = func(context.Context, func(string) string) []string { return nil }
+
+		env, dir := installWiredEnvDir(t)
+		home := filepath.Join(dir, "shll-home")
+		seedAllUpToDate(t, home, assets)
+		seedPlacedSkill(t, dir)
+
+		f := makeFakeRunner()
+		installFakeRunner(t, f)
+
+		var stdout, stderr bytes.Buffer
+		if err := runUpdate(context.Background(), env, &stdout, &stderr, false, nil); err != nil {
+			t.Fatalf("runUpdate err = %v, stderr: %s", err, stderr.String())
+		}
+		if ver, _ := releases.InstalledVersion(home, "tmux", "tmux"); ver != "3.8a-hk3" {
+			t.Fatalf("expected tmux to swap to 3.8a-hk3, got %q", ver)
+		}
+		if agentRefreshCalled(f.recordedCalls()) {
+			t.Errorf("tmux-only swap must skip refreshPlacedAgentSkills, calls: %+v", f.recordedCalls())
+		}
+		if strings.Contains(stdout.String(), agentSkillRefreshHeader) {
+			t.Errorf("stdout should not show refresh header:\n%s", stdout.String())
+		}
+	})
+
+	for _, nonAgent := range []string{"wt", "tu", "hop"} {
+		t.Run("skips refresh on non-agent tool swap "+nonAgent, func(t *testing.T) {
+			assets := map[string]fakeAssetSpec{
+				nonAgent: {version: "0.9.0", files: map[string]string{nonAgent: nonAgent + "-new"}},
+			}
+			startReleaseServer(t, assets, nil, "")
+			env, dir := installWiredEnvDir(t)
+			home := filepath.Join(dir, "shll-home")
+			tool, _ := rosterTool(nonAgent)
+			seedDirectInstall(t, home, nonAgent, "0.1.0", map[string]string{nonAgent: nonAgent + "-old"}, tool.releaseSpec().Symlinks)
+			seedPlacedSkill(t, dir)
+
+			f := makeFakeRunner()
+			installFakeRunner(t, f)
+
+			var stdout, stderr bytes.Buffer
+			if err := runUpdate(context.Background(), env, &stdout, &stderr, false, []string{nonAgent}); err != nil {
+				t.Fatalf("runUpdate err = %v, stderr: %s", err, stderr.String())
+			}
+			if agentRefreshCalled(f.recordedCalls()) {
+				t.Errorf("%s swap must skip refreshPlacedAgentSkills, calls: %+v", nonAgent, f.recordedCalls())
+			}
+		})
+	}
+
+	for _, agentTool := range []string{"hexokit", "gig", "fab-kit"} {
+		t.Run("runs refresh when agent-relevant tool swaps "+agentTool, func(t *testing.T) {
+			tool, _ := rosterTool(agentTool)
+			oldFiles := make(map[string]string, len(tool.Binaries))
+			newFiles := make(map[string]string, len(tool.Binaries))
+			for _, b := range tool.Binaries {
+				oldFiles[b] = b + "-old"
+				newFiles[b] = b + "-new"
+			}
+			oldVer, newVer := "0.1.0", "0.2.0"
+			if agentTool == hexokitToolName {
+				oldVer, newVer = "3.1.0", "3.2.0"
+			}
+			assets := map[string]fakeAssetSpec{
+				agentTool: {version: newVer, files: newFiles},
+			}
+			startReleaseServer(t, assets, nil, "")
+			env, dir := installWiredEnvDir(t)
+			home := filepath.Join(dir, "shll-home")
+			seedDirectInstall(t, home, agentTool, oldVer, oldFiles, tool.releaseSpec().Symlinks)
+			seedPlacedSkill(t, dir)
+
+			f := makeFakeRunner()
+			installFakeRunner(t, f)
+
+			var stdout, stderr bytes.Buffer
+			if err := runUpdate(context.Background(), env, &stdout, &stderr, false, []string{agentTool}); err != nil {
+				t.Fatalf("runUpdate err = %v, stderr: %s", err, stderr.String())
+			}
+			if !agentRefreshCalled(f.recordedCalls()) {
+				t.Errorf("%s swap must run refreshPlacedAgentSkills, calls: %+v", agentTool, f.recordedCalls())
+			}
+		})
+	}
+
+	t.Run("runs refresh on pass 2 (SHLL_REEXEC=1) when shll was the only updated tool", func(t *testing.T) {
+		assets := map[string]fakeAssetSpec{
+			"shll": {version: "0.3.16", files: map[string]string{"shll": "shll-0.3.16"}},
+		}
+		startReleaseServer(t, assets, nil, "")
+		env, dir := installWiredEnvDir(t)
+		home := filepath.Join(dir, "shll-home")
+		seedDirectInstall(t, home, "shll", "0.3.16", map[string]string{"shll": "shll-0.3.16"}, shllSelf.releaseSpec().Symlinks)
+		seedPlacedSkill(t, dir)
+
+		f := makeFakeRunner()
+		installFakeRunner(t, f)
+
+		var stdout, stderr bytes.Buffer
+		if err := runUpdate(context.Background(), withReexecEnv(env), &stdout, &stderr, false, []string{"shll"}); err != nil {
+			t.Fatalf("runUpdate err = %v, stderr: %s", err, stderr.String())
+		}
+		if !agentRefreshCalled(f.recordedCalls()) {
+			t.Errorf("pass 2 after shll self-update must run refreshPlacedAgentSkills, calls: %+v", f.recordedCalls())
+		}
+	})
+
+	t.Run("runs refresh on non-agent tool when migratedFromBrew is true", func(t *testing.T) {
+		assets := map[string]fakeAssetSpec{
+			"wt": {version: "0.5.0", files: map[string]string{"wt": "wt-direct"}},
+		}
+		startReleaseServer(t, assets, nil, "")
+		env, dir := installWiredEnvDir(t)
+		seedPlacedSkill(t, dir)
+
+		wtTool, _ := rosterTool("wt")
+		f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+			if req.Name == brewBinary {
+				switch {
+				case len(req.Args) == 1 && req.Args[0] == "tap":
+					return proc.Result{Stdout: []byte(tapName + "\n")}
+				case len(req.Args) == 4 && req.Args[0] == "list" && req.Args[3] == wtTool.Formula:
+					return proc.Result{Stdout: []byte("wt 0.4.0\n")}
+				case len(req.Args) == 3 && req.Args[0] == "uninstall" && req.Args[2] == wtTool.Formula:
+					return proc.Result{}
+				}
+			}
+			return proc.Result{}
+		}}
+		installFakeRunner(t, f)
+
+		var stdout, stderr bytes.Buffer
+		if err := runUpdate(context.Background(), env, &stdout, &stderr, false, []string{"wt"}); err != nil {
+			t.Fatalf("runUpdate err = %v, stderr: %s", err, stderr.String())
+		}
+		if !agentRefreshCalled(f.recordedCalls()) {
+			t.Errorf("migratedFromBrew must run refreshPlacedAgentSkills, calls: %+v", f.recordedCalls())
+		}
+	})
+
+	t.Run("setup flag always runs full setup even on tmux-only swap", func(t *testing.T) {
+		assets := defaultDirectAssets()
+		assets["shll"] = fakeAssetSpec{version: "0.3.16", files: map[string]string{"shll": "shll-0.3.16"}}
+		tmuxAsset := &fakeAssetSpec{version: "3.8a-hk3", files: map[string]string{"tmux": "tmux-hk3"}}
+		startReleaseServer(t, assets, tmuxAsset, "")
+		installTmuxPathFake(t, "/usr/bin/tmux")
+
+		prevProbe := probeLiveOldTmuxServersFn
+		t.Cleanup(func() { probeLiveOldTmuxServersFn = prevProbe })
+		probeLiveOldTmuxServersFn = func(context.Context, func(string) string) []string { return nil }
+
+		env, dir := installWiredEnvDir(t)
+		home := filepath.Join(dir, "shll-home")
+		seedAllUpToDate(t, home, assets)
+
+		f := makeFakeRunner()
+		installFakeRunner(t, f)
+
+		var stdout, stderr bytes.Buffer
+		err := runUpdateWithOptions(context.Background(), env, &stdout, &stderr, updateOptions{setup: true, noShellSetup: true}, nil)
+		if err != nil {
+			t.Fatalf("runUpdate --setup err = %v, stderr: %s", err, stderr.String())
+		}
+		if _, err := os.Stat(filepath.Join(dir, ".agents", "skills", skillDirName, skillFileName)); err != nil {
+			t.Errorf("expected --setup to place agent skill even on tmux-only swap: %v", err)
+		}
+	})
+
+	t.Run("dry-run preview mirrors agent-relevant gating", func(t *testing.T) {
+		assets := map[string]fakeAssetSpec{
+			"wt":  {version: "0.5.0", files: map[string]string{"wt": "wt-v5"}},
+			"gig": {version: "0.2.0", files: map[string]string{"gig": "gig-v2"}},
+		}
+		startReleaseServer(t, assets, nil, "")
+		env, dir := installWiredEnvDir(t)
+		home := filepath.Join(dir, "shll-home")
+		wtTool, _ := rosterTool("wt")
+		gigTool, _ := rosterTool("gig")
+		seedDirectInstall(t, home, "wt", "0.4.0", map[string]string{"wt": "wt-v4"}, wtTool.releaseSpec().Symlinks)
+		seedDirectInstall(t, home, "gig", "0.1.0", map[string]string{"gig": "gig-v1"}, gigTool.releaseSpec().Symlinks)
+		seedPlacedSkill(t, dir)
+		installFakeRunner(t, makeFakeRunner())
+
+		var stdout, stderr bytes.Buffer
+		if err := runUpdate(context.Background(), env, &stdout, &stderr, true, []string{"wt"}); err != nil {
+			t.Fatalf("dry-run wt err = %v", err)
+		}
+		if strings.Contains(stdout.String(), "shll setup agent --yes") {
+			t.Errorf("dry-run wt-only should omit agent refresh preview:\n%s", stdout.String())
+		}
+
+		stdout.Reset()
+		stderr.Reset()
+		if err := runUpdate(context.Background(), env, &stdout, &stderr, true, []string{"gig"}); err != nil {
+			t.Fatalf("dry-run gig err = %v", err)
+		}
+		if !strings.Contains(stdout.String(), "shll setup agent --yes") {
+			t.Errorf("dry-run gig should include agent refresh preview:\n%s", stdout.String())
+		}
+	})
 }
