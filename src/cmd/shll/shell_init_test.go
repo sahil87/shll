@@ -242,6 +242,41 @@ func TestShellInit_PathOrderingAndIdempotencyInRealShells(t *testing.T) {
 				t.Errorf("%s PATH = %q, want %q", shellBin, string(out), want)
 			}
 		})
+
+		t.Run(shellBin+"/moves-ahead-of-brew", func(t *testing.T) {
+			// Simulates ~/.zshenv adding shll/bin first, then brew shellenv
+			// prepending /home/linuxbrew/.linuxbrew/bin ahead of it before
+			// ~/.zshrc evals `shll shell-init`. shll/bin must move back to front
+			// and deduplicate cleanly.
+			script := "export HOME=/tmp/u XDG_DATA_HOME=/tmp/u/.local/share SHLL_HOME=''\n" +
+				"export PATH=/home/linuxbrew/.linuxbrew/bin:/tmp/u/.local/share/shll/bin:/usr/bin:/tmp/u/.local/share/shll/bin:/bin\n" +
+				snippet + "\n" + snippet + "\n" +
+				`printf '%s' "$PATH"`
+			cmd := exec.Command(shellBin, "-c", script)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("%s eval failed: %v\n%s", shellBin, err, out)
+			}
+			want := "/tmp/u/.local/share/shll/bin:/home/linuxbrew/.linuxbrew/bin:/usr/bin:/bin"
+			if string(out) != want {
+				t.Errorf("%s PATH = %q, want %q", shellBin, string(out), want)
+			}
+		})
+
+		t.Run(shellBin+"/empty-path", func(t *testing.T) {
+			script := "export HOME=/tmp/u XDG_DATA_HOME=/tmp/u/.local/share SHLL_HOME='' PATH=''\n" +
+				snippet + "\n" +
+				`printf '%s' "$PATH"`
+			cmd := exec.Command(shellBin, "-c", script)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("%s eval failed: %v\n%s", shellBin, err, out)
+			}
+			want := "/tmp/u/.local/share/shll/bin"
+			if string(out) != want {
+				t.Errorf("%s PATH = %q, want %q", shellBin, string(out), want)
+			}
+		})
 	}
 }
 
@@ -359,7 +394,7 @@ func TestShellInit_SubToolFailure(t *testing.T) {
 	}
 }
 
-func TestShellInit_SingleLinePathNoRkShimsSurgery(t *testing.T) {
+func TestShellInit_ReassertPathNoRkShimsSurgery(t *testing.T) {
 	f := shellInitFake(nil, nil, nil)
 	installFakeRunner(t, f)
 
@@ -369,12 +404,12 @@ func TestShellInit_SingleLinePathNoRkShimsSurgery(t *testing.T) {
 			t.Fatalf("runShellInit(%q) err = %v", shell, err)
 		}
 		got := stdout.String()
-		want := "# ── shll ──\n" + shllPathLine + "\n"
+		want := "# ── shll ──\n" + shllPathReassertBlock
 		if got != want {
 			t.Fatalf("runShellInit(%q) stdout = %q, want %q", shell, got, want)
 		}
-		if strings.Contains(got, "_rk_shims") || strings.Contains(got, "_shll_bin") {
-			t.Fatalf("runShellInit(%q) must not emit _rk_shims or _shll_bin PATH surgery: %q", shell, got)
+		if strings.Contains(got, "_rk_shims") {
+			t.Fatalf("runShellInit(%q) must not emit _rk_shims PATH surgery: %q", shell, got)
 		}
 	}
 }
