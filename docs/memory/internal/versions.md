@@ -1,10 +1,10 @@
 ---
 type: memory
-description: "`internal/versions` — shll's \"latest version per tool\" resolver seam behind `shll check-updates` (both backends) and `shll changelog`'s GitHub anchor: owns the versions-manifest fetch against `https://shll.ai/versions.json` (schema-1 decode, typed `ErrUnavailable`), the notify-threshold `Notable` policy mapping, and a thin `LatestGitHub` delegation to `internal/changelog.LatestTag`; package-level URL-list/client test seams + `SetTransportForTest`."
+description: "`internal/versions` — shll's \"latest version per tool\" resolver seam behind `shll check-updates` (both backends) and `shll changelog`'s GitHub anchor: owns the versions-manifest fetch against `https://shll.ai/versions.json` (schema-1 decode, typed `ErrUnavailable`), the notify-threshold `Notable` policy mapping, redirect-based `LatestGitHubTag` delegation to `internal/releases.LatestTag`, and `LatestGitHub` delegation to `internal/changelog.LatestTag`; package-level URL-list/client test seams + `SetTransportForTest`."
 ---
 # internal/versions
 
-The "latest version per tool" resolver seam — the single surface behind `shll check-updates` (both backends) and the GitHub anchor of `shll changelog`'s no-range resolution. It owns the versions-manifest fetch (`https://shll.ai/versions.json`) and the notify-threshold (`notable`) computation, and delegates the GitHub backend to [internal/changelog](/internal/changelog.md)'s existing fetch — no duplicated GitHub code.
+The "latest version per tool" resolver seam — the single surface behind `shll check-updates` (both backends) and the GitHub anchor of `shll changelog`'s no-range resolution. It owns the versions-manifest fetch (`https://shll.ai/versions.json`) and the notify-threshold (`notable`) computation, delegates `shll check-updates --source github` to [internal/releases](/internal/releases.md)'s redirect-only `LatestTag` (zero GitHub API quota), and delegates `shll changelog`'s release-list fetch to [internal/changelog](/internal/changelog.md)'s `LatestTag` — no duplicated GitHub code.
 
 Together with `internal/changelog` it keeps `net/http` isolated in internal packages (Constitution I spirit): command code in `src/cmd/shll` never talks to `net/http` directly. It holds no state (Constitution II): every call re-fetches. **Future `versions.json` schema evolution is absorbed here**, so consumers (HexoKit's daemon — the run-kit repo's `internal/updatecheck` — exec'ing `shll check-updates --json`, and `shll changelog`) never compile in manifest or version-comparison policy.
 
@@ -12,7 +12,7 @@ Source: `src/internal/versions/versions.go`, tests in `src/internal/versions/ver
 
 ## Overview
 
-The package (a) GETs the versions manifest at `https://shll.ai/versions.json` and decodes schema 1, degrading failure to a typed `ErrUnavailable`; (b) maps a tool's notify policy over a pending version bump to decide whether it is `notable`; and (c) delegates the GitHub-releases backend to `internal/changelog.LatestTag`, preserving that package's single-fetch contract.
+The package (a) GETs the versions manifest at `https://shll.ai/versions.json` and decodes schema 1, degrading failure to a typed `ErrUnavailable`; (b) maps a tool's notify policy over a pending version bump to decide whether it is `notable`; (c) delegates `check-updates --source github` tag lookups to `internal/releases.LatestTag` via `LatestGitHubTag`; and (d) delegates `shll changelog`'s release-list fetch to `internal/changelog.LatestTag` via `LatestGitHub`, preserving that package's single-fetch contract.
 
 ## Constants and the test seams
 
@@ -35,7 +35,8 @@ Every magic value is a named constant (code-quality.md):
 | `Manifest{Schema, GeneratedAt, Tools}` | the decoded `versions.json`; `Tools` is keyed by tool **name** (carries shll itself plus every roster tool; `versions-policy.json` publishes both `hexokit` and legacy `run-kit` keys, which `check-updates` reaches through its [legacy-name fallback](/cli/check-updates.md#manifest-lookup-falls-back-to-legacy-names)) |
 | `FetchManifest(ctx) (Manifest, error)` | walks `manifestURLs` in order — one bounded GET + decode per URL (`fetchManifestFrom`, one GET to `https://shll.ai/versions.json` in production) — returning the first intact manifest; wraps `ErrUnavailable` when every URL fails (see § Degradation) |
 | `Notable(notify, installed, latest) bool` | the notify-threshold policy mapping (see § Notify threshold) |
-| `LatestGitHub(ctx, repo) (latest string, rels []changelog.Release, err error)` | thin delegation to `changelog.LatestTag` (see § GitHub delegation) |
+| `LatestGitHubTag(ctx, repo) (tag string, err error)` | thin delegation to `releases.LatestTag` (`/releases/latest` redirect, zero API quota — consumed by `shll check-updates --source github`) |
+| `LatestGitHub(ctx, repo) (latest string, rels []changelog.Release, err error)` | thin delegation to `changelog.LatestTag` (API release list — consumed by `shll changelog`) |
 | `ErrUnavailable` | sentinel wrapped by every manifest-fetch failure |
 
 ## Requirements
@@ -74,8 +75,8 @@ For the `--released` backend there is exactly one manifest fetch (one GET in pro
 - **THEN** it returns `false` (patch-only bump does not cross the minor threshold)
 - **AND** `Notable("patch", "3.8.1", "3.8.2")` returns `true`
 
-### Requirement: GitHub delegation preserves the single-fetch contract
-`LatestGitHub(ctx, repo)` SHALL be a thin delegation to `changelog.LatestTag`, returning the fetched release list too so a caller that also needs the releases (the no-range `shll changelog` anchor) never fetches twice. Failures degrade to `changelog.ErrUnavailable` per that package's contract; the `check-updates` `--github` backend degrades them per-tool (row omitted), never failing the run (Constitution V).
+### Requirement: GitHub delegation preserves redirect-only tag lookups and changelog's single-fetch contract
+`LatestGitHubTag(ctx, repo)` SHALL be a thin delegation to `releases.LatestTag` so `shll check-updates --source github` resolves latest tags via GitHub `/releases/latest` redirects with zero GitHub REST API quota; failures wrap `releases.ErrReleaseUnavailable` and degrade per-tool (row omitted, exit 0). `LatestGitHub(ctx, repo)` SHALL be a thin delegation to `changelog.LatestTag`, returning the fetched release list too so the no-range `shll changelog` anchor never fetches twice. Failures degrade to `changelog.ErrUnavailable` per that package's contract.
 
 #### Scenario: no second fetch for the changelog anchor
 - **GIVEN** `shll changelog`'s no-range resolution consuming `LatestGitHub`

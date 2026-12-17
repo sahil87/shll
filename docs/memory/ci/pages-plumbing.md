@@ -10,7 +10,7 @@ description: "GitHub Pages generator and workflow publishing `https://shll.ai` d
 
 ## Overview
 
-The zero-dependency Node 22 ESM generator (`site/build.mjs` + `site/lib.mjs`, no `package.json`) emits the complete `https://shll.ai` static site into `dist/`. It co-locates all toolkit distribution endpoints (`/install`, `/link`, `/versions.json`) in `sahil87/shll`, resolves latest versions directly from the GitHub Releases API in seconds on a 2-hour schedule, and serves permanent HTML redirect stubs and `404.html` pointing web visitors at `https://hexokit.com/`.
+The zero-dependency Node 22 ESM generator (`site/build.mjs` + `site/lib.mjs`, no `package.json`) emits the complete `https://shll.ai` static site into `dist/`. It co-locates all toolkit distribution endpoints (`/install`, `/link`, `/versions.json`) in `sahil87/shll`, resolves latest versions directly from the GitHub Releases API in seconds on a 12-hour schedule, and serves permanent HTML redirect stubs and `404.html` pointing web visitors at `https://hexokit.com/`.
 
 ## Emitted artifacts (`dist/`)
 
@@ -32,7 +32,7 @@ The zero-dependency Node 22 ESM generator (`site/build.mjs` + `site/lib.mjs`, no
 
 ## Workflows & test gate
 
-- `.github/workflows/pages.yml`: runs on `push` to `main` (paths: `scripts/install.sh`, `scripts/link.sh`, `versions-policy.json`, `site/**`, `.github/workflows/pages.yml`), `workflow_dispatch`, and `schedule` (`cron: '13 */2 * * *'`). Passes `GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}` to `node site/build.mjs`, uploads `dist/`, and deploys to `github-pages`. All third-party actions are pinned to commit SHAs.
+- `.github/workflows/pages.yml`: runs on `push` to `main` (paths: `scripts/install.sh`, `scripts/link.sh`, `versions-policy.json`, `site/**`, `.github/workflows/pages.yml`), `workflow_dispatch`, and `schedule` (`cron: '13 */12 * * *'`). Passes `GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}` to `node site/build.mjs`, uploads `dist/`, and deploys to `github-pages`. All third-party actions are pinned to commit SHAs.
 - `site/build.test.mjs`: hermetic `node --test` suite (in-process `node:http` mocks for GitHub Releases API and `hexokit.com`, zero external network) run in `.github/workflows/ci.yml` (`jobs.test` → `ci-gate`).
 
 ## Design Decisions

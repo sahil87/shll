@@ -24,7 +24,7 @@ Two flags:
 
 - **`--source`** (string, default `released`, no shorthand) — the backend selector, an enum over the source constants `sourceReleased` (`released`) and `sourceGithub` (`github`):
   - `released` (the **default backend** — running with no `--source` behaves as `--source released`): resolve latest versions + notify policy from the shll.ai versions manifest (`https://shll.ai/versions.json`).
-  - `github`: resolve latest release tags via the GitHub API (unauthenticated). The value is deliberately `github`, **not** `homebrew`: the source is GitHub releases, not brew. No notify policy exists in this backend.
+  - `github`: resolve latest release tags via GitHub `/releases/latest` redirects (no API quota). The value is deliberately `github`, **not** `homebrew`: the source is GitHub releases, not brew. No notify policy exists in this backend.
   The two values double as the `--json` envelope's `source` field values — flag name, flag value, and envelope output are one vocabulary. `cobra.RunE` reads the flag via `cmd.Flags().GetString(sourceFlag)` and passes it raw to the seam; validation lives in the seam (see § Exit codes and § Design Decisions), not in cobra.
 - **`--json`** (the shared `jsonFlag` constant from `list.go`) — emit the machine contract instead of the human table.
 
@@ -48,7 +48,7 @@ One manifest fetch per invocation (`https://shll.ai/versions.json`) via [`versio
 
 ### `github` — delegated, concurrent, per-tool degradation
 
-Each tool's latest release tag resolves via [`versions.LatestGitHub`](/internal/versions.md) (a thin delegation to `internal/changelog.LatestTag` — no duplicated GitHub fetch code). No notify policy exists here. A per-tool fetch failure **degrades per-tool** — the JSON row is omitted, the human row shows `unavailable` — and the run still exits 0 (the changelog degradation precedent, Constitution V). Pinned by `TestCheckUpdates_GithubPerToolFailureDegrades`. Selected by `--source github`.
+Each tool's latest release tag resolves via [`versions.LatestGitHubTag`](/internal/versions.md) (a thin delegation to `internal/releases.LatestTag` using `/releases/latest` redirects — zero GitHub API quota, no duplicated HTTP code). No notify policy exists here. A per-tool fetch failure **degrades per-tool** — the JSON row is omitted, the human row shows `unavailable` — and the run still exits 0 (the changelog degradation precedent, Constitution V). Pinned by `TestCheckUpdates_GithubPerToolFailureDegrades`. Selected by `--source github`.
 
 The freshness caveat is accepted: `versions.json` regenerates on site deploys from daily-refreshed help envelopes, so it can lag/lead the tap — fine for a check/notify surface.
 
