@@ -1,12 +1,12 @@
 ---
 type: memory
-description: "shll release and CI workflows. Covers v* tag selection, release artifacts, Homebrew tap updates, and local and CI coverage of the shll and telemetry Go modules."
+description: "shll release and CI workflows. Covers v* tag selection, cross-platform GitHub Release artifacts, checksums, and local and CI coverage of the shll, telemetry, and Pages generator test suites."
 ---
 # ci/release-workflow
 
 The GitHub Actions release pipeline for shll. Source: `.github/workflows/release.yml`.
 
-Per Constitution VI, releases are cut by tagging `v*`; the workflow cross-compiles, publishes a GitHub Release, and updates the Homebrew tap.
+Releases are cut by tagging `v*`; the workflow cross-compiles all four platform tarballs, generates `checksums.txt`, and publishes a GitHub Release. `sahil87/homebrew-tap` is frozen at `shll 0.3.12` + `hexokit 3.44.0` as the migration bridge for legacy Homebrew users and receives no automated pushes from this workflow. (qtdv)
 
 ## Triggers
 
@@ -24,7 +24,6 @@ Per Constitution VI, releases are cut by tagging `v*`; the workflow cross-compil
 5. **Cross-compile** — `darwin/{arm64,amd64}` + `linux/{arm64,amd64}`, `CGO_ENABLED=0`, ldflags `-X main.version=<tag>`, tarred into `dist/`.
 6. **Generate checksums** — `(cd dist && LC_ALL=C sha256sum shll-*.tar.gz > checksums.txt)`.
 7. **Determine release notes base tag** + **Create GitHub Release** (`softprops/action-gh-release`, attaches `dist/*.tar.gz` and `dist/checksums.txt`).
-8. **Update Homebrew tap** — clones `sahil87/homebrew-tap` with `HOMEBREW_TAP_TOKEN`, renders `Formula/shll.rb` from `.github/formula-template.rb`, commits and pushes directly (kept during the direct-install transition window so Homebrew users can upgrade to the migration-capable `shll` release).
 
 All third-party actions are pinned to commit SHAs.
 
@@ -40,22 +39,18 @@ hexokit.com's integration is pull-based: its own scheduled job (`scheduled-help-
 
 The JSON contract `help-dump` produces is documented in [cli/help-dump-contract](/cli/help-dump-contract.md).
 
-## Homebrew formula rollout
-
-The release 1 template carries no toolkit `depends_on` entries. Release 1 supplies formula dependency trust in `shll update` and the bootstrap, plus whole-suite install and uninstall. Release 2 is the formula-bundle step defined by the [roster contract](/cli/commands.md#homebrew-suite-formula).
-
 ## Managed custom `tmux` releases
 
 Static 4-platform custom `tmux` builds (`tmux-{version}-{os}-{arch}.tar.gz` + `checksums.txt`, exposing `#{hexokit_features}`) are built and released in `sahil87/tmux` rather than inside `sahil87/shll`. `shll` resolves and verifies them directly from `sahil87/tmux` GitHub Releases via [`internal/releases`](/internal/releases.md).
 
 ## Design Decisions
 
-### Ship dependency trust before formula edges
+### Retire Homebrew tap CI while keeping `sahil87/homebrew-tap` frozen
 
-**Decision**: Use two releases. Release 1 ships the trust support with the existing formula template. Release 2 adds the roster `depends_on` entries to the template and a test to guard against drift.
-**Why**: The running binary performs the self-upgrade. Homebrew 7.0.19 container verification showed that Homebrew refuses to load an untrusted dependency during that upgrade. A binary with the trust step can prepare the incoming formula before upgrading. The [bootstrap](/ci/install-bootstrap.md) can recover installations that skip release 1.
-**Rejected**: Shipping trust support and formula dependency edges together can strand existing users on a binary that cannot establish the required trust.
-*Introduced by*: 261202-sk03-shll-formula-suite-dependencies
+**Decision**: Publish cross-platform tarballs and `checksums.txt` solely to GitHub Releases in `.github/workflows/release.yml`, with no `Update Homebrew tap` step, no `.github/formula-template.rb`, and no `HOMEBREW_TAP_TOKEN` secret.
+**Why**: `shll` installs and upgrades directly from GitHub Releases (`curl -fsSL https://shll.ai/install | sh`), and `sahil87/homebrew-tap` is frozen at `shll 0.3.12` + `hexokit 3.44.0` as the permanent migration bridge for legacy Homebrew users. Dropping the tap push removes secret-management overhead and prevents future releases from overwriting the frozen bridge formula.
+**Rejected**: Gating the Homebrew tap push behind a workflow flag (retains dead formula-template maintenance and cross-repo token risk for zero value).
+*Introduced by*: `261217-qtdv-shll-ai-primary-drop-tap-ci`
 
 ### No push transport — hexokit.com pulls
 **Decision**: The release workflow carries no hexokit.com publish step; the `help-dump` producer stays in shll, and hexokit.com's scheduled puller owns the transport.
@@ -65,8 +60,7 @@ Static 4-platform custom `tmux` builds (`tmux-{version}-{os}-{arch}.tar.gz` + `c
 
 ## Constitution conformance
 
-- **VI (Thin Justfile, Fab-Kit Build Pattern)** — releases cut by tagging `v*`; cross-platform build + GitHub Release + Homebrew-tap update via the workflow.
-- **I (Security First)** — the remaining git shell-out (the Homebrew-tap push) lives in YAML, not Go; shll's `internal/proc` rule governs Go subprocess code only and does not apply here.
+- **VI (Thin Justfile, Fab-Kit Build Pattern)** — releases cut by tagging `v*`; cross-platform build + checksums + GitHub Release via the workflow (`sahil87/homebrew-tap` is frozen at `shll 0.3.12`, superseding the legacy tap-update clause).
 
 ## Cross-references
 
