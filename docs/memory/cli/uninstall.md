@@ -12,7 +12,7 @@ Source: `src/cmd/shll/uninstall.go`, removal helpers in `src/internal/releases/l
 
 - Positional arguments fail before any probe with `shll uninstall: tool names are no longer accepted — the toolkit is removed as a whole; run 'shll uninstall'` (`errSilent`, exit 1).
 - Resolves `<shll-home>` via `releases.ManagedHome()`. Collects direct targets (`collectDirectUninstallTargets`) in reverse `Roster` order, followed by managed `tmux`, followed by `shll` itself (checking both `libexec/<tool>` and `<home>/bin/shll`).
-- If `hasBrew(ctx)` is true, queries `installedTapFormulae(ctx, suiteFormulae())` and collects any remaining `sahil87/tap/*` formulas in reverse roster order with `shllFormula` last. Unreadable Homebrew inventory aborts before any removal (`errSilent`, exit 1).
+- Queries `installedTapFormulae(ctx, suiteFormulae())`, which runs a single quiet `checkLegacyBrewTap(ctx)` (`brew tap` via `proc.RunCapturedEnv` with `HOMEBREW_NO_AUTO_UPDATE=1`) before any per-formula probe: absent `brew` (`proc.ErrNotFound`) or an untapped `sahil87/tap` returns an empty inventory with zero `brew list` calls; when `sahil87/tap` is tapped, collects remaining `sahil87/tap/*` formulas in reverse roster order with `shllFormula` last. Unreadable Homebrew inventory (`brew tap` or `brew list` failure) aborts before any removal (`errSilent`, exit 1). (371o)
 - `rk-desktop` is skipped with separate guidance (`Quit the desktop app first. On Linux, run 'rk desktop uninstall' before removing the suite. On macOS, move HexoKit.app to the Trash.`).
 - When zero direct or Homebrew targets exist, prints `Nothing to uninstall.` and exits 0.
 
@@ -21,7 +21,7 @@ Source: `src/cmd/shll/uninstall.go`, removal helpers in `src/internal/releases/l
 - `--dry-run` prints the removal preview (`remove <libexec>/<tool>` rows for direct targets and `brew uninstall <formulas...>` when Homebrew targets exist) and exits 0 without prompting or deleting.
 - Live runs print `The following will be uninstalled:`, optional pre-removal hints (`hexokit daemon stop`, `shll setup shell --uninstall`), and `Proceed? [y/N] ` unless `--yes` is set (non-TTY stdin without `--yes` refuses with exit 1; declined answers print `Aborted — nothing was uninstalled.` and exit 0).
 - Direct targets are removed via `releases.RemoveManagedTool` (removing only `bin/` symlinks targeting `libexec/<tool>/`, then `libexec/<tool>/`, plus any regular-file bootstrap `bin/shll`), followed by `releases.RemoveEmptyManagedDirs`.
-- Legacy Homebrew targets (when present) run in one `brew uninstall <formulas...>` call and are verified afterward via `installedTapFormulae` (reporting retained kegs or failures to stderr).
+- Legacy Homebrew targets (when present) run in one `brew uninstall <formulas...>` call (with `HOMEBREW_NO_AUTO_UPDATE=1`) and are verified afterward via `installedTapFormulae` (reporting retained kegs or failures to stderr). (371o)
 - On success, prints `printSummaryTail` and, when `shll` was removed, prints the reinstall command (`curl -fsSL https://shll.ai/install | sh`) and manual rc-block removal instructions.
 
 ## Cross-references

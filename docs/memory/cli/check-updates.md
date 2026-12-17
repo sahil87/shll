@@ -54,13 +54,13 @@ The freshness caveat is accepted: `versions.json` regenerates on site deploys fr
 
 ## Resolution — concurrent, order-preserving
 
-`resolveCheckUpdates` resolves every target **concurrently** (one goroutine per target, results written into a fixed-size slice **indexed by position** so output stays shll-first roster order — the `resolveChangelog`/`probeInstalled` pattern). `resolveOneTarget` resolves the installed version via `probeInstalledVersionAny(ctx, home, ...)` (checking direct managed `libexec/<tool>/current` first, then `--version` on `PATH` / delegated `Probe` spec, and falling back to `brew list` only when `hasBrew(ctx)` is true; for `shll`, checking `libexec/shll/current`, then optional `brew list`, then non-`dev` `shllSelfVersion()`). Homebrew is not required.
+`resolveCheckUpdates` resolves every target **concurrently** (one goroutine per target, results written into a fixed-size slice **indexed by position** so output stays shll-first roster order — the `resolveChangelog`/`probeInstalled` pattern). `resolveOneTarget` resolves the installed version via `probeInstalledVersionAny(ctx, home, ..., hasLegacyTap)` (checking direct managed `libexec/<tool>/current` first, then `--version` on `PATH` / delegated `Probe` spec, and falling back to `brew list` only when the per-invocation `newLegacyBrewTapChecker(ctx)` reports `sahil87/tap` tapped; for `shll`, checking `libexec/shll/current`, then optional `brew list` when `sahil87/tap` is tapped, then non-`dev` `shllSelfVersion()`). Homebrew is not required. (371o)
 
 `rowResolved` (both `installed` and `latest` non-empty) is the JSON unresolvable-row emit condition. `rowUpdateAvailable` is `installed < latest` via `changelog.CompareVer`.
 
 ## Brew-free execution
 
-`shll check-updates` has no `hasBrew` precondition and runs cleanly on Brew-free machines installed via direct GitHub Releases. Homebrew is consulted only as a fallback in `probeInstalledVersionAny` when `brew` is on `PATH` and a tool is not directly managed under `<shll-home>`.
+`shll check-updates` has no Homebrew precondition and runs cleanly on Brew-free machines installed via direct GitHub Releases. Homebrew is consulted only as a fallback in `probeInstalledVersionAny` when a tool is not directly managed under `<shll-home>` or on `PATH`, gated by a lazy per-invocation `brew tap` check (`HOMEBREW_NO_AUTO_UPDATE=1`, stderr captured) so non-tap hosts execute at most one `brew tap` call and zero per-formula `brew list` calls. (371o)
 
 ## `--json` machine contract
 

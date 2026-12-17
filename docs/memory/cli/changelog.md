@@ -35,7 +35,7 @@ shll changelog tu@0.6.2..0.6.4 hop@0.1.16..0.1.18   # multiple (this is what `sh
 `resolveChangelog` resolves every spec **concurrently** — one goroutine per spec, results indexed by position to preserve spec/roster order (mirroring `FetchAll`/`probeRoster`). Each spec makes at most one brew read + one GitHub fetch:
 
 - **Explicit range** (`tool@old..new`) — never consults brew; normalizes both bounds (`NormalizeVer`) and calls `changelog.FetchRange` with `(old, new]`. Works regardless of install state (`TestChangelog_ExplicitRangeWorksUninstalled`).
-- **No-range** (bare-command sweep or a `tool`-only spec) — the range is `installed-version → latest-release`. `installedVersionForSpec` resolves the installed anchor via `probeInstalledVersionAny(ctx, home, ...)` (direct managed `libexec/<tool>/current`, then `--version` / delegated `Probe`, then optional `brew list` fallback when `hasBrew(ctx)` is true); the latest comes from [`versions.LatestGitHub`](/internal/versions.md) and is filtered locally via `changelog.ReleasesInRange` (one GET per repo).
+- **No-range** (bare-command sweep or a `tool`-only spec) — the range is `installed-version → latest-release`. `installedVersionForSpec` resolves the installed anchor via `probeInstalledVersionAny(ctx, home, ..., hasLegacyTap)` (direct managed `libexec/<tool>/current`, then `--version` / delegated `Probe`, then optional `brew list` fallback gated on a lazy per-invocation `newLegacyBrewTapChecker(ctx)` checking `sahil87/tap` via quiet `brew tap`); the latest comes from [`versions.LatestGitHub`](/internal/versions.md) and is filtered locally via `changelog.ReleasesInRange` (one GET per repo). (371o)
 
 ### The bare sweep (no args)
 
@@ -54,7 +54,7 @@ Pinned by `TestChangelog_NamedNotInstalledErrorsNoRangeOnly`.
 
 ### Brew-free execution
 
-`shll changelog` has no `hasBrew` precondition for either explicit-range or no-range forms; it works cleanly on Brew-free direct-installed hosts and falls back to `brew list` only when `brew` is present on `PATH`.
+`shll changelog` has no Homebrew precondition for either explicit-range or no-range forms; it works cleanly on Brew-free direct-installed hosts and falls back to `brew list` only when a lazy per-invocation `brew tap` check (`HOMEBREW_NO_AUTO_UPDATE=1`, stderr captured) reports `sahil87/tap` tapped. (371o)
 
 ## Output shape
 
