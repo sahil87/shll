@@ -132,44 +132,55 @@ On `--source released`, `shll check-updates` SHALL look up `"tmux"` in the fetch
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `shll check-updates` and `shll check-updates --json` emit a `tmux` row (appended after `Roster`, without modifying `Roster`) reporting managed version, system `tmux -V`, or `"none"`, with `update_available: true` and `notable: true` (`released`) when managed `tmux` is absent or behind `latest`, and `false` when current
-- [ ] A-002 R2: `shll check-updates --source released` checks `manifest.Tools["tmux"]` first and falls back to `versions.LatestGitHubTag(ctx, releases.TmuxRepo)` with `notify: "minor"`; `versions-policy.json` lists `"tmux"` and `site/lib.mjs` builds `versions.json` cleanly with tmux tags
-- [ ] A-003 R3: `shll shell-init zsh` and `shll shell-init bash` emit `# ── shll ──` followed by the 1-line `shllPathLine` with zero `_rk_shims` surgery and remain eval-safe
-- [ ] A-004 R4: `shll setup shell` writes the 1-line `# >>> shll path >>>` block to `~/.zshenv` (zsh) or `~/.profile`/`~/.bash_profile` (bash), writes the 1-line `# >>> shll >>>` eval block to `~/.zshrc`/`~/.bashrc`, migrates verbose blocks in place, and `--uninstall` cleanly removes both blocks
-- [ ] A-005 R5: `resolveWiringFact` in `src/cmd/shll/doctor.go` checks both `# >>> shll path >>>` and canonical 1-line `# >>> shll >>>` eval blocks, flagging pre-migration verbose blocks as `outdatedWiring: true`
+- [x] A-001 R1: `shll check-updates` and `shll check-updates --json` emit a `tmux` row (appended after `Roster`, without modifying `Roster`) reporting managed version, system `tmux -V`, or `"none"`, with `update_available: true` and `notable: true` (`released`) when managed `tmux` is absent or behind `latest`, and `false` when current
+- [x] A-002 R2: `shll check-updates --source released` checks `manifest.Tools["tmux"]` first and falls back to `versions.LatestGitHubTag(ctx, releases.TmuxRepo)` with `notify: "minor"`; `versions-policy.json` lists `"tmux"` and `site/lib.mjs` builds `versions.json` cleanly with tmux tags
+- [x] A-003 R3: `shll shell-init zsh` and `shll shell-init bash` emit `# ── shll ──` followed by the 1-line `shllPathLine` with zero `_rk_shims` surgery and remain eval-safe
+- [x] A-004 R4: `shll setup shell` writes the 1-line `# >>> shll path >>>` block to `~/.zshenv` (zsh) or `~/.profile`/`~/.bash_profile` (bash), writes the 1-line `# >>> shll >>>` eval block to `~/.zshrc`/`~/.bashrc`, migrates verbose blocks in place, and `--uninstall` cleanly removes both blocks
+- [x] A-005 R5: `resolveWiringFact` in `src/cmd/shll/doctor.go` checks both `# >>> shll path >>>` and canonical 1-line `# >>> shll >>>` eval blocks, flagging pre-migration verbose blocks as `outdatedWiring: true`
 
 ### Behavioral Correctness
 
-- [ ] A-006 R1: `tmux` version comparison uses `releases.CompareTmuxVersion` (e.g., `3.8a-hk1 < 3.8a-hk3` → `update_available: true`, `3.8a-hk3 == 3.8a-hk3` → `update_available: false`) rather than `changelog.CompareVer`
-- [ ] A-007 R4: Fresh `shll setup shell` creates missing `~/.zshenv` / `~/.profile` (`0644`) while still refusing with exit 2 when `~/.zshrc` / `~/.bashrc` / `--rc-file` does not exist; re-runs are byte-identical no-ops; `--rc-file` touches only the specified path
-- [ ] A-008 R5: `src/cmd/shll/update.go` and `src/cmd/shll/cycle_tmux.go` remain untouched (disjoint Wave 1 ownership preserved)
+- [x] A-006 R1: `tmux` version comparison uses `releases.CompareTmuxVersion` (e.g., `3.8a-hk1 < 3.8a-hk3` → `update_available: true`, `3.8a-hk3 == 3.8a-hk3` → `update_available: false`) rather than `changelog.CompareVer`
+- [x] A-007 R4: Fresh `shll setup shell` creates missing `~/.zshenv` / `~/.profile` (`0644`) while still refusing with exit 2 when `~/.zshrc` / `~/.bashrc` / `--rc-file` does not exist; re-runs are byte-identical no-ops; `--rc-file` touches only the specified path
+- [x] A-008 R5: `src/cmd/shll/update.go` and `src/cmd/shll/cycle_tmux.go` remain untouched (disjoint Wave 1 ownership preserved)
 
 ### Removal Verification
 
-- [ ] A-009 R3: `shllPathInitLines` and all `_rk_shims` move-to-front string surgery are removed from `src/cmd/shll/shell_init.go` and `src/cmd/shll/shell_setup.go`
+- [x] A-009 R3: `shllPathInitLines` and all `_rk_shims` move-to-front string surgery are removed from `src/cmd/shll/shell_init.go` and `src/cmd/shll/shell_setup.go`
 
 ### Scenario Coverage
 
-- [ ] A-010 R1: Unit tests in `src/cmd/shll/check_updates_test.go` cover managed `tmux` absent (system `3.8a` and `"none"`), managed `tmux` behind (`3.8a-hk1` → `3.8a-hk3`), managed `tmux` current, `--source released` manifest + redirect fallback, `--source github`, and human table output
-- [ ] A-011 R2: Unit tests in `site/build.test.mjs` cover `"tmux"` with `v3.8a-hk3` / `v3.8a-hk4` tags and fail-closed rejection of invalid non-semver/non-tmux tags
-- [ ] A-012 R4: Unit tests in `src/cmd/shll/shell_setup_test.go` and `src/cmd/shll/shell_init_test.go` cover fresh zsh/bash installs, idempotent re-run, verbose-block migration, symlink preservation, `--print`, `--uninstall`, and zero `_rk_shims` output
+- [x] A-010 R1: Unit tests in `src/cmd/shll/check_updates_test.go` cover managed `tmux` absent (system `3.8a` and `"none"`), managed `tmux` behind (`3.8a-hk1` → `3.8a-hk3`), managed `tmux` current, `--source released` manifest + redirect fallback, `--source github`, and human table output
+- [x] A-011 R2: Unit tests in `site/build.test.mjs` cover `"tmux"` with `v3.8a-hk3` / `v3.8a-hk4` tags and fail-closed rejection of invalid non-semver/non-tmux tags
+- [x] A-012 R4: Unit tests in `src/cmd/shll/shell_setup_test.go` and `src/cmd/shll/shell_init_test.go` cover fresh zsh/bash installs, idempotent re-run, verbose-block migration, symlink preservation, `--print`, `--uninstall`, and zero `_rk_shims` output
 
 ### Edge Cases & Error Handling
 
-- [ ] A-013 R2: When `"tmux"` is absent from the manifest AND the GitHub redirect fails on `--source released`, `tmux` degrades per-tool (`unavailable` in table, omitted from `--json`) without failing the command (exit 0)
-- [ ] A-014 R4: Partial/unclosed sentinel blocks in either the PATH file (`~/.zshenv`/`~/.profile`) or the rc file (`~/.zshrc`/`~/.bashrc`) fail closed with exit 2 and zero file modifications; bash `--uninstall` checks both `~/.profile` and `~/.bash_profile`
+- [x] A-013 R2: When `"tmux"` is absent from the manifest AND the GitHub redirect fails on `--source released`, `tmux` degrades per-tool (`unavailable` in table, omitted from `--json`) without failing the command (exit 0)
+- [x] A-014 R4: Partial/unclosed sentinel blocks in either the PATH file (`~/.zshenv`/`~/.profile`) or the rc file (`~/.zshrc`/`~/.bashrc`) fail closed with exit 2 and zero file modifications; bash `--uninstall` checks both `~/.profile` and `~/.bash_profile`
 
 ### Code Quality
 
-- [ ] A-015 Pattern consistency: New code follows naming, named constants (no magic strings), and structural patterns of surrounding `src/cmd/shll/` code; `TestNoProcImports` passes on `shell_setup.go`
-- [ ] A-016 No unnecessary duplication: Existing utilities (`releases.CompareTmuxVersion`, `releases.ParseTmuxVersion`, `releases.InstalledVersion`, `versions.LatestGitHubTag`, `writeFilePreservingSymlink`) are reused rather than duplicated
-- [ ] A-017 Subprocess isolation: All subprocess invocations route through `internal/proc` (no direct `os/exec` in command code); `go test ./...` and `node --test site/build.test.mjs` pass cleanly
+- [x] A-015 Pattern consistency: New code follows naming, named constants (no magic strings), and structural patterns of surrounding `src/cmd/shll/` code; `TestNoProcImports` passes on `shell_setup.go`
+- [x] A-016 No unnecessary duplication: Existing utilities (`releases.CompareTmuxVersion`, `releases.ParseTmuxVersion`, `releases.InstalledVersion`, `versions.LatestGitHubTag`, `writeFilePreservingSymlink`) are reused rather than duplicated
+- [x] A-017 Subprocess isolation: All subprocess invocations route through `internal/proc` (no direct `os/exec` in command code); `go test ./...` and `node --test site/build.test.mjs` pass cleanly
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `src/cmd/shll/shell_init.go:shllPathInitBlock` — 1-line wrapper returning `shllPathLine + "\n"` after `shllPathInitLines` was collapsed to a single constant; callers can inline `shllPathLine + "\n"` directly.
+- `src/cmd/shll/shell_setup.go:wantLines` — 1-line helper taking an unused `_ blockMatch` parameter and returning `[]string{evalLine(shell)}` now that `# >>> shll >>>` holds only the eval line.
+
+## Deferred Findings
+
+- should-fix — `src/cmd/shll/shell_setup.go:207-213` — `sourcesDotProfile` trims only quotes from the sourced token, so bash one-liners like `if [ -f ~/.profile ]; then . ~/.profile; fi` retain a trailing `;` and fail to match `/.profile`.
+- should-fix — `src/cmd/shll/check_updates_test.go:153` — `TestCheckUpdates_ReleasedHappyPathTable` checks total line count (`len(Roster)+2`) on the manifest-omits-tmux + failing-redirect path but does not explicitly assert the trailing `tmux` line displays `unavailable`.
+- should-fix — `docs/memory/ci/pages-plumbing.md:20` — Memory file (not listed in intake's Affected Memory) still states `versions.json` requires strict semver without noting the `tmux` tag exception (and `docs/memory/cli/standards-content.md:213` still references `shllPathInitLines` + `rk/shims` ordering); update during hydrate.
 
 ## Assumptions
 
