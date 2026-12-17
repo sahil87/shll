@@ -12,13 +12,38 @@ import (
 )
 
 // shllPathLine is the single-line, zero-subshell, eval-safe POSIX shell guard
-// that idempotently prepends <shll-home>/bin to PATH. Shared by `shll setup
-// shell` (`# >>> shll path >>>` in ~/.zshenv / ~/.profile) and `shll
-// shell-init` (fallback guard when eval'd without ~/.zshenv).
+// that idempotently prepends <shll-home>/bin to PATH when absent. Used by
+// `shll setup shell` for `# >>> shll path >>>` in ~/.zshenv / ~/.profile.
 const shllPathLine = `case ":$PATH:" in *":${SHLL_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/shll}/bin:"*) ;; *) export PATH="${SHLL_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/shll}/bin:$PATH" ;; esac`
 
+// shllPathReassertBlock is the eval-safe, idempotent POSIX shell snippet
+// emitted by `shll shell-init` to re-assert <shll-home>/bin at the front of
+// PATH after ~/.zprofile / brew shellenv / dotfiles PATH prepends have run.
+// Keeping shll/bin ahead of Homebrew ensures shll-managed binaries (especially
+// sahil87/tmux with its built-in kill-server guard) are not shadowed by older
+// Homebrew installs.
+const shllPathReassertBlock = `_shll_bin="${SHLL_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/shll}/bin"
+case ":${PATH}:" in
+  ":${_shll_bin}:"*) ;;
+  *)
+    _shll_p=":${PATH}:"
+    while :; do
+      case "$_shll_p" in
+        *":${_shll_bin}:"*) _shll_p="${_shll_p%%:${_shll_bin}:*}:${_shll_p#*:${_shll_bin}:}" ;;
+        *) break ;;
+      esac
+    done
+    _shll_p="${_shll_p#:}"
+    _shll_p="${_shll_p%:}"
+    export PATH="${_shll_bin}${_shll_p:+:${_shll_p}}"
+    unset _shll_p
+    ;;
+esac
+unset _shll_bin
+`
+
 func shllPathInitBlock() string {
-	return shllPathLine + "\n"
+	return shllPathReassertBlock
 }
 
 // supportedShells lists the shells `shll shell-init` accepts. Matches hop's
