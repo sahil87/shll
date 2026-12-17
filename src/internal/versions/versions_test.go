@@ -9,8 +9,10 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/sahil87/shll/internal/changelog"
+	"github.com/sahil87/shll/internal/releases"
 )
 
 // manifestServer starts an httptest.Server answering every request with the
@@ -152,6 +154,39 @@ func TestLatestGitHub_DelegatesSingleFetch(t *testing.T) {
 	mu.Unlock()
 	if got != 1 {
 		t.Errorf("GET count = %d, want exactly 1", got)
+	}
+}
+
+func TestLatestGitHubTag_DelegatesToReleasesRedirect(t *testing.T) {
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/sahil87/tu/releases/latest" {
+			w.Header().Set("Location", srv.URL+"/sahil87/tu/releases/tag/v0.6.4")
+			w.WriteHeader(http.StatusFound)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	restore := releases.SetTransportForTest(srv.URL, srv.Client(), func(context.Context, time.Duration) error { return nil })
+	t.Cleanup(func() { srv.Close(); restore() })
+
+	tag, err := LatestGitHubTag(context.Background(), "tu")
+	if err != nil {
+		t.Fatalf("LatestGitHubTag err = %v", err)
+	}
+	if tag != "v0.6.4" {
+		t.Errorf("tag = %q, want v0.6.4", tag)
+	}
+}
+
+func TestLatestGitHubTag_UnavailableDegrades(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	restore := releases.SetTransportForTest(srv.URL, srv.Client(), func(context.Context, time.Duration) error { return nil })
+	t.Cleanup(func() { srv.Close(); restore() })
+
+	_, err := LatestGitHubTag(context.Background(), "tu")
+	if !errors.Is(err, releases.ErrReleaseUnavailable) {
+		t.Fatalf("err = %v, want releases.ErrReleaseUnavailable", err)
 	}
 }
 

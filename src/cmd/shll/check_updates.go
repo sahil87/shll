@@ -142,8 +142,8 @@ One backend, selected by --source:
 
   --source released   latest versions + notify policy from https://shll.ai/versions.json
                       (the default when the flag is omitted)
-  --source github     latest release tag per tool from the GitHub API (unauthenticated;
-                      no notify policy in this backend)
+  --source github     latest release tag per tool from GitHub /releases/latest redirects
+                      (no API quota, no notify policy in this backend)
 
   shll check-updates                          human table: installed → latest per tool
   shll check-updates --json                   machine contract (what HexoKit's daemon runs)
@@ -279,7 +279,7 @@ func resolveOneTarget(ctx context.Context, home string, tgt checkTarget, source 
 			row.notify = mt.Notify
 		}
 	case sourceGithub:
-		latest, _, err := versions.LatestGitHub(ctx, tgt.repo)
+		latest, err := versions.LatestGitHubTag(ctx, tgt.repo)
 		if err != nil {
 			row.fetchFailed = true
 			break

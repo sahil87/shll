@@ -123,12 +123,6 @@ func TestTmuxSpec(t *testing.T) {
 	if spec.Tag != "" {
 		t.Errorf("Tag = %q, want empty (uses /releases/latest)", spec.Tag)
 	}
-	if spec.FallbackTag != "v3.8a-hk1" {
-		t.Errorf("FallbackTag = %q, want v3.8a-hk1", spec.FallbackTag)
-	}
-	if spec.FallbackVersion != "3.8a-hk1" {
-		t.Errorf("FallbackVersion = %q, want 3.8a-hk1", spec.FallbackVersion)
-	}
 	if spec.TarballPattern != "tmux-{version}-{os}-{arch}.tar.gz" {
 		t.Errorf("TarballPattern = %q, want tmux-{version}-{os}-{arch}.tar.gz", spec.TarballPattern)
 	}

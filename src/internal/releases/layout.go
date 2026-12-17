@@ -1,8 +1,8 @@
 // Package releases implements shll's direct GitHub Release installation
-// engine: managed directory layout, GitHub Releases API resolution with
-// versions.json fallback, fail-closed SHA256 verification, pure-Go tarball
-// extraction, atomic symlink swaps, bounded parallel downloads, and managed
-// tmux >= 3.8 metadata.
+// engine: managed directory layout, redirect-only /releases/latest resolution,
+// fail-closed SHA256 verification via checksums.txt / SHA256SUMS, pure-Go
+// tarball extraction, atomic symlink swaps, bounded parallel downloads, and
+// managed tmux >= 3.8 metadata.
 //
 // All net/http usage for direct installs stays isolated in this package so
 // src/cmd/shll never imports net/http directly (Constitution I / TestCmdShllNoNetHTTP).

@@ -13,10 +13,6 @@ const (
 	// TmuxRepo is the GitHub repository under sahil87 hosting custom tmux builds.
 	TmuxRepo = "tmux"
 
-	// TmuxReleaseTag and TmuxReleaseVersion define the fallback release on
-	// sahil87/tmux used when GitHub Releases API resolution is unavailable.
-	TmuxReleaseTag     = "v3.8a-hk1"
-	TmuxReleaseVersion = "3.8a-hk1"
 	TmuxTarballPattern = "tmux-{version}-{os}-{arch}.tar.gz"
 	TmuxBinaryName     = "tmux"
 
@@ -27,13 +23,11 @@ const (
 // TmuxSpec returns the release packaging spec for shll-managed tmux.
 func TmuxSpec() ToolSpec {
 	return ToolSpec{
-		Name:            TmuxBinaryName,
-		Repo:            TmuxRepo,
-		FallbackTag:     TmuxReleaseTag,
-		FallbackVersion: TmuxReleaseVersion,
-		TarballPattern:  TmuxTarballPattern,
-		Binaries:        []string{TmuxBinaryName},
-		Symlinks:        []SymlinkSpec{{LinkName: TmuxBinaryName, TargetBin: TmuxBinaryName}},
+		Name:           TmuxBinaryName,
+		Repo:           TmuxRepo,
+		TarballPattern: TmuxTarballPattern,
+		Binaries:       []string{TmuxBinaryName},
+		Symlinks:       []SymlinkSpec{{LinkName: TmuxBinaryName, TargetBin: TmuxBinaryName}},
 	}
 }
 

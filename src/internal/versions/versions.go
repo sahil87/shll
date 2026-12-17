@@ -4,8 +4,10 @@
 //
 // It owns the versions-manifest fetch (https://shll.ai/versions.json; schema
 // decode + notify policy) and the notify-threshold ("notable") computation,
-// and delegates the GitHub backend to internal/changelog's existing fetch — no
-// duplicated GitHub code.
+// delegates redirect-based latest-tag resolution (`shll check-updates --source
+// github`) to internal/releases.LatestTag (zero GitHub API quota), and
+// delegates the release-list GitHub fetch (`shll changelog`) to
+// internal/changelog.LatestTag — no duplicated GitHub code.
 // Together with internal/changelog it keeps net/http isolated in internal
 // packages (Constitution I spirit): command code in src/cmd/shll never talks
 // to net/http directly. It holds no state (Constitution II): every call
@@ -24,6 +26,7 @@ import (
 	"time"
 
 	"github.com/sahil87/shll/internal/changelog"
+	"github.com/sahil87/shll/internal/releases"
 )
 
 // manifestURLDefault is the production shll.ai versions manifest — the
@@ -203,14 +206,21 @@ func Notable(notify, installed, latest string) bool {
 	}
 }
 
-// LatestGitHub resolves a repo's latest release tag via the GitHub backend —
-// a thin delegation to internal/changelog's LatestTag (no duplicated GitHub
-// fetch code). It preserves LatestTag's single-fetch contract by returning the
-// fetched release list too, so a caller that also needs the releases (the
-// no-range `shll changelog` anchor) never fetches twice. Failures degrade to
-// changelog.ErrUnavailable per that package's contract; the check-updates
-// `--github` backend degrades them per-tool (row omitted), never failing the
-// run (Constitution V).
+// LatestGitHubTag resolves a repo's latest release tag via GitHub's
+// /releases/latest redirect (zero GitHub REST API quota) — a thin delegation
+// to internal/releases.LatestTag used by `shll check-updates --source github`.
+// Failures wrap releases.ErrReleaseUnavailable; the check-updates `--source
+// github` backend degrades them per-tool (row omitted, exit 0).
+func LatestGitHubTag(ctx context.Context, repo string) (string, error) {
+	return releases.LatestTag(ctx, repo)
+}
+
+// LatestGitHub resolves a repo's latest release tag and release bodies via the
+// GitHub Releases API — a thin delegation to internal/changelog's LatestTag
+// (no duplicated GitHub fetch code). It preserves LatestTag's single-fetch
+// contract by returning the fetched release list too, so the no-range
+// `shll changelog` anchor never fetches twice. Failures degrade to
+// changelog.ErrUnavailable per that package's contract.
 func LatestGitHub(ctx context.Context, repo string) (latest string, rels []changelog.Release, err error) {
 	return changelog.LatestTag(ctx, repo)
 }

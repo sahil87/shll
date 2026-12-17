@@ -57,7 +57,7 @@ When running the `/Cellar/` Homebrew fallback:
 Direct installation verifies every download fail-closed before extracting or swapping:
 
 - **Consistent naming & `v{semver}` tags.** Releases MUST be tagged `v{semver}` (e.g. `v1.4.2`) and publish `.tar.gz` archives for `darwin/amd64`, `darwin/arm64`, `linux/amd64`, and `linux/arm64` matching the tool's declared tarball pattern in `shll`'s roster.
-- **MUST upload `checksums.txt`.** Each GitHub Release MUST include a `checksums.txt` asset generated with `LC_ALL=C sha256sum *.tar.gz > checksums.txt` alongside the platform tarballs. `shll` checks the GitHub Release API asset `digest` field first and falls back to `checksums.txt` (or `SHA256SUMS`) whenever API metadata is unavailable or rate-limited (`versions.json` fallback). Missing digests fail closed.
+- **MUST upload `checksums.txt`.** Each GitHub Release MUST include a `checksums.txt` asset generated with `LC_ALL=C sha256sum *.tar.gz > checksums.txt` alongside the platform tarballs. `shll` resolves the latest release via GitHub's `/releases/latest` redirect and verifies every download fail-closed against `checksums.txt` (falling back to `SHA256SUMS`). Missing digests fail closed.
 
 ## Verifying conformance
 
