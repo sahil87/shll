@@ -1,9 +1,9 @@
 #!/bin/sh
-# HexoKit toolkit bootstrap — served at https://hexokit.com/install
-# (shll.ai/install is a byte copy). Downloads and SHA256-verifies shll from
-# GitHub Releases, then runs `shll update --setup` in a single pass.
+# HexoKit toolkit bootstrap — served at https://shll.ai/install.
+# Downloads and SHA256-verifies shll from GitHub Releases, then runs
+# `shll update --setup` in a single pass.
 #
-#   curl -fsSL https://hexokit.com/install | sh
+#   curl -fsSL https://shll.ai/install | sh
 #
 # Wrapped in functions and invoked via `main "$@"` on the last line so a
 # truncated download defines nothing runnable.

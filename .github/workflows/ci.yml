@@ -56,6 +56,13 @@ jobs:
         working-directory: src/telemetry
         run: go test ./...
 
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: site generator tests
+        run: node --test site/build.test.mjs
+
   # Single stable status check to pin branch protection to. Pinning the
   # ruleset to this job (rather than `test` directly) means the required
   # check name stays constant even if `test` is later split or renamed —
