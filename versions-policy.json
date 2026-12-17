@@ -7,5 +7,6 @@
   "wt": { "notify": "minor" },
   "idea": { "notify": "minor" },
   "hop": { "notify": "minor" },
-  "gig": { "notify": "minor" }
+  "gig": { "notify": "minor" },
+  "tmux": { "notify": "minor" }
 }

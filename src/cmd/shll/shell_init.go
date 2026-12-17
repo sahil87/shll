@@ -5,28 +5,20 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/sahil87/shll/internal/proc"
 )
 
-// shllPathInitLines is the eval-safe, idempotent POSIX shell snippet that
-// prepends <shll-home>/bin to PATH while keeping <xdg-data>/rk/shims ahead of
-// shll/bin whenever rk/shims is present in PATH (preserving rk doctor's tmux
-// guard shim invariant). Shared by `shll shell-init` and `shll setup shell`.
-var shllPathInitLines = []string{
-	`_shll_bin="${SHLL_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/shll}/bin"`,
-	`case ":${PATH}:" in *":${_shll_bin}:"*) ;; *) PATH="${_shll_bin}${PATH:+:${PATH}}" ;; esac`,
-	`_rk_shims="${XDG_DATA_HOME:-$HOME/.local/share}/rk/shims"`,
-	`case ":${PATH}:" in ":${_rk_shims}:"*) ;; *":${_rk_shims}:"*) _p=":${PATH}:"; _pre="${_p%%:${_rk_shims}:*}"; _post="${_p#*:${_rk_shims}:}"; _pre="${_pre#:}"; _post="${_post%:}"; _rest="${_pre}${_pre:+${_post:+:}}${_post}"; PATH="${_rk_shims}${_rest:+:${_rest}}"; unset _p _pre _post _rest ;; esac`,
-	`export PATH`,
-	`unset _shll_bin _rk_shims`,
-}
+// shllPathLine is the single-line, zero-subshell, eval-safe POSIX shell guard
+// that idempotently prepends <shll-home>/bin to PATH. Shared by `shll setup
+// shell` (`# >>> shll path >>>` in ~/.zshenv / ~/.profile) and `shll
+// shell-init` (fallback guard when eval'd without ~/.zshenv).
+const shllPathLine = `case ":$PATH:" in *":${SHLL_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/shll}/bin:"*) ;; *) export PATH="${SHLL_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/shll}/bin:$PATH" ;; esac`
 
 func shllPathInitBlock() string {
-	return strings.Join(shllPathInitLines, "\n") + "\n"
+	return shllPathLine + "\n"
 }
 
 // supportedShells lists the shells `shll shell-init` accepts. Matches hop's

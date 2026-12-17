@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "`shll shell-init <shell>` — idempotent `shll/bin` PATH prepending preserving `rk/shims` ordering ahead of per-tool init blocks, eval-safety invariants, and deterministic roster ordering."
+description: "`shll shell-init <shell>` — single-line idempotent `shll/bin` PATH guard ahead of per-tool init blocks, eval-safety invariants, and deterministic roster ordering."
 ---
 # cli/shell-init
 
@@ -25,11 +25,7 @@ A single eval line replaces what would otherwise be N per-tool eval lines (today
 
 2. **Unsupported shell.** Argument is not in `supportedShells = []string{"zsh", "bash"}` → return `errExitCode{code: 2, msg: ...}`. Exit code: **2**. stdout: empty.
 
-3. **shll `PATH` & `rk/shims` guard.** Emit `# ── shll ──` followed by `shllPathInitLines` (`shllPathInitBlock()`):
-   - Idempotently prepend `${SHLL_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/shll}/bin` to `PATH`.
-   - If `${XDG_DATA_HOME:-$HOME/.local/share}/rk/shims` is already in `PATH` and not first, re-hoist it ahead of `shll/bin` without duplicating entries, preserving `rk doctor`'s tmux-guard shim invariant even when managed `tmux` lives in `shll/bin`.
-   - Export `PATH` and `unset _shll_bin _rk_shims`.
-   The snippet uses POSIX parameter expansion and is 100% eval-safe in both `zsh` and `bash`.
+3. **Single-line `shll/bin` `PATH` guard.** Emit `# ── shll ──` followed by `shllPathLine` (`case ":$PATH:" in *":${SHLL_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/shll}/bin:"*) ;; *) export PATH="${SHLL_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/shll}/bin:$PATH" ;; esac`), providing an idempotent zero-subshell fallback when `eval "$(shll shell-init <shell>)"` is invoked without `~/.zshenv`/`~/.profile`. Contains zero `_rk_shims` string surgery and is 100% eval-safe in both `zsh` and `bash`.
 
 4. **Composition loop.** For each tool in `Roster` (in order):
    - Skip if `len(tool.ShellInit) == 0` (tool has no shell integration).

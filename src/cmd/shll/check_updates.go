@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/sahil87/shll/internal/changelog"
+	"github.com/sahil87/shll/internal/proc"
 	"github.com/sahil87/shll/internal/releases"
 	"github.com/sahil87/shll/internal/versions"
 )
@@ -58,6 +59,12 @@ const (
 	checkStatusNotableSuffix = " (notable)"
 	checkStatusUnavailable   = "unavailable"     // github backend: per-tool fetch failed
 	checkStatusNotInManifest = "not in manifest" // released backend: name absent from the manifest
+
+	// tmuxNoneInstalled is emitted as the installed version for the managed
+	// tmux row when neither shll-managed tmux nor system tmux is present so
+	// both human output and --json consumers see that managed tmux is missing
+	// and update_available is true.
+	tmuxNoneInstalled = "none"
 )
 
 // checkUpdateItem is one row of the `--json` machine contract. Field rules:
@@ -114,7 +121,8 @@ type checkTarget struct {
 	formulaLeaf string
 	brewFormula string
 	repo        string
-	tool        Tool // the roster entry (zero for shll-self)
+	tool        Tool // the roster entry (zero for shll-self and managed tmux)
+	isTmux      bool // true for the managed sahil87/tmux target
 }
 
 // checkUpdateRow is one target's resolution outcome. installed/latest are
@@ -123,11 +131,13 @@ type checkTarget struct {
 type checkUpdateRow struct {
 	name        string
 	formulaLeaf string
-	installed   string // "" = not installed (brew probe)
+	installed   string // "" = not installed (or tmuxNoneInstalled for absent tmux)
 	latest      string // "" = unresolved (not in manifest / fetch failed)
 	notify      string // released backend only: the manifest's raw notify value
 	inManifest  bool   // released backend: name present in the manifest
-	fetchFailed bool   // github backend: the per-tool releases fetch failed
+	fetchFailed bool   // per-tool releases fetch failed
+	isTmux      bool   // true for the managed sahil87/tmux row
+	tmuxManaged bool   // true when shll-managed tmux is installed under home
 }
 
 func newCheckUpdatesCmd() *cobra.Command {
@@ -219,7 +229,7 @@ func runCheckUpdates(ctx context.Context, stdout, stderr io.Writer, source strin
 // brewFormula/formulaLeaf — its installed anchor resolves through its Probe
 // spec (resolveOneTarget) and the JSON `formula` field falls back to its name.
 func checkUpdateTargets() []checkTarget {
-	targets := make([]checkTarget, 0, len(Roster)+1)
+	targets := make([]checkTarget, 0, len(Roster)+2)
 	targets = append(targets, checkTarget{
 		name:        shllSelf.Name,
 		formulaLeaf: strings.TrimPrefix(shllFormula, formulaPrefix),
@@ -238,6 +248,12 @@ func checkUpdateTargets() []checkTarget {
 		}
 		targets = append(targets, tgt)
 	}
+	targets = append(targets, checkTarget{
+		name:        releases.TmuxBinaryName,
+		formulaLeaf: releases.TmuxBinaryName,
+		repo:        releases.TmuxRepo,
+		isTmux:      true,
+	})
 	return targets
 }
 
@@ -263,6 +279,9 @@ func resolveCheckUpdates(ctx context.Context, home string, targets []checkTarget
 }
 
 func resolveOneTarget(ctx context.Context, home string, tgt checkTarget, source string, manifest versions.Manifest, hasLegacyTap func() bool) checkUpdateRow {
+	if tgt.isTmux {
+		return resolveTmuxTarget(ctx, home, tgt, source, manifest)
+	}
 	row := checkUpdateRow{name: tgt.name, formulaLeaf: tgt.formulaLeaf}
 	if tgt.name == shllSelf.Name {
 		_, row.installed = probeInstalledVersionAny(ctx, home, shllSelf, hasLegacyTap)
@@ -289,6 +308,74 @@ func resolveOneTarget(ctx context.Context, home string, tgt checkTarget, source 
 	return row
 }
 
+// resolveTmuxTarget resolves the managed sahil87/tmux check-updates row without
+// spawning an ephemeral tmux server (unlike doctor's #{hexokit_features} probe).
+// Managed tmux version takes precedence; when absent, reports the system
+// `tmux -V` version or "none" with tmuxManaged=false so update_available is true.
+func resolveTmuxTarget(ctx context.Context, home string, tgt checkTarget, source string, manifest versions.Manifest) checkUpdateRow {
+	row := checkUpdateRow{
+		name:        tgt.name,
+		formulaLeaf: tgt.formulaLeaf,
+		isTmux:      true,
+	}
+	row.installed, row.tmuxManaged = probeTmuxCheckInstalled(ctx, home)
+
+	switch source {
+	case sourceReleased:
+		if mt, ok := manifestEntry(manifest, tgt); ok {
+			row.inManifest = true
+			row.latest = normalizeTmuxTag(mt.Latest)
+			row.notify = mt.Notify
+			if row.notify == "" {
+				row.notify = versions.NotifyMinor
+			}
+			break
+		}
+		// Fallback for older deployed versions.json manifests that do not yet
+		// publish a "tmux" row: resolve via the zero-quota /releases/latest
+		// redirect so check-updates surfaces managed tmux immediately.
+		latest, err := versions.LatestGitHubTag(ctx, tgt.repo)
+		if err != nil {
+			row.fetchFailed = true
+			break
+		}
+		row.inManifest = true
+		row.latest = normalizeTmuxTag(latest)
+		row.notify = versions.NotifyMinor
+	case sourceGithub:
+		latest, err := versions.LatestGitHubTag(ctx, tgt.repo)
+		if err != nil {
+			row.fetchFailed = true
+			break
+		}
+		row.latest = normalizeTmuxTag(latest)
+	}
+	return row
+}
+
+func probeTmuxCheckInstalled(ctx context.Context, home string) (installed string, managed bool) {
+	if home != "" {
+		if managedVer, ok := releases.InstalledVersion(home, releases.TmuxBinaryName, releases.TmuxBinaryName); ok {
+			return normalizeTmuxTag(managedVer), true
+		}
+	}
+	if sysPath := proc.Path(releases.TmuxBinaryName); sysPath != "" && !isUnderDir(sysPath, home) {
+		subCtx, cancel := context.WithTimeout(ctx, versionTimeout)
+		out, err := proc.Run(subCtx, sysPath, "-V")
+		cancel()
+		if err == nil {
+			if ver, _, _, ok := releases.ParseTmuxVersion(string(out)); ok && ver != "" {
+				return normalizeTmuxTag(ver), false
+			}
+		}
+	}
+	return tmuxNoneInstalled, false
+}
+
+func normalizeTmuxTag(raw string) string {
+	return strings.TrimPrefix(strings.TrimSpace(raw), "v")
+}
+
 // manifestEntry looks a target's row up in the versions manifest by its roster
 // name first, then by each of the tool's LegacyNames in order. The manifest is
 // published by the site on its own schedule, so across a rename it may still key
@@ -310,10 +397,34 @@ func rowResolved(r checkUpdateRow) bool {
 	return r.installed != "" && r.latest != ""
 }
 
-// rowUpdateAvailable reports installed < latest via the toolkit's version
-// compare (changelog.CompareVer). False for unresolved rows.
+// rowUpdateAvailable reports whether a resolved row has a pending update. For
+// managed tmux, absence of managed tmux (!r.tmuxManaged) is always an available
+// update even when stock system tmux is present; when managed tmux IS present,
+// comparison uses releases.CompareTmuxVersion (not changelog.CompareVer, which
+// ignores letter and -hk<N> suffixes). For all other targets, delegates to
+// changelog.CompareVer. False for unresolved rows.
 func rowUpdateAvailable(r checkUpdateRow) bool {
-	return rowResolved(r) && changelog.CompareVer(r.latest, r.installed) > 0
+	if !rowResolved(r) {
+		return false
+	}
+	if r.isTmux {
+		if !r.tmuxManaged {
+			return true
+		}
+		return releases.CompareTmuxVersion(r.latest, r.installed) > 0
+	}
+	return changelog.CompareVer(r.latest, r.installed) > 0
+}
+
+// rowNotable reports whether a pending bump on the released backend crosses the
+// tool's notify threshold. For managed tmux, any available update is notable
+// unless notify is explicitly "never" (versions.Notable relies on numeric-only
+// semver comparison and cannot evaluate letter/-hk<N> tmux versions).
+func rowNotable(r checkUpdateRow) bool {
+	if r.isTmux {
+		return rowUpdateAvailable(r) && r.notify != versions.NotifyNever
+	}
+	return versions.Notable(r.notify, r.installed, r.latest)
 }
 
 // writeCheckUpdatesJSON emits the machine contract: the envelope with the
@@ -340,7 +451,7 @@ func writeCheckUpdatesJSON(w io.Writer, rows []checkUpdateRow, source string) er
 			// emit an EXPLICIT notable (including false). github rows carry
 			// neither key — no policy source exists in that backend.
 			item.Notify = r.notify
-			notable := versions.Notable(r.notify, r.installed, r.latest)
+			notable := rowNotable(r)
 			item.Notable = &notable
 		}
 		items = append(items, item)
@@ -398,7 +509,7 @@ func checkUpdateCells(r checkUpdateRow, source string, color bool) (version, sta
 		return r.installed, checkStatusUpToDate
 	}
 	status = checkStatusUpdate
-	if source == sourceReleased && versions.Notable(r.notify, r.installed, r.latest) {
+	if source == sourceReleased && rowNotable(r) {
 		status += checkStatusNotableSuffix
 	}
 	return fmt.Sprintf("%s %s %s", r.installed, arrow(color), r.latest), status

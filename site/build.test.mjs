@@ -21,7 +21,9 @@ import {
   canonicalPath,
   isFileLike,
   isLocallyOwned,
+  isValidManifestVersion,
   isValidSemver,
+  isValidTmuxVersion,
   mergeFloorPaths,
   render404,
   renderSecurityTxt,
@@ -72,6 +74,7 @@ const SAMPLE_RELEASES = {
   idea: 'v0.5.1',
   hop: 'v0.8.3',
   gig: 'v0.4.0',
+  tmux: 'v3.8a-hk3',
 };
 
 function mapWith(patch) {
@@ -80,9 +83,10 @@ function mapWith(patch) {
 
 test('validatePolicy accepts repo versions-policy.json and rejects malformed entries', () => {
   const policy = validatePolicy(REPO_POLICY);
-  assert.equal(Object.keys(policy).length, 9);
+  assert.equal(Object.keys(policy).length, 10);
   assert.deepEqual(policy['run-kit'], { notify: 'minor', envelope: 'hexokit', formula: 'hexokit' });
   assert.deepEqual(policy.shll, { notify: 'patch' });
+  assert.deepEqual(policy.tmux, { notify: 'minor' });
 
   assert.throws(() => validatePolicy({}), /non-empty/);
   assert.throws(() => validatePolicy([]), /non-empty/);
@@ -92,21 +96,29 @@ test('validatePolicy accepts repo versions-policy.json and rejects malformed ent
   assert.throws(() => validatePolicy({ shll: { notify: 'patch', envelope: '../bad' } }), /envelope/);
 });
 
-test('uniqueReposFromPolicy deduplicates run-kit and hexokit to 8 unique repos', () => {
+test('uniqueReposFromPolicy deduplicates run-kit and hexokit to 9 unique repos', () => {
   const repos = uniqueReposFromPolicy(validatePolicy(REPO_POLICY));
-  assert.equal(repos.length, 8);
+  assert.equal(repos.length, 9);
   assert.ok(repos.includes('hexokit'));
+  assert.ok(repos.includes('tmux'));
   assert.ok(!repos.includes('run-kit'));
 });
 
-test('stripVersionPrefix and isValidSemver handle tags and malformed strings', () => {
+test('stripVersionPrefix, isValidSemver, and isValidTmuxVersion handle tags and malformed strings', () => {
   assert.equal(stripVersionPrefix('v4.0.1'), '4.0.1');
   assert.equal(stripVersionPrefix('4.0.1'), '4.0.1');
+  assert.equal(stripVersionPrefix('v3.8a-hk4'), '3.8a-hk4');
   assert.equal(isValidSemver('4.0.1'), true);
   assert.equal(isValidSemver('1.2.3-rc.1+build.4'), true);
   assert.equal(isValidSemver('v4.0.1'), false);
   assert.equal(isValidSemver('nightly'), false);
   assert.equal(isValidSemver('1.2'), false);
+  assert.equal(isValidTmuxVersion('3.8a-hk3'), true);
+  assert.equal(isValidTmuxVersion('3.8a-hk4'), true);
+  assert.equal(isValidTmuxVersion('3.8a'), true);
+  assert.equal(isValidTmuxVersion('nightly'), false);
+  assert.equal(isValidManifestVersion('3.8a-hk3', 'tmux'), true);
+  assert.equal(isValidManifestVersion('3.8a-hk3', 'hexokit'), false);
 });
 
 test('buildVersionsManifest emits schema 1 JSON and fails closed on missing or invalid versions', () => {
@@ -116,10 +128,11 @@ test('buildVersionsManifest emits schema 1 JSON and fails closed on missing or i
 
   assert.equal(manifest.schema, 1);
   assert.equal(manifest.generated_at, '2026-12-17T05:06:07Z');
-  assert.equal(Object.keys(manifest.tools).length, 9);
+  assert.equal(Object.keys(manifest.tools).length, 10);
   assert.deepEqual(manifest.tools.hexokit, { latest: '4.0.1', notify: 'minor', formula: 'hexokit' });
   assert.deepEqual(manifest.tools['run-kit'], { latest: '4.0.1', notify: 'minor', formula: 'hexokit' });
   assert.deepEqual(manifest.tools.shll, { latest: '0.3.12', notify: 'patch', formula: 'shll' });
+  assert.deepEqual(manifest.tools.tmux, { latest: '3.8a-hk3', notify: 'minor', formula: 'tmux' });
 
   const missingGig = { ...SAMPLE_RELEASES };
   delete missingGig.gig;
@@ -127,6 +140,10 @@ test('buildVersionsManifest emits schema 1 JSON and fails closed on missing or i
   assert.throws(
     () => buildVersionsManifest(policy, { ...SAMPLE_RELEASES, hexokit: 'nightly' }, now),
     /invalid semver.*hexokit/,
+  );
+  assert.throws(
+    () => buildVersionsManifest(policy, { ...SAMPLE_RELEASES, tmux: 'nightly' }, now),
+    /invalid semver.*tmux/,
   );
 });
 
@@ -335,15 +352,15 @@ test('integration: happy path emits full site, deduplicates GitHub API, forwards
     { GITHUB_TOKEN: 'test-secret-token' },
   );
   assert.equal(res.status, 0, res.stderr);
-  assert.match(res.stdout, /9 tools.*2 agent copies/);
+  assert.match(res.stdout, /10 tools.*2 agent copies/);
 
   // map.keep isolation: hexokit.com must NEVER be asked for /install, /link, or /versions.json.
   for (const forbidden of ['/install', '/link', '/versions.json']) {
     assert.ok(!hexokit.requests.includes(forbidden), `hexokit.com must not receive request for ${forbidden}`);
   }
 
-  // GitHub API: 8 unique repos (run-kit shares hexokit), Bearer token forwarded.
-  assert.equal(gh.requests.length, 8);
+  // GitHub API: 9 unique repos (run-kit shares hexokit), Bearer token forwarded.
+  assert.equal(gh.requests.length, 9);
   assert.ok(gh.requests.every((r) => r.auth === 'Bearer test-secret-token'));
 
   // Emitted artifacts match local sources & schema-1 versions.json.

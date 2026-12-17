@@ -158,18 +158,21 @@ It **calls `version.go`'s `probeToolVersion(ctx, tool)` directly** (not just the
 1. `resolveShell([]string{}, env)` — infer the shell from `$SHELL` (no positional). On error → `wiringFact{shellResolved:false, rawShell:env("SHELL")}` (the unresolvable-`$SHELL` case).
 2. `resolveRcFile(shell, env)` — derive the rc path.
 3. `os.ReadFile(rcPath)` — **read-only**. A missing/unreadable rc file → `wiringFact{shellResolved:true, wired:false}` (the shell resolved fine; wiring simply isn't there yet — a plain "not wired", not the unresolvable-shell case).
-4. `locateBlock(content)` → `(m, newOK, legacyM, legacyOK, partial)`. If `partial` (an open sentinel with no matching close) → `wiringFact{shellResolved:true, corrupt:true}` (the corrupted-block case — `shll setup shell` would refuse to repair it, so the plain not-wired hint would mislead). Otherwise `wired := (newOK && m.hasEval) || (legacyOK && legacyM.hasEval)` — true when shll's eval block is present under either the new or the legacy sentinel.
+4. `locateBlock(content)` on `rcPath` and `findBlockWith(pathContent, pathOpenSentinel, pathCloseSentinel)` on `resolvePathFileFromDir(shell, filepath.Dir(rcPath))`. If either file reports `partial` (an open sentinel with no matching close) → `wiringFact{shellResolved:true, corrupt:true}`. Otherwise `wired := newOK && !legacyOK && m.exactEval && pathWired`, and `outdatedWiring := !wired && (newOK || legacyOK || hasBareEval || pathPresent)` so verbose multi-line blocks or single-file installs surface as outdated (`WARN` in `doctor`, and eligible for automatic in-place migration in `shll update`'s `ensureUpdateShellWiring`).
 
 ```go
 type wiringFact struct {
-    shellResolved bool   // false when $SHELL is unset/unsupported
-    wired         bool
-    corrupt       bool   // true when locateBlock reports partial (unclosed sentinel)
-    rawShell      string // the unresolved $SHELL value, for the suggestion
+    shellResolved  bool   // false when $SHELL is unset/unsupported
+    wired          bool   // true iff BOTH # >>> shll path >>> and canonical 1-line # >>> shll >>> are present
+    outdatedWiring bool   // true when !wired && !corrupt and older/incomplete shll wiring exists
+    corrupt        bool   // true when either file holds an unclosed sentinel
+    rawShell       string // the unresolved $SHELL value, for the suggestion
+    shell          string
+    rcPath         string
 }
 ```
 
-`doctor` reuses `resolveShell`/`resolveRcFile`/`locateBlock`/`blockMatch.hasEval` **strictly read-only** — it calls `os.ReadFile` only and NEVER any of `shell_setup.go`'s write paths (`appendBlock`/`rewriteBlocks`/`buildBlockBody`). See [cli/setup](/cli/setup.md#block-location-and-parsing).
+`doctor` reuses `resolveShell`/`resolveRcFile`/`resolvePathFileFromDir`/`locateBlock`/`findBlockWith` **strictly read-only** — it calls `os.ReadFile` only and NEVER any of `shell_setup.go`'s write paths (`appendBlock`/`rewriteBlocks`/`ensurePathBlock`). See [cli/setup](/cli/setup.md#block-location-and-parsing).
 
 > **Also reused by `shll install`'s post-install auto-run.** `resolveWiringFact` is not doctor-only: `shll install` calls it to gate its post-install shell-setup step (act only when `shellResolved && !corrupt && !wired`). The detector reuse is in-place (same `main` package, no move) and itself strictly read-only (`os.ReadFile` only) — but when the gate reports unwired, install's auto-run then drives the shell half's **write** path (`runShellSetupDefault`) to wire the rc file, falling back to the gated nudge on opt-out/failure. The `corrupt`/`shellResolved` edge fields carry the same meaning there (a corrupt block or unresolvable `$SHELL` quiet-skips the step, mirroring doctor's `suggestCorruptBlock`/`suggestShellUnresolvableFmt` distinction). See [cli/install §the post-install auto-run steps](/cli/install.md#the-post-install-auto-run-steps-and-the-next-steps-block).
 

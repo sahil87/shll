@@ -226,8 +226,8 @@ func TestShellInit_PathOrderingAndIdempotencyInRealShells(t *testing.T) {
 			continue
 		}
 		t.Run(shellBin, func(t *testing.T) {
-			// Double eval with rk/shims already on PATH: rk/shims must stay ahead
-			// of shll/bin, and shll/bin must appear exactly once.
+			// Double eval with rk/shims already on PATH: shll/bin is prepended
+			// idempotently (appears exactly once) with zero _rk_shims surgery.
 			script := "export HOME=/tmp/u XDG_DATA_HOME=/tmp/u/.local/share SHLL_HOME=''\n" +
 				"export PATH=/tmp/u/.local/share/rk/shims:/usr/bin:/bin\n" +
 				snippet + "\n" + snippet + "\n" +
@@ -237,7 +237,7 @@ func TestShellInit_PathOrderingAndIdempotencyInRealShells(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s eval failed: %v\n%s", shellBin, err, out)
 			}
-			want := "/tmp/u/.local/share/rk/shims:/tmp/u/.local/share/shll/bin:/usr/bin:/bin"
+			want := "/tmp/u/.local/share/shll/bin:/tmp/u/.local/share/rk/shims:/usr/bin:/bin"
 			if string(out) != want {
 				t.Errorf("%s PATH = %q, want %q", shellBin, string(out), want)
 			}
@@ -356,5 +356,25 @@ func TestShellInit_SubToolFailure(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "hop") {
 		t.Fatalf("stderr should mention hop failure, got %q", stderr.String())
+	}
+}
+
+func TestShellInit_SingleLinePathNoRkShimsSurgery(t *testing.T) {
+	f := shellInitFake(nil, nil, nil)
+	installFakeRunner(t, f)
+
+	for _, shell := range supportedShells {
+		var stdout, stderr bytes.Buffer
+		if err := runShellInit(context.Background(), shell, &stdout, &stderr); err != nil {
+			t.Fatalf("runShellInit(%q) err = %v", shell, err)
+		}
+		got := stdout.String()
+		want := "# ── shll ──\n" + shllPathLine + "\n"
+		if got != want {
+			t.Fatalf("runShellInit(%q) stdout = %q, want %q", shell, got, want)
+		}
+		if strings.Contains(got, "_rk_shims") || strings.Contains(got, "_shll_bin") {
+			t.Fatalf("runShellInit(%q) must not emit _rk_shims or _shll_bin PATH surgery: %q", shell, got)
+		}
 	}
 }

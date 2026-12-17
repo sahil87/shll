@@ -210,7 +210,7 @@ Binds the tools that expose shell integration — today `hexokit`, `wt`, `tu`, `
 
 - **Policy A — runtime sibling probes & formula independence.** Roster formulas MUST remain independent of sibling toolkit formulas and `shll`; only the transitional `shll` suite formula may declare `depends_on` on roster formulas. At runtime, tools MUST probe siblings (`command -v` / `exec.LookPath`) and degrade gracefully with `wt is not installed. Install it: shll install`.
 - **Policy B — install documentation is centralized on hexokit.com.** Per-tool READMEs and the tap README link to `https://hexokit.com` instead of carrying per-formula `brew install` instructions.
-- **In-process machine wiring**: `shll install` (and `shll update --setup`) runs `shll setup shell` (writing `shllPathInitLines` + `eval "$(shll shell-init <shell>)"` inside `# >>> shll >>>`, keeping `rk/shims` ahead of `shll/bin`) and `shll setup agent --yes` best-effort (`--no-shell-setup` / `--no-agent-setup` opt-outs). `shll setup` is the standalone re-runnable entry point.
+- **In-process machine wiring**: `shll install` (and `shll update --setup`) runs `shll setup shell` (writing a 1-line `# >>> shll path >>>` block in `~/.zshenv`/`~/.profile` and a 1-line `eval "$(shll shell-init <shell>)"` block inside `# >>> shll >>>` in `~/.zshrc`/`~/.bashrc`) and `shll setup agent --yes` best-effort (`--no-shell-setup` / `--no-agent-setup` opt-outs). `shll setup` is the standalone re-runnable entry point.
 
 The page follows the house register (single `#` H1 `Standard: install-composition`, implements-principle line, per-policy MUST sections, closing `## Verifying conformance` checklist), staying at or under `update.md`'s length.
 

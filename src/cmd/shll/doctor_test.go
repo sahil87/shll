@@ -150,12 +150,16 @@ func installCellarPaths(t *testing.T) {
 	}
 }
 
-// writeWiredRC creates a .zshrc inside a fresh temp dir containing shll's eval
-// block and returns the dir (suitable for ZDOTDIR).
+// writeWiredRC creates a canonically wired .zshenv (`# >>> shll path >>>`) and
+// .zshrc (1-line `# >>> shll >>>` eval) inside a fresh temp dir and returns the
+// dir (suitable for ZDOTDIR).
 func writeWiredRC(t *testing.T) string {
 	t.Helper()
 	installTmuxPathFake(t, "/usr/bin/tmux")
 	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".zshenv"), buildPathBlock(), 0o644); err != nil {
+		t.Fatalf("write zshenv: %v", err)
+	}
 	if err := os.WriteFile(filepath.Join(dir, ".zshrc"), []byte("export FOO=bar\n"+tNewBlockZsh), 0o644); err != nil {
 		t.Fatalf("write rc: %v", err)
 	}
@@ -598,6 +602,9 @@ func TestDoctor_InstalledUntrustedWarns(t *testing.T) {
 	})
 	installFakeRunner(t, f)
 	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".zshenv"), buildPathBlock(), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(dir, ".zshrc"), []byte("export FOO=bar\n"+tNewBlockZsh), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -719,6 +726,9 @@ func TestDoctor_UntrustedJSONWarn(t *testing.T) {
 	f := doctorFakeTrust(nil, trustState{available: true, tapTrusted: false})
 	installFakeRunner(t, f)
 	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".zshenv"), buildPathBlock(), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(dir, ".zshrc"), []byte("export FOO=bar\n"+tNewBlockZsh), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -1151,6 +1161,10 @@ func TestDoctor_PreMigrationEvalOnlyBlockWarnsNotWired(t *testing.T) {
 		{
 			name:      "pre-migration eval-only new sentinel",
 			rcContent: "export FOO=bar\n# >>> shll >>>\neval \"$(shll shell-init zsh)\"\n# <<< shll <<<\n",
+		},
+		{
+			name:      "pre-S2 verbose _rk_shims block",
+			rcContent: "export FOO=bar\n" + tVerboseBlockZsh,
 		},
 		{
 			name:      "legacy sentinel eval-only",

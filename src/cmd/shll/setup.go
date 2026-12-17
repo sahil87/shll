@@ -57,30 +57,34 @@ Subcommands:
 // setupShellLong is the full help for `shll setup shell` — the shell-setup
 // surface under its new spelling (the hidden `shll shell-setup` keeps a
 // one-line rename pointer instead).
-const setupShellLong = `Append a sentinel-wrapped block that prepends shll's bin directory to PATH
-(keeping rk/shims ahead when present) and wires ` + "`eval \"$(shll shell-init <shell>)\"`" + `
-into your shell rc file. Idempotent — re-running is a no-op when the block is
-already up to date, upgrades older eval-only or legacy sentinel blocks in place,
-and adopts a bare top-level ` + "`eval \"$(shll shell-init ...)\"`" + ` line in place.
-Plain O_APPEND on fresh installs and symlink-preserving rewrites on upgrades so
-dotfile-manager symlinks stay intact.
+const setupShellLong = `Wire shll into your shell with two minimal 1-line sentinel blocks:
+
+  1. ` + "`# >>> shll path >>>`" + ` in ` + "`~/.zshenv`" + ` (zsh) or ` + "`~/.profile`" + ` / ` + "`~/.bash_profile`" + `
+     (bash) — prepends shll's bin directory to PATH for login and non-interactive
+     shells (created if absent; symlink-preserving when present).
+  2. ` + "`# >>> shll >>>`" + ` in ` + "`~/.zshrc`" + ` / ` + "`~/.bashrc`" + ` — holds only
+     ` + "`eval \"$(shll shell-init <shell>)\"`" + ` for interactive shells.
+
+Idempotent — re-running is a no-op when both blocks are up to date, migrates
+older verbose or legacy sentinel blocks in place, and adopts a bare top-level
+` + "`eval \"$(shll shell-init ...)\"`" + ` line in place. Plain O_APPEND on fresh
+appends and symlink-preserving rewrites on upgrades so dotfile-manager symlinks
+stay intact.
 
 Modes:
-  shll setup shell [shell]             install or upgrade the block (default mode)
-  shll setup shell --print [shell]     print the block to stdout, do not modify
-  shll setup shell --uninstall [shell] remove the block from the rc file
+  shll setup shell [shell]             install or upgrade both blocks (default mode)
+  shll setup shell --print [shell]     print the managed block(s) to stdout, do not modify
+  shll setup shell --uninstall [shell] remove both shll-managed blocks
 
-shll setup shell is pure rc-wiring — it maintains the shll/bin PATH setup and
-` + "`eval \"$(shll shell-init <shell>)\"`" + ` line inside ` + "`# >>> shll >>>`" + ` / ` + "`# <<< shll <<<`" + `
-and touches no Homebrew state.
+shll setup shell is pure file I/O and touches no Homebrew state.
 
 When [shell] is omitted, shll infers it from $SHELL. Supported shells: zsh, bash.
 
-By default, the rc file path is derived per shell:
-  zsh   → ${ZDOTDIR:-$HOME}/.zshrc
-  bash  → $HOME/.bash_profile (macOS) or $HOME/.bashrc (Linux)
+By default, target paths are derived per shell:
+  zsh   → ${ZDOTDIR:-$HOME}/.zshenv (PATH) + ${ZDOTDIR:-$HOME}/.zshrc (eval)
+  bash  → $HOME/.profile or $HOME/.bash_profile (PATH) + $HOME/.bashrc / $HOME/.bash_profile (eval)
 
-Use --rc-file <path> to override derivation entirely.
+Use --rc-file <path> to override derivation and target a single rc file only.
 
 The pre-consolidation spelling ` + "`shll shell-setup`" + ` (alias ` + "`shll shell-install`" + `)
 still works for one release cycle — hidden and silent — and will be removed in a

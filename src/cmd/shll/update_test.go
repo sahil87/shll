@@ -947,7 +947,12 @@ func TestUpdate_MigratedRcEvalResolvesShllAndXkInRealShell(t *testing.T) {
 			}
 
 			script := ". " + rcPath + " && command -v shll && command -v xk"
-			cmd := exec.Command(shellBin, "-c", script)
+			args := []string{"-c", script}
+			if shell == "bash" {
+				// Login bash reads ~/.profile before ~/.bashrc; zsh always reads ~/.zshenv.
+				args = []string{"-l", "-c", script}
+			}
+			cmd := exec.Command(shellBin, args...)
 			cmd.Env = []string{
 				"HOME=" + dir,
 				"SHLL_HOME=" + home,

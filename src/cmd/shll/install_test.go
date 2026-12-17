@@ -46,7 +46,11 @@ func installWiredEnv(t *testing.T) func(string) string {
 
 func installWiredEnvDir(t *testing.T) (func(string) string, string) {
 	t.Helper()
-	return installEnvDir(t, "/bin/zsh", "export FOO=bar\n"+tNewBlockZsh)
+	env, dir := installEnvDir(t, "/bin/zsh", "export FOO=bar\n"+tNewBlockZsh)
+	if err := os.WriteFile(filepath.Join(dir, ".zshenv"), buildPathBlock(), 0o644); err != nil {
+		t.Fatalf("write zshenv: %v", err)
+	}
+	return env, dir
 }
 
 func installUnwiredEnv(t *testing.T) func(string) string {
