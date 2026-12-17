@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "`shll check-updates` — Brew-free read-only update-check surface for shll-self + every roster tool: the `--source released|github` enum flag (default `released`), legacy-name manifest-key fallback, direct/PATH/optional-brew installed-version probes, `--json` contract (schema 1), `notable` threshold semantics, human table, and 0/1/2 exit codes."
+description: "`shll check-updates` — Brew-free read-only update-check surface for shll-self, every roster tool, and managed `sahil87/tmux`: `--source released|github` (default `released`), legacy-name manifest fallback, direct/PATH/optional-brew probes, `--json` contract (schema 1), `notable` threshold semantics, human table, and 0/1/2 exit codes."
 ---
 # cli/check-updates
 
@@ -30,11 +30,17 @@ Two flags:
 
 The flag name, usage string, source names (`sourceReleased`/`sourceGithub`, reused as the enum values), the invalid-value diagnostic (`invalidSourceErrFmt`), schema tag (`checkUpdatesSchema = 1`), and status labels are all named constants (code-quality.md — no magic strings).
 
-## The sweep target set — shll-first, roster order
+## The sweep target set — shll-first, roster order, then managed `tmux`
 
-`checkUpdateTargets()` builds the sweep: **shll itself first** (the unified [shll-first ordering principle](/cli/commands.md#unified-shll-first-ordering--the-principle)), then every `Roster` tool in roster order. shll is **not** added to `Roster` (Constitution III — `len(Roster)` stays 7, guarded by `TestShllSelf_NotInRoster`); the sweep prepends it as a `checkTarget`.
+`checkUpdateTargets()` builds the sweep: **shll itself first** (the unified [shll-first ordering principle](/cli/commands.md#unified-shll-first-ordering--the-principle)), then every `Roster` tool in roster order, then managed `sahil87/tmux` (`name: "tmux"`, `formula: "tmux"`, `repo: releases.TmuxRepo`, `isTmux: true`). Neither `shll` nor `tmux` is added to `Roster` (Constitution III — `TestShllSelf_NotInRoster` / `TestRosterOrder`).
 
-shll-self's installed anchor is its **brew-formula** version (`installedVersion(ctx, shllFormula)`), **not** the running binary's ldflags version — mirroring [`shll changelog`'s bare-sweep precedent](/cli/changelog.md#the-bare-sweep-no-args). Each `checkTarget` carries the tap-relative `formulaLeaf` (`strings.TrimPrefix(Formula, formulaPrefix)` → `hexokit`, `shll`) emitted as the JSON `formula` field, the fully-qualified `brewFormula` (the brew probe key), the `repo` slug (the github-backend fetch key), and the roster `tool` itself (zero for shll-self). A **delegated (non-brew) roster tool carries no `brewFormula`** (t26g): its `formulaLeaf` falls back to its `Name` (never a bare `brew install <name>` hint — it is not a formula) and its installed anchor resolves through its `Probe` spec (`probeToolInstalledVersion` → `rk desktop status`), never a brew read — see [cli/version §the shared install probe](/cli/version.md#the-shared-install-probe).
+shll-self's installed anchor is its direct-managed version (falling back to brew when `sahil87/tap` is tapped or non-`dev` `shllSelfVersion()`). Each `checkTarget` carries the tap-relative `formulaLeaf` (`strings.TrimPrefix(Formula, formulaPrefix)` → `hexokit`, `shll`) emitted as the JSON `formula` field, the fully-qualified `brewFormula`, the `repo` slug, and the roster `tool` itself (zero for shll-self and `tmux`). A **delegated (non-brew) roster tool carries no `brewFormula`** (t26g): its `formulaLeaf` falls back to its `Name` and its installed anchor resolves through its `Probe` spec (`probeToolInstalledVersion` → `rk desktop status`), never a brew read — see [cli/version §the shared install probe](/cli/version.md#the-shared-install-probe).
+
+### Managed `tmux` row (`resolveTmuxTarget`)
+
+- **Installed version (`probeTmuxCheckInstalled`)**: checks `releases.InstalledVersion(home, "tmux", "tmux")` first (`tmuxManaged: true`). When managed `tmux` is absent (`tmuxManaged: false`), probes non-managed `PATH` `tmux -V` (skipping paths under `home`, parsed via `releases.ParseTmuxVersion`) and falls back to `"none"` (`tmuxNoneInstalled`) when absent or unparseable. Does not call `probeTmuxFeatures` (no ephemeral tmux server spawn).
+- **Latest version**: on `--source released`, checks `manifest.Tools["tmux"]` first (defaulting empty `notify` to `versions.NotifyMinor`) and falls back to `versions.LatestGitHubTag(ctx, releases.TmuxRepo)` with `notify: "minor"` when `"tmux"` is absent from the fetched manifest; if the fallback also fails, degrades per-tool (`unavailable` in table, omitted from `--json`, exit 0). On `--source github`, resolves via `versions.LatestGitHubTag(ctx, releases.TmuxRepo)` and omits `notify`/`notable`.
+- **Update & notable comparison**: `rowUpdateAvailable` returns `true` whenever `!r.tmuxManaged` (even when stock system `tmux 3.8a` or `"none"` is reported), and uses `releases.CompareTmuxVersion(r.latest, r.installed) > 0` when `r.tmuxManaged` (because `changelog.CompareVer` ignores letter/`-hk<N>` suffixes). `rowNotable` returns `rowUpdateAvailable(r) && r.notify != versions.NotifyNever` on `--source released` so absent or behind managed `tmux` emits `update_available: true, notable: true` and current managed `tmux` emits `update_available: false, notable: false`.
 
 ## Backends
 
@@ -147,6 +153,12 @@ There is **no distinct exit code for "notable updates exist"** — verdicts are 
 **Why**: `versions.json` is published by the hexokit-site repo on its own deploy schedule, independent of shll releases, so across a rename the manifest can still key a tool under a prior name (hexokit's row is `run-kit`). Tolerating both keys lets shll and the site ship in either order without a window where the tool reads `not in manifest`.
 **Rejected**: coupling release order (requiring the site to rename its row before or in lockstep with shll — a cross-repo sequencing constraint for a lookup a loop absorbs); a manifest-side alias table (a schema change for a shll-side concern); inlining the loop in `resolveOneTarget` (a named helper keeps the lookup testable and single-sourced).
 *Introduced by*: 260928-guq7-hexokit-roster-rename
+
+#### Managed `tmux` row appended after `Roster` using `releases.CompareTmuxVersion`
+**Decision**: Append a dedicated `tmux` target after `Roster` in `checkUpdateTargets()` (outside `Roster`), probe managed `releases.InstalledVersion` with fallback to system `tmux -V` or `"none"` (without spawning an ephemeral tmux server), resolve `latest` from `manifest.Tools["tmux"]` with a `versions.LatestGitHubTag` fallback on `--source released`, and evaluate `update_available` via `!tmuxManaged || releases.CompareTmuxVersion(latest, installed) > 0` and `notable` via `rowUpdateAvailable(r) && notify != versions.NotifyNever`.
+**Why**: `changelog.CompareVer` compares only leading numeric dot-components (`3.8` vs `3.8` → `0`) and ignores letter/`-hk<N>` suffixes (`3.8a-hk1` vs `3.8a-hk3`), which would falsely treat behind or stock tmux as up to date. Appending `tmux` after `Roster` matches `shll doctor` ordering and keeps `Roster` unchanged (Constitution III).
+**Rejected**: Adding `tmux` to `Roster` (violates Constitution III and `TestRosterOrder`); using `changelog.CompareVer`/`versions.Notable` (returns `false` on `3.8a → 3.8a-hk3` and `3.8a-hk1 → 3.8a-hk3`); calling `probeTmuxStatus` directly (spawns an ephemeral tmux server for `#{hexokit_features}`).
+*Introduced by*: 261217-qneo-check-updates-tmux-login-path-wiring
 
 ## Cross-references
 

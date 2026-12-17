@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "`shll setup` — consolidated machine wiring: bare `setup` runs both halves; `setup shell [shell]` writes `shll/bin` PATH (`rk/shims`-preserving) + `eval` sentinel block; `setup agent` places two-tier `shll-toolkit` skills and delegates `hexokit agent teardown`/`setup`. Hidden compat spellings `shell-setup` and `agent-setup`."
+description: "`shll setup` — consolidated machine wiring: bare `setup` runs both halves; `setup shell [shell]` writes a 1-line `# >>> shll path >>>` block to `~/.zshenv`/`~/.profile`/`~/.bash_profile` and a 1-line `# >>> shll >>>` eval block to `~/.zshrc`/`~/.bashrc`; `setup agent` places two-tier `shll-toolkit` skills and delegates `hexokit agent teardown`/`setup`. Hidden compat spellings `shell-setup` and `agent-setup`."
 ---
 # cli/setup
 
@@ -47,19 +47,25 @@ shll setup shell --rc-file <path>        # override rc-file derivation entirely
 
 The hidden spellings dispatch identically: `shll shell-setup zsh`, and `shll shell-install zsh` via the carried alias.
 
-The block holds the idempotent `shll/bin` `PATH` + `rk/shims`-ordering snippet (`shllPathInitLines`) immediately followed by `eval "$(shll shell-init <shell>)"`, so fresh shells resolve `shll` and managed `tmux` without Homebrew's `brew shellenv` while keeping `rk/shims` ahead of `shll/bin`:
+The shell wiring is split across two minimal 1-line sentinel blocks (when `--rc-file` is omitted):
 
+1. **`# >>> shll path >>>` / `# <<< shll path <<<`** in `${ZDOTDIR:-$HOME}/.zshenv` (zsh) or `$HOME/.profile` (bash, or `$HOME/.bash_profile` when `$HOME/.bash_profile` exists and does not source `.profile`), auto-created at mode `0644` when absent and symlink-preserving when present:
+
+```sh
+# >>> shll path >>>
+case ":$PATH:" in *":${SHLL_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/shll}/bin:"*) ;; *) export PATH="${SHLL_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/shll}/bin:$PATH" ;; esac
+# <<< shll path <<<
 ```
+
+2. **`# >>> shll >>>` / `# <<< shll <<<`** in `${ZDOTDIR:-$HOME}/.zshrc` (zsh) or `$HOME/.bashrc` (Linux bash) / `$HOME/.bash_profile` (macOS bash — where both distinct sentinel blocks coexist cleanly in one file), holding only the interactive eval line:
+
+```sh
 # >>> shll >>>
-_shll_bin="${SHLL_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/shll}/bin"
-case ":${PATH}:" in *":${_shll_bin}:"*) ;; *) PATH="${_shll_bin}${PATH:+:${PATH}}" ;; esac
-_rk_shims="${XDG_DATA_HOME:-$HOME/.local/share}/rk/shims"
-case ":${PATH}:" in ":${_rk_shims}:"*) ;; *":${_rk_shims}:"*) _p=":${PATH}:"; _pre="${_p%%:${_rk_shims}:*}"; _post="${_p#*:${_rk_shims}:}"; _pre="${_pre#:}"; _post="${_post%:}"; _rest="${_pre}${_pre:+${_post:+:}}${_post}"; PATH="${_rk_shims}${_rest:+:${_rest}}"; unset _p _pre _post _rest ;; esac
-export PATH
-unset _shll_bin _rk_shims
 eval "$(shll shell-init <shell>)"
 # <<< shll <<<
 ```
+
+The login PATH file is derived from `filepath.Dir(rcPath)` (`resolvePathFileFromDir`) whenever `--rc-file` is omitted; `--rc-file <path>` stays scoped solely to `<path>` (writes/prints/uninstalls only `<path>`). Partial/unclosed sentinel blocks in either file fail closed with exit 2 and zero file mutations. `--print` emits both blocks when `--rc-file` is omitted and the eval block alone when `--rc-file` is passed. `--uninstall` removes `# >>> shll >>>`, legacy `# >>> shll shell-init >>>`, and `# >>> shll path >>>` across both files (checking both `.profile` and `.bash_profile` for bash). Existing verbose multi-line `# >>> shll >>>` blocks (containing `_shll_bin` / `_rk_shims` or stale `HOMEBREW_REQUIRE_TAP_TRUST`) are rewritten in place to the 1-line eval block while ensuring `# >>> shll path >>>` in the login PATH file.
 
 The eval line is the cross-tool composition entry point — see [cli/shell-init](/cli/shell-init.md). `setup shell` exists so the user does not have to know which rc file to paste it into, nor remember to dedupe on re-install.
 
@@ -104,16 +110,13 @@ The `--rc-file <path>` flag short-circuits derivation entirely: the supplied pat
 
 ### Sentinel block format (exact)
 
-The shll-managed block uses the **`# >>> shll >>>` / `# <<< shll <<<`** sentinel pair (note the close sentinel uses three `<` chars). It holds the `shllPathInitLines` PATH + `rk/shims`-ordering guard followed by the eval line:
+Two distinct sentinel pairs are managed:
 
-```
-# >>> shll >>>
-... (shllPathInitLines) ...
-eval "$(shll shell-init <shell>)"
-# <<< shll <<<
-```
+- **`# >>> shll path >>>` / `# <<< shll path <<<`** (`pathOpenSentinel` / `pathCloseSentinel`) — holds the single-line `shllPathLine` (`buildPathBlock()`).
+- **`# >>> shll >>>` / `# <<< shll <<<`** (`openSentinel` / `closeSentinel`) — holds only the single eval line (`buildBlock(shell)`).
+- **`# >>> shll shell-init >>>` / `# <<< shll shell-init <<<`** (`legacyOpenSentinel` / `legacyCloseSentinel`) — recognized only for in-place migration and `--uninstall`.
 
-(A stale `export HOMEBREW_REQUIRE_TAP_TRUST=1` line from an older install is stripped on the next run — see [Stale-export migration](#stale-export-migration).)
+`blockMatch` tracks `hasEval`, `exactEval` (true iff the block body is strictly one eval line, distinguishing canonical 1-line blocks from verbose multi-line blocks), and `hasPathLine` (true iff a `# >>> shll path >>>` block body equals `shllPathLine`).
 
 #### Constants (top of `shell_setup.go`)
 
