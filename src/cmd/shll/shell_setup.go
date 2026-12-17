@@ -172,7 +172,7 @@ func resolveRcFile(shell string, env func(string) string) string {
 //
 //   - zsh:  <dir>/.zshenv
 //   - bash: <dir>/.bash_profile if it exists and does NOT source .profile;
-//           otherwise <dir>/.profile
+//     otherwise <dir>/.profile
 //
 // Deriving from filepath.Dir(rcPath) keeps call sites (install, update)
 // signature-stable and keeps map-backed env tests hermetic inside t.TempDir().
