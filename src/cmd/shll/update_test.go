@@ -119,7 +119,7 @@ func TestUpdate_DirectWholeRosterBrewFreeAndSkipUpToDate(t *testing.T) {
 	assets := defaultDirectAssets()
 	assets["shll"] = fakeAssetSpec{version: "0.9.0", files: map[string]string{"shll": "shll-new"}}
 	startReleaseServer(t, assets, &fakeAssetSpec{
-		version: releases.TmuxReleaseVersion,
+		version: testTmuxVersion,
 		files:   map[string]string{"tmux": "tmux-bin"},
 	}, "")
 	installTmuxPathFake(t, "") // no system tmux
@@ -183,8 +183,8 @@ func TestUpdate_DirectWholeRosterBrewFreeAndSkipUpToDate(t *testing.T) {
 	if ver, ok := releases.InstalledVersion(home, "shll", "shll"); !ok || ver != "0.9.0" {
 		t.Errorf("shll InstalledVersion = (%q, %v), want 0.9.0", ver, ok)
 	}
-	if ver, ok := releases.InstalledVersion(home, "tmux", "tmux"); !ok || ver != releases.TmuxReleaseVersion {
-		t.Errorf("tmux InstalledVersion = (%q, %v), want %s", ver, ok, releases.TmuxReleaseVersion)
+	if ver, ok := releases.InstalledVersion(home, "tmux", "tmux"); !ok || ver != testTmuxVersion {
+		t.Errorf("tmux InstalledVersion = (%q, %v), want %s", ver, ok, testTmuxVersion)
 	}
 	// hexokit post-swap hook ran.
 	hkBin := filepath.Join(releases.BinDir(home), "hexokit")
@@ -470,7 +470,7 @@ func TestUpdate_MajorCrossingRefusedWithoutAllowMajor(t *testing.T) {
 		"hexokit": {version: "4.0.0", files: map[string]string{"hexokit": "hk-v4"}},
 	}
 	startReleaseServer(t, assets, &fakeAssetSpec{
-		version: releases.TmuxReleaseVersion,
+		version: testTmuxVersion,
 		files:   map[string]string{"tmux": "tmux-bin"},
 	}, "")
 	installTmuxPathFake(t, "/usr/bin/tmux")
@@ -514,7 +514,7 @@ func TestUpdate_LiveOldTmuxRefusedWithoutAllowMajor(t *testing.T) {
 		"hexokit": {version: "3.44.1", files: map[string]string{"hexokit": "hk-v3441"}},
 	}
 	startReleaseServer(t, assets, &fakeAssetSpec{
-		version: releases.TmuxReleaseVersion,
+		version: testTmuxVersion,
 		files:   map[string]string{"tmux": "tmux-bin"},
 	}, "")
 	installTmuxPathFake(t, "/usr/bin/tmux")
@@ -558,7 +558,7 @@ func TestUpdate_FreshMachineNoMajorRefusal(t *testing.T) {
 		"hexokit": {version: "4.0.0", files: map[string]string{"hexokit": "hk-v4"}},
 	}
 	startReleaseServer(t, assets, &fakeAssetSpec{
-		version: releases.TmuxReleaseVersion,
+		version: testTmuxVersion,
 		files:   map[string]string{"tmux": "tmux-bin"},
 	}, "")
 	installTmuxPathFake(t, "")
@@ -591,7 +591,7 @@ func TestUpdate_AllowMajorSnapshotSwapAndDetachedCycle(t *testing.T) {
 		"hexokit": {version: "4.0.0", files: map[string]string{"hexokit": "hk-v4"}},
 	}
 	startReleaseServer(t, assets, &fakeAssetSpec{
-		version: releases.TmuxReleaseVersion,
+		version: testTmuxVersion,
 		files:   map[string]string{"tmux": "tmux-bin"},
 	}, "")
 	installTmuxPathFake(t, "/usr/bin/tmux")
@@ -656,8 +656,8 @@ func TestUpdate_AllowMajorSnapshotSwapAndDetachedCycle(t *testing.T) {
 		t.Errorf("synchronous post-swap hook must be deferred when cycling live servers")
 	}
 	// Managed tmux 3.8a-hk1 + hexokit 4.0.0 swapped.
-	if ver, ok := releases.InstalledVersion(home, "tmux", "tmux"); !ok || ver != releases.TmuxReleaseVersion {
-		t.Errorf("tmux InstalledVersion = (%q, %v), want %s", ver, ok, releases.TmuxReleaseVersion)
+	if ver, ok := releases.InstalledVersion(home, "tmux", "tmux"); !ok || ver != testTmuxVersion {
+		t.Errorf("tmux InstalledVersion = (%q, %v), want %s", ver, ok, testTmuxVersion)
 	}
 	if ver, ok := releases.InstalledVersion(home, "hexokit", "hexokit"); !ok || ver != "4.0.0" {
 		t.Errorf("hexokit InstalledVersion = (%q, %v), want 4.0.0", ver, ok)
@@ -679,7 +679,7 @@ func TestUpdate_DryRunMajorCrossingShowsNote(t *testing.T) {
 		"hexokit": {version: "4.0.0", files: map[string]string{"hexokit": "hk-v4"}},
 	}
 	startReleaseServer(t, assets, &fakeAssetSpec{
-		version: releases.TmuxReleaseVersion,
+		version: testTmuxVersion,
 		files:   map[string]string{"tmux": "tmux-bin"},
 	}, "")
 	installTmuxPathFake(t, "/usr/bin/tmux")

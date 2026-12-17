@@ -64,9 +64,9 @@ func newUpdateCmd() *cobra.Command {
 		Short: "Install missing roster tools and upgrade the toolkit",
 		Long: `Install missing roster tools and upgrade the toolkit.
 
-shll update resolves the latest GitHub Releases in parallel (falling back to
-shll.ai/versions.json if the GitHub API is unavailable), verifies SHA256
-digests (fail closed), and atomically swaps binaries under
+shll update resolves the latest GitHub Releases in parallel via GitHub
+/releases/latest redirects (no API quota), verifies SHA256 digests against
+checksums.txt (fail closed), and atomically swaps binaries under
 ` + "`${XDG_DATA_HOME:-$HOME/.local/share}/shll/`" + ` with zero Homebrew or sudo required.
 
 With no arguments the command processes shll itself, the whole roster, and

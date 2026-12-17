@@ -168,7 +168,7 @@ Binds the **seven direct CLI roster tools** (`hexokit`, `fab-kit`, `gig`, `wt`, 
 - **Retain `--skip-brew-update`** in `<tool> update --help` as a compatibility no-op (still honored on the `/Cellar/` Homebrew fallback when `shll` is absent).
 - **Exit `0` on success including already-up-to-date**; non-zero only on genuine failure.
 - **Brew-handling safety (fallback path)**: MUST NOT `SIGKILL` `brew` mid-transaction or impose a short hard timeout on `brew upgrade`.
-- **Release artifacts & `checksums.txt`**: releases tag `v{semver}`, publish `{os}-{arch}.tar.gz` tarballs matching the roster packaging patterns, and upload `checksums.txt` (`LC_ALL=C sha256sum *.tar.gz > checksums.txt`) so direct verification works even on the `versions.json` fallback path.
+- **Release artifacts & `checksums.txt`**: releases tag `v{semver}`, publish `{os}-{arch}.tar.gz` tarballs matching the roster packaging patterns, and upload `checksums.txt` (`LC_ALL=C sha256sum *.tar.gz > checksums.txt`) so redirect-resolved downloads verify fail-closed against `checksums.txt` (falling back to `SHA256SUMS`).
 
 ### `version` — the `--version` shape (scope `binary`)
 

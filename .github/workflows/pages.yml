@@ -17,7 +17,7 @@ on:
       - .github/workflows/pages.yml
   workflow_dispatch:
   schedule:
-    - cron: '13 */2 * * *'
+    - cron: '13 */12 * * *'
 
 permissions:
   contents: read

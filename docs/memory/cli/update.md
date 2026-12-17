@@ -4,7 +4,7 @@ description: "`shll update` — Brew-free parallel GitHub Release upgrades/insta
 ---
 # cli/update
 
-`shll update [tool...]` resolves the latest GitHub Releases in parallel (falling back to `shll.ai/versions.json` on GitHub API failure), SHA256-verifies downloads fail closed, atomically swaps binaries into `<shll-home>`, runs tool `PostUpdate` hooks, optionally cleans up legacy Homebrew formulas, refreshes placed agent skills (or runs full setup under `--setup`), and prints the `What changed:` release digest.
+`shll update [tool...]` resolves the latest GitHub Releases in parallel via GitHub `/releases/latest` redirects (no GitHub API quota, no `versions.json` fallback), SHA256-verifies downloads fail closed against `checksums.txt`, atomically swaps binaries into `<shll-home>`, runs tool `PostUpdate` hooks, optionally cleans up legacy Homebrew formulas, refreshes placed agent skills (or runs full setup under `--setup`), and prints the `What changed:` release digest.
 
 Source: `src/cmd/shll/update.go`, `src/cmd/shll/cycle_tmux.go`, `src/cmd/shll/direct.go`, and [`internal/releases`](/internal/releases.md).
 

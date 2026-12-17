@@ -20,6 +20,8 @@ const installToolNamesRejected = "shll install: tool names are no longer accepte
 
 const tmuxPreviewRepo = "sahil87/" + releases.TmuxRepo
 
+const tmuxPreviewVersionPlaceholder = "<latest>"
+
 func newInstallCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "install",
@@ -265,7 +267,7 @@ func installDirectPreviewRows(needsTmux bool, directMissing, delegatedMissing []
 	if needsTmux {
 		rows = append(rows, previewRow{
 			label: releases.TmuxBinaryName,
-			cmd:   fmt.Sprintf("download %s (%s)", releases.PlatformVersionTarball(releases.TmuxTarballPattern, releases.TmuxReleaseVersion), tmuxPreviewRepo),
+			cmd:   fmt.Sprintf("download %s (%s)", releases.PlatformVersionTarball(releases.TmuxTarballPattern, tmuxPreviewVersionPlaceholder), tmuxPreviewRepo),
 		})
 	}
 	for _, t := range directMissing {

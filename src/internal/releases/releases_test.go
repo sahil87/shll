@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -14,8 +13,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/sahil87/shll/internal/versions"
 )
 
 func buildTestTarGzBytes(t *testing.T, entries []tarEntrySpec) ([]byte, string) {
@@ -32,28 +29,24 @@ func buildTestTarGzBytes(t *testing.T, entries []tarEntrySpec) ([]byte, string) 
 
 func noSleep(_ context.Context, _ time.Duration) error { return nil }
 
-func TestResolveAndInstall_GitHubAPIWithDigestAndToken(t *testing.T) {
+func TestResolveAndInstall_RedirectAndChecksums(t *testing.T) {
 	tarBytes, hexDigest := buildTestTarGzBytes(t, []tarEntrySpec{
 		{name: "wt", body: "#!/bin/sh\necho wt\n", mode: 0o755},
 	})
 
-	var gotAuth string
+	var followedTagPage atomic.Bool
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/repos/sahil87/wt/releases/latest":
-			gotAuth = r.Header.Get("Authorization")
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"tag_name": "v0.4.2",
-				"assets": []map[string]any{
-					{
-						"name":                 "wt-linux-amd64.tar.gz",
-						"browser_download_url": srv.URL + "/download/wt-linux-amd64.tar.gz",
-						"digest":               "sha256:" + hexDigest,
-					},
-				},
-			})
-		case "/download/wt-linux-amd64.tar.gz":
+		case "/sahil87/wt/releases/latest":
+			w.Header().Set("Location", srv.URL+"/sahil87/wt/releases/tag/v0.3.15")
+			w.WriteHeader(http.StatusFound)
+		case "/sahil87/wt/releases/tag/v0.3.15":
+			followedTagPage.Store(true)
+			w.WriteHeader(http.StatusOK)
+		case "/sahil87/wt/releases/download/v0.3.15/checksums.txt":
+			fmt.Fprintf(w, "%s  wt-linux-amd64.tar.gz\n", hexDigest)
+		case "/sahil87/wt/releases/download/v0.3.15/wt-linux-amd64.tar.gz":
 			_, _ = w.Write(tarBytes)
 		default:
 			http.NotFound(w, r)
@@ -61,10 +54,7 @@ func TestResolveAndInstall_GitHubAPIWithDigestAndToken(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	t.Setenv(envGitHubToken, "secret-tok")
-	restore := SetTransportForTest(srv.URL, srv.URL, srv.Client(), noSleep, func(context.Context) (versions.Manifest, error) {
-		return versions.Manifest{}, errors.New("should not call manifest")
-	})
+	restore := SetTransportForTest(srv.URL, srv.Client(), noSleep)
 	defer restore()
 	restorePlat := SetPlatformForTest("linux", "amd64")
 	defer restorePlat()
@@ -82,25 +72,27 @@ func TestResolveAndInstall_GitHubAPIWithDigestAndToken(t *testing.T) {
 	if len(res) != 1 || res[0].Err != nil {
 		t.Fatalf("InstallAll failed: %+v", res)
 	}
-	if gotAuth != "Bearer secret-tok" {
-		t.Errorf("Authorization = %q, want Bearer secret-tok", gotAuth)
+	if followedTagPage.Load() {
+		t.Error("LatestTag must NOT follow the redirect to the HTML release tag page")
 	}
 	ver, ok := InstalledVersion(home, "wt", "wt")
-	if !ok || ver != "0.4.2" {
-		t.Errorf("InstalledVersion = (%q, %v), want (0.4.2, true)", ver, ok)
+	if !ok || ver != "0.3.15" {
+		t.Errorf("InstalledVersion = (%q, %v), want (0.3.15, true)", ver, ok)
 	}
 }
 
-func TestResolveAndInstall_FallbackVersionsManifestAndSHA256SUMS(t *testing.T) {
+func TestResolveAndInstall_SHA256SUMSFallback(t *testing.T) {
 	tarBytes, hexDigest := buildTestTarGzBytes(t, []tarEntrySpec{
 		{name: "fab", body: "fab-bin", mode: 0o755},
 		{name: "fab-kit", body: "fabkit-bin", mode: 0o755},
 	})
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/repos/sahil87/fab-kit/releases/latest":
-			http.Error(w, "rate limit", http.StatusForbidden)
+		case "/sahil87/fab-kit/releases/latest":
+			w.Header().Set("Location", srv.URL+"/sahil87/fab-kit/releases/tag/v1.2.3")
+			w.WriteHeader(http.StatusFound)
 		case "/sahil87/fab-kit/releases/download/v1.2.3/checksums.txt":
 			http.NotFound(w, r)
 		case "/sahil87/fab-kit/releases/download/v1.2.3/SHA256SUMS":
@@ -113,14 +105,7 @@ func TestResolveAndInstall_FallbackVersionsManifestAndSHA256SUMS(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	restore := SetTransportForTest(srv.URL, srv.URL, srv.Client(), noSleep, func(context.Context) (versions.Manifest, error) {
-		return versions.Manifest{
-			Schema: 1,
-			Tools: map[string]versions.ManifestTool{
-				"fab-kit": {Latest: "1.2.3"},
-			},
-		}, nil
-	})
+	restore := SetTransportForTest(srv.URL, srv.Client(), noSleep)
 	defer restore()
 	restorePlat := SetPlatformForTest("darwin", "arm64")
 	defer restorePlat()
@@ -139,10 +124,122 @@ func TestResolveAndInstall_FallbackVersionsManifestAndSHA256SUMS(t *testing.T) {
 	home := t.TempDir()
 	res := InstallAll(context.Background(), home, []InstallRequest{{Spec: spec}}, nil)
 	if len(res) != 1 || res[0].Err != nil {
-		t.Fatalf("InstallAll fallback failed: %+v", res)
+		t.Fatalf("InstallAll SHA256SUMS fallback failed: %+v", res)
 	}
 	if ver, ok := InstalledVersion(home, "fab-kit", "fab-kit"); !ok || ver != "1.2.3" {
 		t.Errorf("InstalledVersion = (%q, %v), want (1.2.3, true)", ver, ok)
+	}
+}
+
+func TestLatestTag_RetriesAndRejectsMalformedResponses(t *testing.T) {
+	t.Run("retries on 429 and 503 then succeeds", func(t *testing.T) {
+		var attempts atomic.Int32
+		var srv *httptest.Server
+		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			n := attempts.Add(1)
+			switch n {
+			case 1:
+				http.Error(w, "throttled", http.StatusTooManyRequests)
+			case 2:
+				http.Error(w, "upstream", http.StatusServiceUnavailable)
+			default:
+				w.Header().Set("Location", srv.URL+"/sahil87/wt/releases/tag/v0.5.0")
+				w.WriteHeader(http.StatusFound)
+			}
+		}))
+		defer srv.Close()
+
+		restore := SetTransportForTest(srv.URL, srv.Client(), noSleep)
+		defer restore()
+
+		tag, err := LatestTag(context.Background(), "wt")
+		if err != nil {
+			t.Fatalf("LatestTag err = %v", err)
+		}
+		if tag != "v0.5.0" {
+			t.Errorf("tag = %q, want v0.5.0", tag)
+		}
+		if attempts.Load() != 3 {
+			t.Errorf("attempts = %d, want 3", attempts.Load())
+		}
+	})
+
+	cases := []struct {
+		name     string
+		status   int
+		location string
+	}{
+		{"200 captive portal", http.StatusOK, ""},
+		{"404 not found", http.StatusNotFound, ""},
+		{"302 missing location", http.StatusFound, ""},
+		{"302 no releases page", http.StatusFound, "https://github.com/sahil87/wt/releases"},
+		{"302 empty tag", http.StatusFound, "https://github.com/sahil87/wt/releases/tag/"},
+		{"302 slash in tag", http.StatusFound, "https://github.com/sahil87/wt/releases/tag/v1.0.0/extra"},
+		{"302 encoded slash in tag", http.StatusFound, "https://github.com/sahil87/wt/releases/tag/v1%2F2"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var hits atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				hits.Add(1)
+				if tc.location != "" {
+					w.Header().Set("Location", tc.location)
+				}
+				w.WriteHeader(tc.status)
+			}))
+			defer srv.Close()
+
+			restore := SetTransportForTest(srv.URL, srv.Client(), noSleep)
+			defer restore()
+
+			_, err := LatestTag(context.Background(), "wt")
+			if !errors.Is(err, ErrReleaseUnavailable) {
+				t.Fatalf("err = %v, want ErrReleaseUnavailable", err)
+			}
+			if hits.Load() != 1 {
+				t.Errorf("hits = %d, want 1 (non-retryable failure must not retry)", hits.Load())
+			}
+		})
+	}
+}
+
+func TestResolveRelease_PinnedTagSkipsNetwork(t *testing.T) {
+	restore := SetTransportForTest("http://127.0.0.1:1", nil, noSleep)
+	defer restore()
+	restorePlat := SetPlatformForTest("linux", "amd64")
+	defer restorePlat()
+
+	rel, err := ResolveRelease(context.Background(), ToolSpec{
+		Name:           "wt",
+		Repo:           "wt",
+		Tag:            "v0.9.0",
+		TarballPattern: "wt-{os}-{arch}.tar.gz",
+	})
+	if err != nil {
+		t.Fatalf("ResolveRelease pinned tag err = %v", err)
+	}
+	if rel.Tag != "v0.9.0" || rel.Version != "0.9.0" {
+		t.Errorf("resolved = %+v, want Tag=v0.9.0 Version=0.9.0", rel)
+	}
+	wantURL := "http://127.0.0.1:1/sahil87/wt/releases/download/v0.9.0/wt-linux-amd64.tar.gz"
+	if rel.TarballURL != wantURL {
+		t.Errorf("TarballURL = %q, want %q", rel.TarballURL, wantURL)
+	}
+}
+
+func TestResolveRelease_FailsLoudlyOnRedirectFailure(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+
+	restore := SetTransportForTest(srv.URL, srv.Client(), noSleep)
+	defer restore()
+	restorePlat := SetPlatformForTest("linux", "amd64")
+	defer restorePlat()
+
+	_, err := ResolveRelease(context.Background(), TmuxSpec())
+	if !errors.Is(err, ErrReleaseUnavailable) {
+		t.Fatalf("err = %v, want ErrReleaseUnavailable", err)
 	}
 }
 
@@ -152,9 +249,10 @@ func TestVerifyAndInstall_FailClosedOnChecksumMismatch(t *testing.T) {
 	})
 
 	var downloadHits atomic.Int32
-	var srv *httptest.Server
-	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/download/checksums.txt":
+			fmt.Fprintln(w, "0000000000000000000000000000000000000000000000000000000000000000  gig.tar.gz")
 		case "/download/gig.tar.gz":
 			downloadHits.Add(1)
 			_, _ = w.Write(tarBytes)
@@ -164,7 +262,7 @@ func TestVerifyAndInstall_FailClosedOnChecksumMismatch(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	restore := SetTransportForTest(srv.URL, srv.URL, srv.Client(), noSleep, nil)
+	restore := SetTransportForTest(srv.URL, srv.Client(), noSleep)
 	defer restore()
 
 	home := t.TempDir()
@@ -188,13 +286,13 @@ func TestVerifyAndInstall_FailClosedOnChecksumMismatch(t *testing.T) {
 	}
 
 	badResolved := ResolvedRelease{
-		Tool:        "gig",
-		Repo:        "gig",
-		Tag:         "v0.2.0",
-		Version:     "0.2.0",
-		TarballName: "gig.tar.gz",
-		TarballURL:  srv.URL + "/download/gig.tar.gz",
-		Digest:      "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+		Tool:         "gig",
+		Repo:         "gig",
+		Tag:          "v0.2.0",
+		Version:      "0.2.0",
+		TarballName:  "gig.tar.gz",
+		TarballURL:   srv.URL + "/download/gig.tar.gz",
+		ChecksumsURL: srv.URL + "/download/checksums.txt",
 	}
 	_, err = VerifyAndInstall(context.Background(), home, spec, badResolved)
 	if !errors.Is(err, ErrChecksumMismatch) {
@@ -212,7 +310,7 @@ func TestVerifyAndInstall_FailClosedOnMissingDigest(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	defer srv.Close()
 
-	restore := SetTransportForTest(srv.URL, srv.URL, srv.Client(), noSleep, nil)
+	restore := SetTransportForTest(srv.URL, srv.Client(), noSleep)
 	defer restore()
 
 	home := t.TempDir()
@@ -239,6 +337,8 @@ func TestDownloadRetryAndNoRetryOn404(t *testing.T) {
 	var attempts atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/checksums.txt":
+			fmt.Fprintf(w, "%s  idea-linux-amd64.tar.gz\n", hexDigest)
 		case "/flaky.tar.gz":
 			n := attempts.Add(1)
 			if n < 3 {
@@ -253,7 +353,7 @@ func TestDownloadRetryAndNoRetryOn404(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	restore := SetTransportForTest(srv.URL, srv.URL, srv.Client(), noSleep, nil)
+	restore := SetTransportForTest(srv.URL, srv.Client(), noSleep)
 	defer restore()
 
 	home := t.TempDir()
@@ -264,12 +364,12 @@ func TestDownloadRetryAndNoRetryOn404(t *testing.T) {
 		Symlinks: []SymlinkSpec{{LinkName: "idea", TargetBin: "idea"}},
 	}
 	res, err := VerifyAndInstall(context.Background(), home, spec, ResolvedRelease{
-		Tool:        "idea",
-		Tag:         "v0.3.0",
-		Version:     "0.3.0",
-		TarballName: "idea-linux-amd64.tar.gz",
-		TarballURL:  srv.URL + "/flaky.tar.gz",
-		Digest:      hexDigest,
+		Tool:         "idea",
+		Tag:          "v0.3.0",
+		Version:      "0.3.0",
+		TarballName:  "idea-linux-amd64.tar.gz",
+		TarballURL:   srv.URL + "/flaky.tar.gz",
+		ChecksumsURL: srv.URL + "/checksums.txt",
 	})
 	if err != nil || res.Version != "0.3.0" {
 		t.Fatalf("retry install failed: (%+v, %v)", res, err)
@@ -280,12 +380,12 @@ func TestDownloadRetryAndNoRetryOn404(t *testing.T) {
 
 	attempts.Store(0)
 	_, err = VerifyAndInstall(context.Background(), home, spec, ResolvedRelease{
-		Tool:        "idea",
-		Tag:         "v0.3.0",
-		Version:     "0.3.0",
-		TarballName: "idea-linux-amd64.tar.gz",
-		TarballURL:  srv.URL + "/notfound.tar.gz",
-		Digest:      hexDigest,
+		Tool:         "idea",
+		Tag:          "v0.3.0",
+		Version:      "0.3.0",
+		TarballName:  "idea-linux-amd64.tar.gz",
+		TarballURL:   srv.URL + "/notfound.tar.gz",
+		ChecksumsURL: srv.URL + "/checksums.txt",
 	})
 	if err == nil {
 		t.Fatal("expected 404 error")
@@ -299,7 +399,22 @@ func TestInstallAll_ParallelConcurrencyBoundAndOrder(t *testing.T) {
 	var inFlight atomic.Int32
 	var maxInFlight atomic.Int32
 
+	tools := []string{"t1", "t2", "t3", "t4", "t5", "t6", "t7"}
+	tarByTool := make(map[string][]byte, len(tools))
+	checksumByTool := make(map[string]string, len(tools))
+	for _, name := range tools {
+		tb, sum := buildTestTarGzBytes(t, []tarEntrySpec{{name: name, body: name, mode: 0o755}})
+		tarByTool[name] = tb
+		checksumByTool[name] = sum
+	}
+
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path[1:]
+		if filepath.Ext(p) == ".txt" {
+			name := p[:len(p)-len("-checksums.txt")]
+			fmt.Fprintf(w, "%s  %s.tar.gz\n", checksumByTool[name], name)
+			return
+		}
 		cur := inFlight.Add(1)
 		for {
 			prev := maxInFlight.Load()
@@ -310,20 +425,15 @@ func TestInstallAll_ParallelConcurrencyBoundAndOrder(t *testing.T) {
 		time.Sleep(15 * time.Millisecond)
 		inFlight.Add(-1)
 
-		name := r.URL.Path[1:]
-		tarBytes, _ := buildTestTarGzBytes(t, []tarEntrySpec{{name: name, body: name, mode: 0o755}})
-		_, _ = w.Write(tarBytes)
+		_, _ = w.Write(tarByTool[p])
 	}))
 	defer srv.Close()
 
-	restore := SetTransportForTest(srv.URL, srv.URL, srv.Client(), noSleep, nil)
+	restore := SetTransportForTest(srv.URL, srv.Client(), noSleep)
 	defer restore()
 
 	var reqs []InstallRequest
-	tools := []string{"t1", "t2", "t3", "t4", "t5", "t6", "t7"}
 	for _, name := range tools {
-		tarBytes, _ := buildTestTarGzBytes(t, []tarEntrySpec{{name: name, body: name, mode: 0o755}})
-		sum := sha256.Sum256(tarBytes)
 		reqs = append(reqs, InstallRequest{
 			Spec: ToolSpec{
 				Name:     name,
@@ -332,12 +442,12 @@ func TestInstallAll_ParallelConcurrencyBoundAndOrder(t *testing.T) {
 				Symlinks: []SymlinkSpec{{LinkName: name, TargetBin: name}},
 			},
 			Resolved: ResolvedRelease{
-				Tool:        name,
-				Tag:         "v1.0.0",
-				Version:     "1.0.0",
-				TarballName: name + ".tar.gz",
-				TarballURL:  srv.URL + "/" + name,
-				Digest:      hex.EncodeToString(sum[:]),
+				Tool:         name,
+				Tag:          "v1.0.0",
+				Version:      "1.0.0",
+				TarballName:  name + ".tar.gz",
+				TarballURL:   srv.URL + "/" + name,
+				ChecksumsURL: srv.URL + "/" + name + "-checksums.txt",
 			},
 		})
 	}
@@ -365,18 +475,12 @@ func TestResolveAndInstall_TmuxLatestDynamicVersion(t *testing.T) {
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/repos/sahil87/tmux/releases/latest":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"tag_name": "v3.8a-hk2",
-				"assets": []map[string]any{
-					{
-						"name":                 "tmux-3.8a-hk2-linux-amd64.tar.gz",
-						"browser_download_url": srv.URL + "/download/tmux-3.8a-hk2-linux-amd64.tar.gz",
-						"digest":               "sha256:" + hexDigest,
-					},
-				},
-			})
-		case "/download/tmux-3.8a-hk2-linux-amd64.tar.gz":
+		case "/sahil87/tmux/releases/latest":
+			w.Header().Set("Location", srv.URL+"/sahil87/tmux/releases/tag/v3.8a-hk2")
+			w.WriteHeader(http.StatusFound)
+		case "/sahil87/tmux/releases/download/v3.8a-hk2/checksums.txt":
+			fmt.Fprintf(w, "%s  tmux-3.8a-hk2-linux-amd64.tar.gz\n", hexDigest)
+		case "/sahil87/tmux/releases/download/v3.8a-hk2/tmux-3.8a-hk2-linux-amd64.tar.gz":
 			_, _ = w.Write(tarBytes)
 		default:
 			http.NotFound(w, r)
@@ -384,9 +488,7 @@ func TestResolveAndInstall_TmuxLatestDynamicVersion(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	restore := SetTransportForTest(srv.URL, srv.URL, srv.Client(), noSleep, func(context.Context) (versions.Manifest, error) {
-		return versions.Manifest{}, errors.New("manifest unused")
-	})
+	restore := SetTransportForTest(srv.URL, srv.Client(), noSleep)
 	defer restore()
 	restorePlat := SetPlatformForTest("linux", "amd64")
 	defer restorePlat()
@@ -406,55 +508,5 @@ func TestResolveAndInstall_TmuxLatestDynamicVersion(t *testing.T) {
 	}
 	if ver, ok := InstalledVersion(home, "tmux", "tmux"); !ok || ver != "3.8a-hk2" {
 		t.Errorf("InstalledVersion = (%q, %v), want (3.8a-hk2, true)", ver, ok)
-	}
-}
-
-func TestResolveAndInstall_TmuxFallbackOnRateLimit(t *testing.T) {
-	tarBytes, hexDigest := buildTestTarGzBytes(t, []tarEntrySpec{
-		{name: "tmux", body: "tmux-3.8a-hk1", mode: 0o755},
-	})
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/repos/sahil87/tmux/releases/latest":
-			http.Error(w, "rate limit", http.StatusForbidden)
-		case "/sahil87/tmux/releases/download/v3.8a-hk1/checksums.txt":
-			fmt.Fprintf(w, "%s  tmux-3.8a-hk1-linux-amd64.tar.gz\n", hexDigest)
-		case "/sahil87/tmux/releases/download/v3.8a-hk1/tmux-3.8a-hk1-linux-amd64.tar.gz":
-			_, _ = w.Write(tarBytes)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer srv.Close()
-
-	// versions.json succeeds but does NOT list tmux.
-	restore := SetTransportForTest(srv.URL, srv.URL, srv.Client(), noSleep, func(context.Context) (versions.Manifest, error) {
-		return versions.Manifest{
-			Schema: 1,
-			Tools: map[string]versions.ManifestTool{
-				"wt": {Latest: "0.5.0"},
-			},
-		}, nil
-	})
-	defer restore()
-	restorePlat := SetPlatformForTest("linux", "amd64")
-	defer restorePlat()
-
-	rel, err := ResolveRelease(context.Background(), TmuxSpec())
-	if err != nil {
-		t.Fatalf("ResolveRelease fallback err = %v", err)
-	}
-	if rel.Tag != "v3.8a-hk1" || rel.Version != "3.8a-hk1" || rel.TarballName != "tmux-3.8a-hk1-linux-amd64.tar.gz" {
-		t.Fatalf("unexpected fallback resolved release: %+v", rel)
-	}
-
-	home := t.TempDir()
-	res := InstallAll(context.Background(), home, []InstallRequest{{Spec: TmuxSpec(), Resolved: rel}}, nil)
-	if len(res) != 1 || res[0].Err != nil {
-		t.Fatalf("InstallAll fallback failed: %+v", res)
-	}
-	if ver, ok := InstalledVersion(home, "tmux", "tmux"); !ok || ver != "3.8a-hk1" {
-		t.Errorf("InstalledVersion = (%q, %v), want (3.8a-hk1, true)", ver, ok)
 	}
 }

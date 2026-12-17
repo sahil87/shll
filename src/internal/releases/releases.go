@@ -5,41 +5,38 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"runtime"
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/sahil87/shll/internal/versions"
 )
 
 const (
-	apiBaseDefault      = "https://api.github.com"
-	downloadBaseDefault = "https://github.com"
-	githubOwner         = "sahil87"
+	downloadBaseDefault   = "https://github.com"
+	githubOwner           = "sahil87"
+	releasesLatestPathFmt = "%s/%s/%s/releases/latest"
+	releaseTagPathSegment = "/releases/tag/"
+	userAgent             = "shll"
 
-	defaultConcurrency  = 4
-	headerTimeout       = 30 * time.Second
-	apiRequestTimeout   = 30 * time.Second
-	downloadBodyTimeout = 5 * time.Minute
-	maxRetries          = 3
-	baseBackoff         = 500 * time.Millisecond
+	defaultConcurrency    = 4
+	headerTimeout         = 30 * time.Second
+	resolveRequestTimeout = 30 * time.Second
+	downloadBodyTimeout   = 5 * time.Minute
+	maxRetries            = 3
+	baseBackoff           = 500 * time.Millisecond
+	maxDiscardBodyBytes   = 4096
 
 	checksumsAssetName  = "checksums.txt"
 	sha256SumsAssetName = "SHA256SUMS"
-	digestPrefix        = "sha256:"
 	sha256HexLen        = 64
-
-	envGitHubToken = "GITHUB_TOKEN"
-	envGHToken     = "GH_TOKEN"
 )
 
 var (
@@ -47,18 +44,16 @@ var (
 	// not match the release metadata; never retried, fails closed.
 	ErrChecksumMismatch = errors.New("releases: sha256 checksum mismatch")
 	// ErrMissingDigest indicates no valid SHA256 digest could be obtained from
-	// the GitHub Release asset or checksum files; fails closed.
+	// the release's checksum files; fails closed.
 	ErrMissingDigest = errors.New("releases: missing sha256 digest")
 	// ErrReleaseUnavailable indicates release metadata could not be resolved.
 	ErrReleaseUnavailable = errors.New("releases: release unavailable")
 )
 
 var (
-	apiBaseURL      = apiBaseDefault
 	downloadBaseURL = downloadBaseDefault
 	httpClient      = newDefaultHTTPClient()
 	sleepFunc       = defaultSleep
-	manifestFetcher = versions.FetchManifest
 	goosFunc        = func() string { return runtime.GOOS }
 	goarchFunc      = func() string { return runtime.GOARCH }
 )
@@ -84,23 +79,18 @@ func defaultSleep(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// SetTransportForTest swaps the package's HTTP base URLs, client, sleep func,
-// and versions.json manifest fetcher for offline testing, returning a restore
-// closure. Not for production use.
+// SetTransportForTest swaps the package's download base URL, HTTP client, and
+// sleep func for offline testing, returning a restore closure. Not for
+// production use.
 func SetTransportForTest(
-	apiBase, dlBase string,
+	dlBase string,
 	client *http.Client,
 	sleep func(context.Context, time.Duration) error,
-	manifest func(context.Context) (versions.Manifest, error),
 ) (restore func()) {
-	prevAPI, prevDL := apiBaseURL, downloadBaseURL
+	prevDL := downloadBaseURL
 	prevClient := httpClient
 	prevSleep := sleepFunc
-	prevManifest := manifestFetcher
 
-	if apiBase != "" {
-		apiBaseURL = strings.TrimRight(apiBase, "/")
-	}
 	if dlBase != "" {
 		downloadBaseURL = strings.TrimRight(dlBase, "/")
 	}
@@ -110,16 +100,11 @@ func SetTransportForTest(
 	if sleep != nil {
 		sleepFunc = sleep
 	}
-	if manifest != nil {
-		manifestFetcher = manifest
-	}
 
 	return func() {
-		apiBaseURL = prevAPI
 		downloadBaseURL = prevDL
 		httpClient = prevClient
 		sleepFunc = prevSleep
-		manifestFetcher = prevManifest
 	}
 }
 
@@ -141,19 +126,17 @@ func SetPlatformForTest(goos, goarch string) (restore func()) {
 
 // ToolSpec describes how a tool is packaged and linked under <shll-home>.
 type ToolSpec struct {
-	Name            string
-	Repo            string
-	Tag             string // optional pinned tag; empty uses /releases/latest
-	Version         string // optional explicit version when Tag is pinned
-	FallbackTag     string // optional fallback tag when GitHub API fails and manifest lacks entry
-	FallbackVersion string // optional explicit version paired with FallbackTag
-	TarballPattern  string // e.g. "hexokit-{os}-{arch}.tar.gz" or "tmux-{version}-{os}-{arch}.tar.gz"
-	Binaries        []string
-	Symlinks        []SymlinkSpec
+	Name           string
+	Repo           string
+	Tag            string // optional pinned tag; empty uses /releases/latest redirect
+	Version        string // optional explicit version when Tag is pinned
+	TarballPattern string // e.g. "hexokit-{os}-{arch}.tar.gz" or "tmux-{version}-{os}-{arch}.tar.gz"
+	Binaries       []string
+	Symlinks       []SymlinkSpec
 }
 
 // ResolvedRelease carries the resolved release tag, normalized version, asset
-// download URL, and available SHA256 digest / checksum asset URLs.
+// download URL, and checksum asset URLs.
 type ResolvedRelease struct {
 	Tool          string
 	Repo          string
@@ -161,7 +144,6 @@ type ResolvedRelease struct {
 	Version       string
 	TarballName   string
 	TarballURL    string
-	Digest        string // lowercase 64-hex if provided by API asset.digest
 	ChecksumsURL  string
 	SHA256SUMSURL string
 }
@@ -209,19 +191,112 @@ func PlatformVersionTarball(pattern, version string) string {
 	return r.Replace(pattern)
 }
 
-type ghReleaseAsset struct {
-	Name               string `json:"name"`
-	BrowserDownloadURL string `json:"browser_download_url"`
-	Digest             string `json:"digest"`
+// LatestTag resolves the latest release tag for sahil87/<repo> by requesting
+// GET <downloadBaseURL>/sahil87/<repo>/releases/latest with redirect following
+// disabled and extracting <tag> from the Location header's /releases/tag/<tag>
+// path. It uses zero GitHub REST API quota and fails closed with an error
+// wrapping ErrReleaseUnavailable on any non-redirect or malformed Location.
+func LatestTag(ctx context.Context, repo string) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	repo = strings.TrimSpace(repo)
+	if repo == "" {
+		return "", fmt.Errorf("%w: empty repo name", ErrReleaseUnavailable)
+	}
+
+	endpoint := fmt.Sprintf(releasesLatestPathFmt, downloadBaseURL, githubOwner, repo)
+	noRedirectClient := *httpClient
+	noRedirectClient.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+
+	var lastErr error
+	for attempt := 0; attempt <= maxRetries; attempt++ {
+		if attempt > 0 {
+			delay := baseBackoff << (attempt - 1)
+			if sleepErr := sleepFunc(ctx, delay); sleepErr != nil {
+				return "", fmt.Errorf("%w: %v", ErrReleaseUnavailable, sleepErr)
+			}
+		}
+
+		reqCtx, cancel := context.WithTimeout(ctx, resolveRequestTimeout)
+		req, reqErr := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
+		if reqErr != nil {
+			cancel()
+			return "", fmt.Errorf("%w: build request: %v", ErrReleaseUnavailable, reqErr)
+		}
+		req.Header.Set("User-Agent", userAgent)
+
+		resp, doErr := noRedirectClient.Do(req)
+		if doErr != nil {
+			cancel()
+			lastErr = doErr
+			if ctx.Err() != nil {
+				return "", fmt.Errorf("%w: %v", ErrReleaseUnavailable, lastErr)
+			}
+			continue
+		}
+
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxDiscardBodyBytes))
+		resp.Body.Close()
+		cancel()
+
+		if isRetryableStatus(resp.StatusCode) {
+			lastErr = fmt.Errorf("http status %d", resp.StatusCode)
+			continue
+		}
+		if !isRedirectStatus(resp.StatusCode) {
+			return "", fmt.Errorf("%w: unexpected status %d for %s", ErrReleaseUnavailable, resp.StatusCode, repo)
+		}
+
+		tag, parseErr := parseReleaseTagFromLocation(resp.Header.Get("Location"))
+		if parseErr != nil {
+			return "", fmt.Errorf("%w: %s: %v", ErrReleaseUnavailable, repo, parseErr)
+		}
+		return tag, nil
+	}
+
+	return "", fmt.Errorf("%w: %s: %v", ErrReleaseUnavailable, repo, lastErr)
 }
 
-type ghReleaseResponse struct {
-	TagName string           `json:"tag_name"`
-	Assets  []ghReleaseAsset `json:"assets"`
+func isRedirectStatus(code int) bool {
+	switch code {
+	case http.StatusMovedPermanently,
+		http.StatusFound,
+		http.StatusSeeOther,
+		http.StatusTemporaryRedirect,
+		http.StatusPermanentRedirect:
+		return true
+	default:
+		return false
+	}
 }
 
-// ResolveRelease queries GitHub Releases API for spec (or falls back to
-// versions.FetchManifest + direct github.com release asset URLs on API failure).
+func parseReleaseTagFromLocation(location string) (string, error) {
+	loc := strings.TrimSpace(location)
+	if loc == "" {
+		return "", errors.New("missing Location header")
+	}
+	u, err := url.Parse(loc)
+	if err != nil {
+		return "", fmt.Errorf("invalid Location header %q: %w", loc, err)
+	}
+	idx := strings.LastIndex(u.Path, releaseTagPathSegment)
+	if idx < 0 {
+		return "", fmt.Errorf("redirect Location %q does not point to a release tag", loc)
+	}
+	tag := u.Path[idx+len(releaseTagPathSegment):]
+	if tag == "" || strings.TrimSpace(tag) != tag || strings.Contains(tag, "/") {
+		return "", fmt.Errorf("invalid release tag %q in Location %q", tag, loc)
+	}
+	return tag, nil
+}
+
+// ResolveRelease resolves spec's release tag and direct github.com download
+// URLs. Pinned specs (spec.Tag != "") construct direct URLs without network
+// I/O; unpinned specs resolve exclusively via LatestTag and fail loudly on
+// error.
 func ResolveRelease(ctx context.Context, spec ToolSpec) (ResolvedRelease, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -230,104 +305,21 @@ func ResolveRelease(ctx context.Context, spec ToolSpec) (ResolvedRelease, error)
 		return ResolvedRelease{}, fmt.Errorf("%w: empty tarball pattern for %s", ErrReleaseUnavailable, spec.Name)
 	}
 
-	rel, apiErr := resolveViaGitHubAPI(ctx, spec)
-	if apiErr == nil {
-		return rel, nil
-	}
-
-	// Pinned tags already know their exact tag/version and do not appear in
-	// versions.json, so fall back straight to direct download URLs.
-	if spec.Tag != "" {
-		ver := spec.Version
-		if ver == "" {
-			ver = strings.TrimPrefix(spec.Tag, "v")
+	tag := spec.Tag
+	if tag == "" {
+		var err error
+		tag, err = LatestTag(ctx, spec.Repo)
+		if err != nil {
+			return ResolvedRelease{}, err
 		}
-		tarballName := PlatformVersionTarball(spec.TarballPattern, ver)
-		return directReleaseURLs(spec, spec.Tag, ver, tarballName), nil
-	}
-
-	m, manErr := manifestFetcher(ctx)
-	if manErr == nil {
-		entry, ok := m.Tools[spec.Name]
-		if !ok && spec.Repo != "" {
-			entry, ok = m.Tools[spec.Repo]
-		}
-		if ok && strings.TrimSpace(entry.Latest) != "" {
-			ver := strings.TrimPrefix(strings.TrimSpace(entry.Latest), "v")
-			tag := "v" + ver
-			tarballName := PlatformVersionTarball(spec.TarballPattern, ver)
-			return directReleaseURLs(spec, tag, ver, tarballName), nil
-		}
-	}
-
-	if spec.FallbackTag != "" {
-		ver := spec.FallbackVersion
-		if ver == "" {
-			ver = strings.TrimPrefix(spec.FallbackTag, "v")
-		}
-		tarballName := PlatformVersionTarball(spec.TarballPattern, ver)
-		return directReleaseURLs(spec, spec.FallbackTag, ver, tarballName), nil
-	}
-
-	if manErr != nil {
-		return ResolvedRelease{}, fmt.Errorf("%w: github api (%v); manifest (%v)", ErrReleaseUnavailable, apiErr, manErr)
-	}
-	return ResolvedRelease{}, fmt.Errorf("%w: github api (%v); %s missing from versions manifest", ErrReleaseUnavailable, apiErr, spec.Name)
-}
-
-func resolveViaGitHubAPI(ctx context.Context, spec ToolSpec) (ResolvedRelease, error) {
-	endpoint := fmt.Sprintf("%s/repos/%s/%s/releases/latest", apiBaseURL, githubOwner, spec.Repo)
-	if spec.Tag != "" {
-		endpoint = fmt.Sprintf("%s/repos/%s/%s/releases/tags/%s", apiBaseURL, githubOwner, spec.Repo, spec.Tag)
-	}
-
-	body, status, err := getBytesWithRetry(ctx, endpoint, apiRequestTimeout, true)
-	if err != nil {
-		return ResolvedRelease{}, err
-	}
-	if status != http.StatusOK {
-		return ResolvedRelease{}, fmt.Errorf("github api status %d", status)
-	}
-
-	var gh ghReleaseResponse
-	if err := json.Unmarshal(body, &gh); err != nil {
-		return ResolvedRelease{}, fmt.Errorf("decode github release: %w", err)
-	}
-	if strings.TrimSpace(gh.TagName) == "" {
-		return ResolvedRelease{}, errors.New("github release missing tag_name")
 	}
 
 	ver := spec.Version
 	if ver == "" {
-		ver = strings.TrimPrefix(strings.TrimSpace(gh.TagName), "v")
+		ver = strings.TrimPrefix(strings.TrimSpace(tag), "v")
 	}
 	tarballName := PlatformVersionTarball(spec.TarballPattern, ver)
-	out := directReleaseURLs(spec, gh.TagName, ver, tarballName)
-	var matchedAsset bool
-	for _, a := range gh.Assets {
-		switch a.Name {
-		case tarballName:
-			matchedAsset = true
-			if a.BrowserDownloadURL != "" {
-				out.TarballURL = a.BrowserDownloadURL
-			}
-			if a.Digest != "" {
-				out.Digest = a.Digest
-			}
-		case checksumsAssetName:
-			if a.BrowserDownloadURL != "" {
-				out.ChecksumsURL = a.BrowserDownloadURL
-			}
-		case sha256SumsAssetName:
-			if a.BrowserDownloadURL != "" {
-				out.SHA256SUMSURL = a.BrowserDownloadURL
-			}
-		}
-	}
-	if !matchedAsset {
-		return ResolvedRelease{}, fmt.Errorf("release %s missing asset %s", gh.TagName, tarballName)
-	}
-	return out, nil
+	return directReleaseURLs(spec, tag, ver, tarballName), nil
 }
 
 func directReleaseURLs(spec ToolSpec, tag, ver, tarballName string) ResolvedRelease {
@@ -478,37 +470,29 @@ func VerifyAndInstall(ctx context.Context, home string, spec ToolSpec, resolved 
 }
 
 func resolveExpectedSHA256(ctx context.Context, resolved ResolvedRelease) (string, error) {
-	if strings.TrimSpace(resolved.Digest) != "" {
-		d, err := parseHexDigest(resolved.Digest)
-		if err != nil {
-			return "", fmt.Errorf("%w: invalid asset digest for %s: %v", ErrMissingDigest, resolved.TarballName, err)
-		}
-		return d, nil
-	}
-
 	var errs []string
-	for _, url := range []string{resolved.ChecksumsURL, resolved.SHA256SUMSURL} {
-		if url == "" {
+	for _, u := range []string{resolved.ChecksumsURL, resolved.SHA256SUMSURL} {
+		if u == "" {
 			continue
 		}
-		body, status, err := getBytesWithRetry(ctx, url, apiRequestTimeout, false)
+		body, status, err := getBytesWithRetry(ctx, u, resolveRequestTimeout)
 		if err != nil {
-			errs = append(errs, fmt.Sprintf("%s: %v", path.Base(url), err))
+			errs = append(errs, fmt.Sprintf("%s: %v", path.Base(u), err))
 			continue
 		}
 		if status != http.StatusOK {
-			errs = append(errs, fmt.Sprintf("%s: status %d", path.Base(url), status))
+			errs = append(errs, fmt.Sprintf("%s: status %d", path.Base(u), status))
 			continue
 		}
 		digest, found, parseErr := lookupChecksum(string(body), resolved.TarballName)
 		if parseErr != nil {
 			return "", fmt.Errorf("%w: malformed checksum in %s for %s: %v",
-				ErrMissingDigest, path.Base(url), resolved.TarballName, parseErr)
+				ErrMissingDigest, path.Base(u), resolved.TarballName, parseErr)
 		}
 		if found {
 			return digest, nil
 		}
-		errs = append(errs, fmt.Sprintf("%s: missing entry for %s", path.Base(url), resolved.TarballName))
+		errs = append(errs, fmt.Sprintf("%s: missing entry for %s", path.Base(u), resolved.TarballName))
 	}
 
 	if len(errs) == 0 {
@@ -518,9 +502,7 @@ func resolveExpectedSHA256(ctx context.Context, resolved ResolvedRelease) (strin
 }
 
 func parseHexDigest(raw string) (string, error) {
-	s := strings.TrimSpace(raw)
-	s = strings.TrimPrefix(s, digestPrefix)
-	s = strings.ToLower(strings.TrimSpace(s))
+	s := strings.ToLower(strings.TrimSpace(raw))
 	if len(s) != sha256HexLen {
 		return "", fmt.Errorf("expected %d hex chars, got %d", sha256HexLen, len(s))
 	}
@@ -585,7 +567,7 @@ func downloadOnceAndHash(ctx context.Context, url, destPath string) (digestHex s
 	if err != nil {
 		return "", false, fmt.Errorf("build download request: %w", err)
 	}
-	req.Header.Set("User-Agent", "shll")
+	req.Header.Set("User-Agent", userAgent)
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
@@ -613,7 +595,7 @@ func downloadOnceAndHash(ctx context.Context, url, destPath string) (digestHex s
 	return hex.EncodeToString(h.Sum(nil)), false, nil
 }
 
-func getBytesWithRetry(ctx context.Context, url string, timeout time.Duration, withGitHubHeaders bool) (body []byte, status int, err error) {
+func getBytesWithRetry(ctx context.Context, url string, timeout time.Duration) (body []byte, status int, err error) {
 	var lastErr error
 	for attempt := 0; attempt <= maxRetries; attempt++ {
 		if attempt > 0 {
@@ -629,13 +611,7 @@ func getBytesWithRetry(ctx context.Context, url string, timeout time.Duration, w
 			cancel()
 			return nil, 0, reqErr
 		}
-		req.Header.Set("User-Agent", "shll")
-		if withGitHubHeaders {
-			req.Header.Set("Accept", "application/vnd.github+json")
-			if tok := githubToken(); tok != "" {
-				req.Header.Set("Authorization", "Bearer "+tok)
-			}
-		}
+		req.Header.Set("User-Agent", userAgent)
 
 		resp, doErr := httpClient.Do(req)
 		if doErr != nil {
@@ -670,11 +646,4 @@ func getBytesWithRetry(ctx context.Context, url string, timeout time.Duration, w
 
 func isRetryableStatus(code int) bool {
 	return code == http.StatusTooManyRequests || (code >= 500 && code <= 599)
-}
-
-func githubToken() string {
-	if tok := strings.TrimSpace(os.Getenv(envGitHubToken)); tok != "" {
-		return tok
-	}
-	return strings.TrimSpace(os.Getenv(envGHToken))
 }

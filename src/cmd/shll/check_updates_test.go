@@ -11,11 +11,47 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/sahil87/shll/internal/changelog"
 	"github.com/sahil87/shll/internal/proc"
 	"github.com/sahil87/shll/internal/releases"
 	"github.com/sahil87/shll/internal/versions"
 )
+
+// checkUpdatesRedirectServer starts an httptest.Server answering
+// /sahil87/<repo>/releases/latest with a 302 Location redirect to
+// /sahil87/<repo>/releases/tag/<tag> for repos present in tags (404 otherwise),
+// and guards the changelog API seam so any accidental api.github.com call fails
+// the test.
+func checkUpdatesRedirectServer(t *testing.T, tags map[string]string) {
+	t.Helper()
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for repo, tag := range tags {
+			if r.URL.Path == "/sahil87/"+repo+"/releases/latest" {
+				w.Header().Set("Location", srv.URL+"/sahil87/"+repo+"/releases/tag/"+tag)
+				w.WriteHeader(http.StatusFound)
+				return
+			}
+		}
+		http.NotFound(w, r)
+	}))
+	restoreRel := releases.SetTransportForTest(srv.URL, srv.Client(), func(context.Context, time.Duration) error { return nil })
+
+	apiGuard := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("GitHub REST API was called — --source github must use /releases/latest redirects")
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	restoreAPI := changelog.SetTransportForTest(apiGuard.URL, apiGuard.Client())
+
+	t.Cleanup(func() {
+		srv.Close()
+		restoreRel()
+		apiGuard.Close()
+		restoreAPI()
+	})
+}
 
 // checkUpdatesManifestServer starts an httptest.Server answering every request
 // with the given status/body and points the internal/versions manifest seams at
@@ -212,12 +248,14 @@ func TestCheckUpdates_JSONContractReleased(t *testing.T) {
 }
 
 func TestCheckUpdates_GithubJSONOmitsNotifyNotable(t *testing.T) {
-	// GitHub backend: latest tags come from the (test) GitHub API via the
-	// internal/changelog seam. No notify policy exists, so rows omit the notify
-	// and notable keys entirely — honest omission, not invented defaults.
-	changelogServer(t, map[string]string{
-		"shll": relJSON([3]string{"v0.1.6", "s6", "b"}),
-		"wt":   relJSON([3]string{"v0.1.3", "w3", "b"}),
+	// GitHub backend: latest tags come from GitHub /releases/latest redirects
+	// via internal/releases (zero api.github.com calls). No notify policy
+	// exists, so rows omit the notify and notable keys entirely — honest
+	// omission, not invented defaults.
+	t.Setenv(releases.EnvShllHome, t.TempDir())
+	checkUpdatesRedirectServer(t, map[string]string{
+		"shll": "v0.1.6",
+		"wt":   "v0.1.3",
 	})
 	checkUpdatesManifestGuard(t) // the github backend must never fetch the manifest
 	installFakeRunner(t, checkUpdatesBrewFake(happyBrew()))
@@ -248,12 +286,13 @@ func TestCheckUpdates_GithubJSONOmitsNotifyNotable(t *testing.T) {
 }
 
 func TestCheckUpdates_GithubPerToolFailureDegrades(t *testing.T) {
-	// One repo's fetch fails (404) while another succeeds: the failed tool
+	// One repo's redirect fails (404) while another succeeds: the failed tool
 	// degrades per-tool — `unavailable` in the human table, omitted from the
 	// JSON — and the run still exits 0 (Constitution V, the changelog
 	// degradation precedent).
-	changelogServer(t, map[string]string{
-		"tu": relJSON([3]string{"v0.6.4", "t4", "b"}),
+	t.Setenv(releases.EnvShllHome, t.TempDir())
+	checkUpdatesRedirectServer(t, map[string]string{
+		"tu": "v0.6.4",
 	})
 	installFakeRunner(t, checkUpdatesBrewFake(map[string]string{
 		formulaPrefix + "wt": "wt 0.1.3\n",
@@ -469,6 +508,7 @@ func TestManifestEntry_LegacyKeyFallback(t *testing.T) {
 }
 
 func TestCheckUpdates_JSONResolvesHexokitFromLegacyManifestKey(t *testing.T) {
+	t.Setenv(releases.EnvShllHome, t.TempDir())
 	// The shll.ai manifest also carries the legacy `run-kit` key: the JSON row is named
 	// hexokit (the roster name) but carries the run-kit row's latest/notify.
 	checkUpdatesManifestServer(t, http.StatusOK, `{
