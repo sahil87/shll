@@ -24,16 +24,17 @@ const (
 	rkDaemonServerName          = "rk-daemon"
 	cycleTmuxDefaultDelay       = 1 * time.Second
 	cycleTmuxOpTimeout          = 15 * time.Second
+	cycleTmuxRestoreTimeout     = 45 * time.Second
 	cycleTmuxSocketWaitTimeout  = 5 * time.Second
 	cycleTmuxSocketPollInterval = 100 * time.Millisecond
 	snapshotTimeout             = 5 * time.Second
 
-	majorRefusalHexokitFmt = "shll update: HexoKit v%s is a major release requiring tmux >= 3.8 and will cycle all running tmux sessions on this computer. Run 'shll update --allow-major' (or confirm the major-update prompt in HexoKit) only when you are ready to cycle all sessions."
-	majorRefusalTmuxFmt    = "shll update: installing managed tmux >= 3.8 will cycle running < 3.8 tmux sessions (%s) on this computer. Run 'shll update --allow-major' only when you are ready to cycle all sessions."
+	majorRefusalHexokitFmt = "shll update: HexoKit v%s is a major release requiring tmux >= 3.8 and will cycle all running tmux sessions on this computer. Run 'shll update --allow-major' when ready (live sessions are snapshotted and restored automatically; expect a brief disconnect)."
+	majorRefusalTmuxFmt    = "shll update: installing managed tmux >= 3.8 will cycle running < 3.8 tmux sessions (%s) on this computer. Run 'shll update --allow-major' when ready (live sessions are snapshotted and restored automatically; expect a brief disconnect)."
 	majorDryRunNote        = "Note: --allow-major is required to apply this update (will cycle all running tmux sessions on this computer)."
 	preCycleSnapshotNote   = "note: saved pre-cycle HexoKit mux snapshot"
 	preCycleSnapshotWarn   = "shll update: pre-cycle mux snapshot failed (continuing): %s"
-	detachedCycleNoteFmt   = "note: cycling < 3.8 tmux servers (%s) in background..."
+	detachedCycleNoteFmt   = "note: cycling & restoring < 3.8 tmux servers (%s) in background..."
 )
 
 var (
@@ -329,9 +330,26 @@ func runCycleTmux(ctx context.Context, opts cycleTmuxOpts) error {
 				postCancel()
 			}
 		}
+
+		restoreCycledServers(ctx, pathEnv, opts.hexokit, nonDaemon)
 	}
 
 	return nil
+}
+
+// restoreCycledServers best-effort restores each cycled non-daemon tmux server
+// using pathEnv so new servers start on managed tmux >= 3.8. Per-server errors
+// are non-fatal so remaining servers still restore and pre-cycle snapshots
+// remain in HexoKit's Recovery UI as fallback.
+func restoreCycledServers(ctx context.Context, pathEnv []string, hexokitBin string, servers []string) {
+	for _, s := range servers {
+		if ctx.Err() != nil {
+			return
+		}
+		restoreCtx, cancel := context.WithTimeout(ctx, cycleTmuxRestoreTimeout)
+		_, _, _, _ = proc.RunCapturedEnv(restoreCtx, pathEnv, hexokitBin, "mux", "snapshot", "restore", s, "--resume")
+		cancel()
+	}
 }
 
 // waitForSocketsExit polls sockDir until every named tmux socket file is

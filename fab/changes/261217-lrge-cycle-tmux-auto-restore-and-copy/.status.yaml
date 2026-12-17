@@ -1,0 +1,58 @@
+id: lrge
+name: 261217-lrge-cycle-tmux-auto-restore-and-copy
+created: 2026-12-17T13:23:07Z
+created_by: sahil-noon
+change_type: feat
+issues: []
+progress:
+    intake: done
+    apply: done
+    review: done
+    hydrate: done
+    ship: done
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 3
+    acceptance_count: 15
+    acceptance_completed: 15
+confidence:
+    certain: 3
+    confident: 2
+    tentative: 0
+    unresolved: 0
+    score: 4.9
+    fuzzy: true
+    dimensions:
+        signal: 82.0
+        reversibility: 92.0
+        competence: 89.0
+        disambiguation: 85.0
+stage_metrics:
+    intake: {started_at: "2026-12-17T13:23:07Z", driver: fab-new, iterations: 1, completed_at: "2026-12-17T13:29:18Z", first_started_at: "2026-12-17T13:23:07Z", active_s: 88}
+    apply: {started_at: "2026-12-17T13:29:18Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-17T13:31:47Z", first_started_at: "2026-12-17T13:29:18Z", active_s: 149}
+    review: {started_at: "2026-12-17T13:31:47Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-17T13:35:55Z", first_started_at: "2026-12-17T13:31:47Z", active_s: 248}
+    hydrate: {started_at: "2026-12-17T13:35:55Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-17T13:36:46Z", first_started_at: "2026-12-17T13:35:55Z", active_s: 51}
+    ship: {started_at: "2026-12-17T13:36:46Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-17T13:38:10Z", first_started_at: "2026-12-17T13:36:46Z", active_s: 84}
+prs:
+    - https://github.com/sahil87/shll/pull/149
+base_branch: main
+change_type_source: explicit
+true_impact:
+    added: 477
+    deleted: 11
+    net: 466
+    excluding:
+        added: 146
+        deleted: 8
+        net: 138
+    tests:
+        added: 125
+        deleted: 5
+        net: 120
+    computed_at: "2026-12-17T13:38:10Z"
+    computed_at_stage: ship
+summary: Auto-restore cycled non-daemon servers in shll _cycle-tmux and tighten --allow-major refusal/progress copy
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2026-12-17T13:38:10Z
