@@ -129,37 +129,41 @@ In non-`--setup` runs, `runUpdateWithOptions` SHALL invoke `refreshPlacedAgentSk
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `src/internal/proc` exports `ErrExecUnsupported` and `ExecSelf` with `//go:build unix` (`syscall.Exec`) and `//go:build !unix` (`ErrExecUnsupported`), and `src/cmd/shll/` has zero direct `syscall` or `os/exec` imports
-- [ ] A-002 R2: When `shll (self)` is in `swaps`, `SHLL_REEXEC != "1"`, and `!dryRun`, `shll update` swaps only `shll (self)`, prints the handoff line, and invokes `reexecSelfFn` with `<home>/bin/shll`, original argv, and deduplicated `SHLL_REEXEC=1`
-- [ ] A-003 R3: Self-swap + re-exec executes before the `--allow-major` refusal guard, never re-execs when `SHLL_REEXEC=1` is already set, and carries `reexeced` into pass-2 agent-refresh and shell-wiring checks
-- [ ] A-004 R4: Non-`--setup` `refreshPlacedAgentSkills` and `--dry-run` preview run only when `{shll, hexokit, gig, fab-kit}` swapped (or `reexeced` or `migratedFromBrew`), while `--setup` runs unconditionally
+- [x] A-001 R1: `src/internal/proc` exports `ErrExecUnsupported` and `ExecSelf` with `//go:build unix` (`syscall.Exec`) and `//go:build !unix` (`ErrExecUnsupported`), and `src/cmd/shll/` has zero direct `syscall` or `os/exec` imports
+- [x] A-002 R2: When `shll (self)` is in `swaps`, `SHLL_REEXEC != "1"`, and `!dryRun`, `shll update` swaps only `shll (self)`, prints the handoff line, and invokes `reexecSelfFn` with `<home>/bin/shll`, original argv, and deduplicated `SHLL_REEXEC=1`
+- [x] A-003 R3: Self-swap + re-exec executes before the `--allow-major` refusal guard, never re-execs when `SHLL_REEXEC=1` is already set, and carries `reexeced` into pass-2 agent-refresh and shell-wiring checks
+- [x] A-004 R4: Non-`--setup` `refreshPlacedAgentSkills` and `--dry-run` preview run only when `{shll, hexokit, gig, fab-kit}` swapped (or `reexeced` or `migratedFromBrew`), while `--setup` runs unconditionally
 
 ### Behavioral Correctness
 
-- [ ] A-005 R2: Remaining tools (`wt`, `tmux`, etc.) are NOT downloaded or swapped by the old process prior to `reexecSelfFn` handoff
-- [ ] A-006 R4: Non-agent updates (`tmux`-only, `wt`/`tu`/`hop`-only) and no-op updates (`total == 0`, `!reexeced`) skip `refreshPlacedAgentSkills` even when skills were previously placed
+- [x] A-005 R2: Remaining tools (`wt`, `tmux`, etc.) are NOT downloaded or swapped by the old process prior to `reexecSelfFn` handoff
+- [x] A-006 R4: Non-agent updates (`tmux`-only, `wt`/`tu`/`hop`-only) and no-op updates (`total == 0`, `!reexeced`) skip `refreshPlacedAgentSkills` even when skills were previously placed
 
 ### Scenario Coverage
 
-- [ ] A-007 R2: Unit tests verify `reexecSelfFn` receives `<home>/bin/shll`, original args (including `--allow-major` and scoped tool names), and `SHLL_REEXEC=1` with prior `SHLL_REEXEC=0` deduplicated
-- [ ] A-008 R3: Unit tests verify pre-`--allow-major` self-reexec handoff, `SHLL_REEXEC=1` no-reexec completion, and pass-2 `total == 0` skill refresh after self-update
-- [ ] A-009 R4: Unit tests verify `refreshPlacedAgentSkills` skip on `tmux`-only / `wt`-only / no-op, run on `hexokit`/`gig`/`fab-kit`/`reexeced`/`migratedFromBrew`/`--setup`, and matching `--dry-run` preview
+- [x] A-007 R2: Unit tests verify `reexecSelfFn` receives `<home>/bin/shll`, original args (including `--allow-major` and scoped tool names), and `SHLL_REEXEC=1` with prior `SHLL_REEXEC=0` deduplicated
+- [x] A-008 R3: Unit tests verify pre-`--allow-major` self-reexec handoff, `SHLL_REEXEC=1` no-reexec completion, and pass-2 `total == 0` skill refresh after self-update
+- [x] A-009 R4: Unit tests verify `refreshPlacedAgentSkills` skip on `tmux`-only / `wt`-only / no-op, run on `hexokit`/`gig`/`fab-kit`/`reexeced`/`migratedFromBrew`/`--setup`, and matching `--dry-run` preview
 
 ### Edge Cases & Error Handling
 
-- [ ] A-010 R2: `proc.ErrExecUnsupported` prints `Action required: shll updated itself — re-run 'shll update' to complete the remaining updates.` and returns `nil`; unexpected exec error logs stderr + prints fallback notice and returns `errSilent`
-- [ ] A-011 R2: Failed `shll (self)` download/verification returns `errSilent` without calling `reexecSelfFn`; `--dry-run` neither swaps `shll` nor calls `reexecSelfFn`; `beforeVer == ""` prints `Installed shll <after> — ...` without double spaces
+- [x] A-010 R2: `proc.ErrExecUnsupported` prints `Action required: shll updated itself — re-run 'shll update' to complete the remaining updates.` and returns `nil`; unexpected exec error logs stderr + prints fallback notice and returns `errSilent`
+- [x] A-011 R2: Failed `shll (self)` download/verification returns `errSilent` without calling `reexecSelfFn`; `--dry-run` neither swaps `shll` nor calls `reexecSelfFn`; `beforeVer == ""` prints `Installed shll <after> — ...` without double spaces
 
 ### Code Quality
 
-- [ ] A-012 Pattern consistency: New code follows existing `shll` naming, named constants (no magic strings), focused helpers, and package-level test seam patterns
-- [ ] A-013 No unnecessary duplication: Existing `releases.InstallAll`, `releases.BinDir`, and `internal/proc` patterns are reused cleanly
-- [ ] A-014 Cross-platform & disjointness: `go test -race ./...` passes, all 4 `darwin`/`linux` × `amd64`/`arm64` targets build cleanly, and no S2/S3 files (`check_updates.go`, `shell_setup.go`, `shell_init.go`, `cycle_tmux.go`) are modified
+- [x] A-012 Pattern consistency: New code follows existing `shll` naming, named constants (no magic strings), focused helpers, and package-level test seam patterns
+- [x] A-013 No unnecessary duplication: Existing `releases.InstallAll`, `releases.BinDir`, and `internal/proc` patterns are reused cleanly
+- [x] A-014 Cross-platform & disjointness: `go test -race ./...` passes, all 4 `darwin`/`linux` × `amd64`/`arm64` targets build cleanly, and no S2/S3 files (`check_updates.go`, `shell_setup.go`, `shell_init.go`, `cycle_tmux.go`) are modified
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
+
+## Deletion Candidates
+
+- None — this change adds new functionality without making existing code redundant
 
 ## Assumptions
 
