@@ -16,6 +16,9 @@ on:
       - site/**
       - .github/workflows/pages.yml
   workflow_dispatch:
+  workflow_run:
+    workflows: ["Release"]
+    types: [completed]
   schedule:
     - cron: '13 */12 * * *'
 
@@ -30,6 +33,7 @@ concurrency:
 
 jobs:
   build:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4

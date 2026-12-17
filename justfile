@@ -28,3 +28,7 @@ demo *args:
 # Bump tag from `git describe` and push — CI builds the release. (patch|minor|major, default: patch)
 release bump="patch":
     ./scripts/release.sh {{bump}}
+
+# Rebuild https://shll.ai/versions.json immediately via GitHub Pages (--no-wait to fire and forget).
+refresh-versions *args:
+    ./scripts/refresh-versions.sh {{args}}
