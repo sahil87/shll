@@ -8,6 +8,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/sahil87/shll/internal/changelog"
 	"github.com/sahil87/shll/internal/proc"
@@ -15,6 +16,11 @@ import (
 
 // brewBinary is the Homebrew CLI name. Named constant so callers do not open-code it.
 const brewBinary = "brew"
+
+// brewQuietEnv suppresses Homebrew's automatic update check on read-only probes
+// and legacy cleanup calls. Intentionally omits HOMEBREW_NO_INSTALL_FROM_API=1
+// because modern Homebrew reacts to that variable by git-cloning homebrew/core (~1.5GB).
+var brewQuietEnv = []string{"HOMEBREW_NO_AUTO_UPDATE=1"}
 
 // runStreamedChild runs one write-phase child via the null-stdin streamed-tail
 // transport: output tees live to the run's writers, and a still-waiting
@@ -32,15 +38,55 @@ func runStreamedChildEnv(ctx context.Context, stdout, stderr io.Writer, env []st
 // migration cleanup and uninstall.
 const shllFormula = formulaPrefix + "shll"
 
-// hasBrew reports whether the brew binary is on PATH.
-func hasBrew(ctx context.Context) bool {
-	_, err := proc.Run(ctx, brewBinary, "--version")
-	return !errors.Is(err, proc.ErrNotFound)
+// checkLegacyBrewTap runs a single quiet `brew tap` check (stderr captured,
+// HOMEBREW_NO_AUTO_UPDATE=1) to report whether the legacy sahil87/tap is
+// tapped. Returns (false, nil) when brew is absent on PATH or sahil87/tap is
+// not tapped, (true, nil) when sahil87/tap is tapped, and (false, err) on a
+// non-zero exit or non-ErrNotFound transport error.
+func checkLegacyBrewTap(ctx context.Context) (bool, error) {
+	args := []string{"tap"}
+	out, diagnostic, code, runErr := proc.RunCapturedEnv(ctx, brewQuietEnv, brewBinary, args...)
+	if errors.Is(runErr, proc.ErrNotFound) {
+		return false, nil
+	}
+	if runErr != nil {
+		return false, fmt.Errorf(brewInventoryCommandErrorFmt, brewBinary+" "+argvString(args...), runErr)
+	}
+	if code != 0 {
+		return false, inventoryExitError(args, code, diagnostic)
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.TrimSpace(line) == tapName {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// hasLegacyBrewTap reports whether Homebrew is present and sahil87/tap is
+// tapped, degrading to false on any error.
+func hasLegacyBrewTap(ctx context.Context) bool {
+	tapped, err := checkLegacyBrewTap(ctx)
+	return err == nil && tapped
+}
+
+// newLegacyBrewTapChecker returns a per-invocation, concurrency-safe predicate
+// that invokes `brew tap` at most once (lazily, on first call). Scoped to one
+// command invocation so no state persists between invocations (Constitution II).
+func newLegacyBrewTapChecker(ctx context.Context) func() bool {
+	var once sync.Once
+	var tapped bool
+	return func() bool {
+		once.Do(func() {
+			tapped = hasLegacyBrewTap(ctx)
+		})
+		return tapped
+	}
 }
 
 // brewTrustAvailable reports whether this Homebrew supports `brew trust`.
 func brewTrustAvailable(ctx context.Context) bool {
-	out, _, code, err := proc.RunCaptured(ctx, brewBinary, "trust", "--help")
+	out, _, code, err := proc.RunCapturedEnv(ctx, brewQuietEnv, brewBinary, "trust", "--help")
 	if err != nil || code != 0 {
 		return false
 	}
@@ -63,7 +109,7 @@ func (state brewTrustState) trusts(formula string) bool {
 
 // brewTrustList reads Homebrew's current tap and formula trust records.
 func brewTrustList(ctx context.Context) (brewTrustState, bool) {
-	out, _, code, err := proc.RunCaptured(ctx, brewBinary, "trust", "--json=v1")
+	out, _, code, err := proc.RunCapturedEnv(ctx, brewQuietEnv, brewBinary, "trust", "--json=v1")
 	if err != nil || code != 0 {
 		return brewTrustState{}, false
 	}
@@ -81,9 +127,17 @@ const (
 )
 
 // installedTapFormulae maps each installed formula among formulas to its newest
-// keg version via `brew list --formula --versions`.
+// keg version via `brew list --formula --versions`, gated on checkLegacyBrewTap
+// so non-tap hosts execute zero per-formula probes.
 func installedTapFormulae(ctx context.Context, formulas []string) (map[string]string, error) {
+	tapped, err := checkLegacyBrewTap(ctx)
+	if err != nil {
+		return nil, err
+	}
 	versions := make(map[string]string)
+	if !tapped {
+		return versions, nil
+	}
 	for _, formula := range formulas {
 		installed, version, err := probeSuiteFormula(ctx, formula)
 		if err != nil {
@@ -109,7 +163,7 @@ func suiteFormulae() []string {
 
 func probeSuiteFormula(ctx context.Context, formula string) (installed bool, version string, err error) {
 	args := []string{"list", "--formula", "--versions", formula}
-	out, diagnostic, code, runErr := proc.RunCaptured(ctx, brewBinary, args...)
+	out, diagnostic, code, runErr := proc.RunCapturedEnv(ctx, brewQuietEnv, brewBinary, args...)
 	switch {
 	case runErr != nil:
 		return false, "", fmt.Errorf(brewInventoryCommandErrorFmt, brewBinary+" "+argvString(args...), runErr)
@@ -130,10 +184,11 @@ func inventoryExitError(args []string, code int, diagnostic []byte) error {
 }
 
 // probeInstalledVersion returns whether formula is installed in Homebrew and its
-// newest keg version.
+// newest keg version. Uses TransportCaptureAll with brewQuietEnv so brew stderr
+// never leaks to the user terminal.
 func probeInstalledVersion(ctx context.Context, formula string) (installed bool, version string) {
-	out, err := proc.Run(ctx, brewBinary, "list", "--formula", "--versions", formula)
-	if err != nil {
+	out, _, code, runErr := proc.RunCapturedEnv(ctx, brewQuietEnv, brewBinary, "list", "--formula", "--versions", formula)
+	if runErr != nil || code != 0 {
 		return false, ""
 	}
 	return true, parseBrewVersion(string(out))

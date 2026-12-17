@@ -57,8 +57,8 @@ func checkUpdatesBrewFake(installed map[string]string) *fakeRunner {
 		if req.Name != brewBinary {
 			return proc.Result{Err: proc.ErrNotFound}
 		}
-		if len(req.Args) == 1 && req.Args[0] == "--version" {
-			return proc.Result{Stdout: []byte("Homebrew 6.0.4\n")}
+		if len(req.Args) == 1 && req.Args[0] == "tap" {
+			return proc.Result{Stdout: []byte(tapName + "\n")}
 		}
 		if len(req.Args) == 4 && req.Args[0] == "list" && req.Args[1] == "--formula" && req.Args[2] == "--versions" {
 			if line, ok := installed[req.Args[3]]; ok {
@@ -502,4 +502,39 @@ func TestCheckUpdates_JSONResolvesHexokitFromLegacyManifestKey(t *testing.T) {
 	if row.Name != "hexokit" || row.Formula != "hexokit" || row.Latest != "3.20.22" || !row.UpdateAvailable {
 		t.Errorf("hexokit row = %+v, want name/formula hexokit, latest 3.20.22, update available", row)
 	}
+}
+
+func TestCheckUpdates_BrewWithoutTapRunsSingleTapProbe(t *testing.T) {
+	t.Setenv(releases.EnvShllHome, t.TempDir())
+	checkUpdatesManifestServer(t, http.StatusOK, happyManifest)
+
+	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+		if req.Name == brewBinary {
+			if len(req.Args) == 1 && req.Args[0] == "tap" {
+				return proc.Result{Stdout: []byte("homebrew/cask\n")}
+			}
+			t.Errorf("unexpected brew call when sahil87/tap is absent: brew %v", req.Args)
+			return proc.Result{ExitCode: 1}
+		}
+		return proc.Result{Err: proc.ErrNotFound}
+	}}
+	installFakeRunner(t, f)
+
+	var stdout, stderr bytes.Buffer
+	if err := runCheckUpdates(context.Background(), &stdout, &stderr, sourceReleased, false); err != nil {
+		t.Fatalf("runCheckUpdates err = %v, stderr: %q", err, stderr.String())
+	}
+	if stderr.Len() != 0 {
+		t.Errorf("stderr = %q, want empty", stderr.String())
+	}
+	var brewCalls []proc.Request
+	for _, c := range f.recordedCalls() {
+		if c.Name == brewBinary {
+			brewCalls = append(brewCalls, c)
+		}
+	}
+	if len(brewCalls) != 1 || len(brewCalls[0].Args) != 1 || brewCalls[0].Args[0] != "tap" {
+		t.Fatalf("brew calls = %+v, want exactly 1 brew tap call across all concurrent targets", brewCalls)
+	}
+	assertBrewQuietEnv(t, brewCalls[0])
 }

@@ -186,6 +186,9 @@ func TestChangelog_NoRangeInstalledToLatest(t *testing.T) {
 	})
 	// tu installed at 0.6.2 (brew list returns `<formula> 0.6.2`); latest is 0.6.4.
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+		if req.Name == brewBinary && len(req.Args) == 1 && req.Args[0] == "tap" {
+			return proc.Result{Stdout: []byte(tapName + "\n")}
+		}
 		if req.Name == brewBinary && len(req.Args) >= 4 && req.Args[0] == "list" && req.Args[3] == formulaPrefix+"tu" {
 			return proc.Result{Stdout: []byte("tu 0.6.2\n")}
 		}
@@ -227,6 +230,9 @@ func TestChangelog_NoRangeSingleFetchPerRepo(t *testing.T) {
 
 	// tu installed at 0.6.2; latest 0.6.4.
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+		if req.Name == brewBinary && len(req.Args) == 1 && req.Args[0] == "tap" {
+			return proc.Result{Stdout: []byte(tapName + "\n")}
+		}
 		if req.Name == brewBinary && len(req.Args) >= 4 && req.Args[0] == "list" && req.Args[3] == formulaPrefix+"tu" {
 			return proc.Result{Stdout: []byte("tu 0.6.2\n")}
 		}
@@ -278,6 +284,9 @@ func TestChangelog_UpToDateNotice(t *testing.T) {
 	})
 	// tu installed at 0.6.4 — already at latest → up-to-date notice + releases URL.
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+		if req.Name == brewBinary && len(req.Args) == 1 && req.Args[0] == "tap" {
+			return proc.Result{Stdout: []byte(tapName + "\n")}
+		}
 		if req.Name == brewBinary && len(req.Args) >= 4 && req.Args[0] == "list" && req.Args[3] == formulaPrefix+"tu" {
 			return proc.Result{Stdout: []byte("tu 0.6.4\n")}
 		}
@@ -307,8 +316,8 @@ func TestChangelog_BareSweepIncludesShllSelf(t *testing.T) {
 		"shll": relJSON([3]string{"v0.0.5", "shll5", "b"}, [3]string{"v0.0.4", "old", "b"}),
 	})
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
-		if req.Name == brewBinary && len(req.Args) > 0 && req.Args[0] == "--version" {
-			return proc.Result{Stdout: []byte("Homebrew 4.0\n")}
+		if req.Name == brewBinary && len(req.Args) == 1 && req.Args[0] == "tap" {
+			return proc.Result{Stdout: []byte(tapName + "\n")}
 		}
 		if req.Name == brewBinary && len(req.Args) >= 4 && req.Args[0] == "list" && req.Args[3] == shllFormula {
 			return proc.Result{Stdout: []byte("shll 0.0.4\n")}
@@ -334,8 +343,8 @@ func TestChangelog_BareSweepZeroInstalledPrintsMessage(t *testing.T) {
 	// Bare `shll changelog` with nothing installed (incl. shll) prints the same
 	// nothing-to-do line as `shll update`, not silent empty output.
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
-		if req.Name == brewBinary && len(req.Args) > 0 && req.Args[0] == "--version" {
-			return proc.Result{Stdout: []byte("Homebrew 4.0\n")}
+		if req.Name == brewBinary && len(req.Args) == 1 && req.Args[0] == "tap" {
+			return proc.Result{Stdout: []byte(tapName + "\n")}
 		}
 		return proc.Result{Err: errors.New("not installed")}
 	}}
@@ -348,6 +357,43 @@ func TestChangelog_BareSweepZeroInstalledPrintsMessage(t *testing.T) {
 	if got := stdout.String(); got != noToolsInstalledMsg+"\n" {
 		t.Fatalf("stdout = %q, want %q", got, noToolsInstalledMsg+"\n")
 	}
+}
+
+func TestChangelog_BrewWithoutTapRunsSingleTapProbe(t *testing.T) {
+	t.Setenv(releases.EnvShllHome, t.TempDir())
+
+	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+		if req.Name == brewBinary {
+			if len(req.Args) == 1 && req.Args[0] == "tap" {
+				return proc.Result{Stdout: []byte("homebrew/cask\n")}
+			}
+			t.Errorf("unexpected brew call when sahil87/tap is absent: brew %v", req.Args)
+			return proc.Result{ExitCode: 1}
+		}
+		return proc.Result{Err: proc.ErrNotFound}
+	}}
+	installFakeRunner(t, f)
+
+	var stdout, stderr bytes.Buffer
+	if err := runChangelog(context.Background(), &stdout, &stderr, nil); err != nil {
+		t.Fatalf("runChangelog err = %v, stderr: %q", err, stderr.String())
+	}
+	if got := stdout.String(); got != noToolsInstalledMsg+"\n" {
+		t.Fatalf("stdout = %q, want %q", got, noToolsInstalledMsg+"\n")
+	}
+	if stderr.Len() != 0 {
+		t.Errorf("stderr = %q, want empty", stderr.String())
+	}
+	var brewCalls []proc.Request
+	for _, c := range f.recordedCalls() {
+		if c.Name == brewBinary {
+			brewCalls = append(brewCalls, c)
+		}
+	}
+	if len(brewCalls) != 1 || len(brewCalls[0].Args) != 1 || brewCalls[0].Args[0] != "tap" {
+		t.Fatalf("brew calls = %+v, want exactly 1 brew tap call across bare sweep", brewCalls)
+	}
+	assertBrewQuietEnv(t, brewCalls[0])
 }
 
 func TestChangelog_NoRangeDirectInstallWithoutBrew(t *testing.T) {

@@ -1,0 +1,57 @@
+id: 371o
+name: 261217-371o-quiet-brew-probe-no-tap
+created: 2026-12-17T07:44:23Z
+created_by: sahil-noon
+change_type: fix
+issues: []
+progress:
+    intake: done
+    apply: done
+    review: done
+    hydrate: done
+    ship: done
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 4
+    acceptance_count: 12
+    acceptance_completed: 12
+confidence:
+    certain: 5
+    confident: 0
+    tentative: 0
+    unresolved: 0
+    score: 5.0
+    fuzzy: true
+    dimensions:
+        signal: 87.0
+        reversibility: 90.0
+        competence: 93.0
+        disambiguation: 90.0
+stage_metrics:
+    intake: {started_at: "2026-12-17T07:44:23Z", driver: fab-new, iterations: 1, completed_at: "2026-12-17T07:48:15Z", first_started_at: "2026-12-17T07:44:23Z", active_s: 208}
+    apply: {started_at: "2026-12-17T07:48:15Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-17T07:54:09Z", first_started_at: "2026-12-17T07:48:15Z", active_s: 354}
+    review: {started_at: "2026-12-17T07:54:09Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-17T07:58:52Z", first_started_at: "2026-12-17T07:54:09Z", active_s: 283}
+    hydrate: {started_at: "2026-12-17T07:58:52Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-17T08:00:12Z", first_started_at: "2026-12-17T07:58:52Z", active_s: 80}
+    ship: {started_at: "2026-12-17T08:00:12Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-17T08:01:32Z", first_started_at: "2026-12-17T08:00:12Z", active_s: 80}
+prs:
+    - https://github.com/sahil87/shll/pull/146
+base_branch: main
+true_impact:
+    added: 893
+    deleted: 71
+    net: 822
+    excluding:
+        added: 541
+        deleted: 61
+        net: 480
+    tests:
+        added: 434
+        deleted: 14
+        net: 420
+    computed_at: "2026-12-17T08:01:32Z"
+    computed_at_stage: ship
+summary: Gate legacy Homebrew formula probes on quiet brew tap check for sahil87/tap with HOMEBREW_NO_AUTO_UPDATE=1
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2026-12-17T08:01:32Z
