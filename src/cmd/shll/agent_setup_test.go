@@ -1052,7 +1052,7 @@ func TestHexokitSupportsAgentTeardown_ProbeIsBounded(t *testing.T) {
 		_, deadline = ctx.Deadline()
 		return f.Runner(ctx, req)
 	}
-	hexokitSupportsAgentTeardown(context.Background())
+	hexokitSupportsAgentTeardown(context.Background(), nil)
 	if !deadline {
 		t.Error("the `hexokit agent --help` probe must run under a deadline")
 	}
@@ -1064,5 +1064,323 @@ func TestAgentRefreshPurpose_SharedByHeaderAndPreview(t *testing.T) {
 	}
 	if !strings.Contains(updatePreviewSkillRefreshFmt, agentRefreshPurpose) {
 		t.Errorf("preview format %q must carry agentRefreshPurpose %q", updatePreviewSkillRefreshFmt, agentRefreshPurpose)
+	}
+}
+
+// --- Fallback PATH augmentation under minimal daemon PATH --------------------
+
+// setAgentFallbackSystemBinDirs swaps agentFallbackSystemBinDirs for the
+// duration of t so tests never depend on host Homebrew directory state.
+func setAgentFallbackSystemBinDirs(t *testing.T, dirs []string) {
+	t.Helper()
+	prev := agentFallbackSystemBinDirs
+	t.Cleanup(func() { agentFallbackSystemBinDirs = prev })
+	agentFallbackSystemBinDirs = dirs
+}
+
+func envPathValue(envSlice []string) (string, bool) {
+	for _, kv := range envSlice {
+		if v, ok := strings.CutPrefix(kv, "PATH="); ok {
+			return v, true
+		}
+	}
+	return "", false
+}
+
+func TestAgentFallbackSystemBinDirs_Defaults(t *testing.T) {
+	want := []string{
+		"/opt/homebrew/bin",
+		"/usr/local/bin",
+		"/home/linuxbrew/.linuxbrew/bin",
+	}
+	if strings.Join(agentFallbackSystemBinDirs, "|") != strings.Join(want, "|") {
+		t.Fatalf("agentFallbackSystemBinDirs = %v, want %v", agentFallbackSystemBinDirs, want)
+	}
+}
+
+func TestBuildAgentSetupPath_MinimalPathAppendsExistingFallbacks(t *testing.T) {
+	home := t.TempDir()
+	localBin := filepath.Join(home, ".local", "bin")
+	if err := os.MkdirAll(localBin, 0o755); err != nil {
+		t.Fatalf("mkdir localBin: %v", err)
+	}
+	brewDir := filepath.Join(t.TempDir(), "opt-homebrew-bin")
+	usrLocalDir := filepath.Join(t.TempDir(), "usr-local-bin")
+	missingLinuxbrew := filepath.Join(t.TempDir(), "missing-linuxbrew-bin")
+	for _, d := range []string{brewDir, usrLocalDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", d, err)
+		}
+	}
+	setAgentFallbackSystemBinDirs(t, []string{brewDir, usrLocalDir, missingLinuxbrew})
+
+	env := envFunc(map[string]string{
+		"HOME": home,
+		"PATH": "/usr/bin:/bin",
+	})
+	got := filepath.SplitList(buildAgentSetupPath(env))
+	want := []string{"/usr/bin", "/bin", localBin, brewDir, usrLocalDir}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("buildAgentSetupPath = %v, want %v", got, want)
+	}
+}
+
+func TestBuildAgentSetupPath_PreservesOrderAndDeduplicates(t *testing.T) {
+	home := t.TempDir()
+	localBin := filepath.Join(home, ".local", "bin")
+	brewDir := filepath.Join(t.TempDir(), "opt-homebrew-bin")
+	usrLocalDir := filepath.Join(t.TempDir(), "usr-local-bin")
+	linuxbrewDir := filepath.Join(t.TempDir(), "linuxbrew-bin")
+	for _, d := range []string{localBin, brewDir, usrLocalDir, linuxbrewDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", d, err)
+		}
+	}
+	setAgentFallbackSystemBinDirs(t, []string{brewDir, usrLocalDir, linuxbrewDir})
+
+	// User PATH already has brewDir and usrLocalDir (with trailing slash) in
+	// custom order; neither may be moved or duplicated.
+	existing := []string{"/custom/first", usrLocalDir + "/", brewDir, "/usr/bin"}
+	env := envFunc(map[string]string{
+		"HOME": home,
+		"PATH": strings.Join(existing, string(os.PathListSeparator)),
+	})
+	got := filepath.SplitList(buildAgentSetupPath(env))
+	want := append(append([]string(nil), existing...), localBin, linuxbrewDir)
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("buildAgentSetupPath = %v, want %v", got, want)
+	}
+}
+
+func TestBuildAgentSetupPath_ToolkitDirsOrdering(t *testing.T) {
+	home := t.TempDir()
+	rkShims := filepath.Join(home, ".local", "share", "rk", "shims")
+	shllBin := filepath.Join(home, ".local", "share", "shll", "bin")
+	localBin := filepath.Join(home, ".local", "bin")
+	for _, d := range []string{rkShims, shllBin, localBin} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", d, err)
+		}
+	}
+	setAgentFallbackSystemBinDirs(t, nil)
+
+	cases := []struct {
+		name    string
+		inPath  []string
+		wantOut []string
+	}{
+		{
+			name:    "neither in PATH prepends rk/shims then shll/bin",
+			inPath:  []string{"/usr/bin", "/bin"},
+			wantOut: []string{rkShims, shllBin, "/usr/bin", "/bin", localBin},
+		},
+		{
+			name:    "rk/shims in PATH inserts shll/bin right after rk/shims without reordering",
+			inPath:  []string{"/custom/a", rkShims, "/usr/bin"},
+			wantOut: []string{"/custom/a", rkShims, shllBin, "/usr/bin", localBin},
+		},
+		{
+			name:    "shll/bin in PATH inserts rk/shims right before shll/bin without reordering",
+			inPath:  []string{"/custom/a", shllBin, "/usr/bin"},
+			wantOut: []string{"/custom/a", rkShims, shllBin, "/usr/bin", localBin},
+		},
+		{
+			name:    "both already in PATH keeps existing order untouched",
+			inPath:  []string{"/custom/a", shllBin, "/custom/b", rkShims, "/usr/bin"},
+			wantOut: []string{"/custom/a", shllBin, "/custom/b", rkShims, "/usr/bin", localBin},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			env := envFunc(map[string]string{
+				"HOME": home,
+				"PATH": strings.Join(tc.inPath, string(os.PathListSeparator)),
+			})
+			got := filepath.SplitList(buildAgentSetupPath(env))
+			if strings.Join(got, "|") != strings.Join(tc.wantOut, "|") {
+				t.Fatalf("got %v, want %v", got, tc.wantOut)
+			}
+		})
+	}
+}
+
+func TestBuildAgentSetupPath_EmptyHomeAndEmptyPath(t *testing.T) {
+	setAgentFallbackSystemBinDirs(t, []string{filepath.Join(t.TempDir(), "nonexistent")})
+	got := buildAgentSetupPath(envFunc(map[string]string{}))
+	if got != "" {
+		t.Fatalf("buildAgentSetupPath(empty) = %q, want empty", got)
+	}
+}
+
+func TestApplyAgentSetupPath_RestoresUnsetPath(t *testing.T) {
+	orig, hadOrig := os.LookupEnv("PATH")
+	t.Cleanup(func() {
+		if hadOrig {
+			_ = os.Setenv("PATH", orig)
+		} else {
+			_ = os.Unsetenv("PATH")
+		}
+	})
+	if err := os.Unsetenv("PATH"); err != nil {
+		t.Fatalf("unset PATH: %v", err)
+	}
+
+	restore := applyAgentSetupPath("/tmp/a:/tmp/b")
+	if got := os.Getenv("PATH"); got != "/tmp/a:/tmp/b" {
+		t.Fatalf("PATH during scope = %q, want %q", got, "/tmp/a:/tmp/b")
+	}
+	restore()
+	if got, ok := os.LookupEnv("PATH"); ok {
+		t.Fatalf("PATH after restore = %q (set), want unset", got)
+	}
+}
+
+func TestAgentSetup_MinimalPathFindsClaudeInFallbackDirs(t *testing.T) {
+	cases := []struct {
+		name     string
+		inSystem bool
+	}{
+		{name: "claude in $HOME/.local/bin", inSystem: false},
+		{name: "claude in system fallback dir", inSystem: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			minimalDir := t.TempDir()
+			rkShims := filepath.Join(home, ".local", "share", "rk", "shims")
+			shllBin := filepath.Join(home, ".local", "share", "shll", "bin")
+			localBin := filepath.Join(home, ".local", "bin")
+			sysFallback := filepath.Join(t.TempDir(), "homebrew-bin")
+			for _, d := range []string{rkShims, shllBin, localBin, sysFallback} {
+				if err := os.MkdirAll(d, 0o755); err != nil {
+					t.Fatalf("mkdir %s: %v", d, err)
+				}
+			}
+
+			claudeDir := localBin
+			if tc.inSystem {
+				claudeDir = sysFallback
+			}
+			claudeBin := filepath.Join(claudeDir, claudeToolName)
+			if err := os.WriteFile(claudeBin, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+				t.Fatalf("write fake claude: %v", err)
+			}
+
+			setAgentFallbackSystemBinDirs(t, []string{sysFallback})
+			t.Setenv("HOME", home)
+			t.Setenv("SHLL_HOME", "")
+			t.Setenv("XDG_DATA_HOME", "")
+			t.Setenv("PATH", minimalDir)
+
+			// Sanity: without augmentation, real proc.LookPath cannot see claude.
+			if proc.LookPath(claudeToolName) {
+				t.Fatalf("precondition failed: claude unexpectedly found on minimal PATH %q", minimalDir)
+			}
+
+			f := teardownFake(hexokitHelpWithTeardown, 0, 0)
+			installFakeRunner(t, f)
+
+			// --print under minimal PATH must also see claude via augmented PATH.
+			var printOut, printErr bytes.Buffer
+			if err := runAgentSetup(context.Background(), os.Getenv, &printOut, &printErr, true /*print*/, false, false); err != nil {
+				t.Fatalf("runAgentSetup --print err = %v", err)
+			}
+			claudeSkill := filepath.Join(home, ".claude", "skills", skillDirName, skillFileName)
+			if !strings.Contains(printOut.String(), claudeSkill) {
+				t.Errorf("--print under minimal PATH missing claude target %s:\n%s", claudeSkill, printOut.String())
+			}
+			if got := os.Getenv("PATH"); got != minimalDir {
+				t.Fatalf("PATH after --print = %q, want restored %q", got, minimalDir)
+			}
+
+			// Default install under minimal PATH must write both skills and forward
+			// augmented PATH to probe, teardown, and setup.
+			var stdout, stderr bytes.Buffer
+			if err := runAgentSetup(context.Background(), os.Getenv, &stdout, &stderr, false, false, true); err != nil {
+				t.Fatalf("runAgentSetup install err = %v", err)
+			}
+			for _, p := range skillPaths(home) {
+				if _, err := os.Stat(p); err != nil {
+					t.Errorf("expected placed skill at %s under minimal PATH: %v", p, err)
+				}
+			}
+
+			wantPath := strings.Join([]string{rkShims, shllBin, minimalDir, localBin, sysFallback}, string(os.PathListSeparator))
+			var checked int
+			for _, c := range f.recordedCalls() {
+				if c.Name != hexokitToolName {
+					continue
+				}
+				checked++
+				gotPath, ok := envPathValue(c.Env)
+				if !ok {
+					t.Errorf("hexokit %v missing PATH in Request.Env: %v", c.Args, c.Env)
+					continue
+				}
+				if gotPath != wantPath {
+					t.Errorf("hexokit %v PATH = %q, want %q", c.Args, gotPath, wantPath)
+				}
+			}
+			if checked != 3 {
+				t.Fatalf("checked %d hexokit calls, want 3 (probe, teardown, setup)", checked)
+			}
+			if got := os.Getenv("PATH"); got != minimalDir {
+				t.Fatalf("PATH after install = %q, want restored %q", got, minimalDir)
+			}
+		})
+	}
+}
+
+func TestRefreshPlacedAgentSkills_MinimalPathForwardsAugmentedEnv(t *testing.T) {
+	home := t.TempDir()
+	rkShims := filepath.Join(home, ".local", "share", "rk", "shims")
+	shllBin := filepath.Join(home, ".local", "share", "shll", "bin")
+	localBin := filepath.Join(home, ".local", "bin")
+	sysFallback := filepath.Join(t.TempDir(), "opt-homebrew-bin")
+	for _, d := range []string{rkShims, shllBin, localBin, sysFallback} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", d, err)
+		}
+	}
+	// Seed a prior ~/.agents skill placement so refreshPlacedAgentSkills runs.
+	agentsSkill := filepath.Join(home, ".agents", "skills", skillDirName, skillFileName)
+	if err := os.MkdirAll(filepath.Dir(agentsSkill), 0o755); err != nil {
+		t.Fatalf("mkdir skill dir: %v", err)
+	}
+	if err := os.WriteFile(agentsSkill, []byte(agentSkillContent), 0o644); err != nil {
+		t.Fatalf("write skill: %v", err)
+	}
+
+	setAgentFallbackSystemBinDirs(t, []string{sysFallback})
+	origPath := "/custom/first:/usr/bin"
+	t.Setenv("HOME", home)
+	t.Setenv("SHLL_HOME", "")
+	t.Setenv("XDG_DATA_HOME", "")
+	t.Setenv("PATH", origPath)
+
+	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+		return proc.Result{ExitCode: 0}
+	}}
+	installFakeRunner(t, f)
+
+	var stdout, stderr bytes.Buffer
+	refreshPlacedAgentSkills(context.Background(), os.Getenv, &stdout, &stderr)
+
+	calls := f.recordedCalls()
+	if len(calls) != 1 {
+		t.Fatalf("expected 1 refresh call, got %d: %+v", len(calls), calls)
+	}
+	gotPath, ok := envPathValue(calls[0].Env)
+	if !ok {
+		t.Fatalf("refresh call missing PATH in Request.Env: %v", calls[0].Env)
+	}
+	wantPath := strings.Join([]string{rkShims, shllBin, "/custom/first", "/usr/bin", localBin, sysFallback}, string(os.PathListSeparator))
+	if gotPath != wantPath {
+		t.Errorf("refresh PATH = %q, want %q", gotPath, wantPath)
+	}
+	if got := os.Getenv("PATH"); got != origPath {
+		t.Fatalf("PATH after refreshPlacedAgentSkills = %q, want restored %q", got, origPath)
 	}
 }

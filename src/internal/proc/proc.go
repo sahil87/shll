@@ -192,7 +192,13 @@ var Path = func(name string) string {
 // is not on PATH, the returned error is ErrNotFound (callers can match it directly
 // or via errors.Is).
 func Run(ctx context.Context, name string, args ...string) ([]byte, error) {
-	res := Runner(ctx, Request{Name: name, Args: args, Transport: TransportCapture})
+	return RunEnv(ctx, nil, name, args...)
+}
+
+// RunEnv is Run with extra KEY=VALUE pairs appended to the child's inherited
+// environment (see Request.Env).
+func RunEnv(ctx context.Context, env []string, name string, args ...string) ([]byte, error) {
+	res := Runner(ctx, Request{Name: name, Args: args, Transport: TransportCapture, Env: env})
 	return res.Stdout, res.Err
 }
 
@@ -203,7 +209,13 @@ func Run(ctx context.Context, name string, args ...string) ([]byte, error) {
 // I/O error), code is -1 and error is non-nil. Use errors.Is(err, ErrNotFound) to
 // detect missing binary.
 func RunForeground(ctx context.Context, name string, args ...string) (int, error) {
-	res := Runner(ctx, Request{Name: name, Args: args, Transport: TransportForeground})
+	return RunForegroundEnv(ctx, nil, name, args...)
+}
+
+// RunForegroundEnv is RunForeground with extra KEY=VALUE pairs appended to the
+// child's inherited environment (see Request.Env).
+func RunForegroundEnv(ctx context.Context, env []string, name string, args ...string) (int, error) {
+	res := Runner(ctx, Request{Name: name, Args: args, Transport: TransportForeground, Env: env})
 	if res.Err != nil {
 		return -1, res.Err
 	}

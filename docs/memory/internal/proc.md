@@ -20,10 +20,18 @@ var ErrNotFound = errors.New("binary not found on PATH")
 // Returns ErrNotFound (matchable via errors.Is) if the binary is missing.
 func Run(ctx context.Context, name string, args ...string) ([]byte, error)
 
+// RunEnv is Run with extra KEY=VALUE pairs appended to the child's inherited
+// environment (see Request.Env).
+func RunEnv(ctx context.Context, env []string, name string, args ...string) ([]byte, error)
+
 // RunForeground inherits stdin/stdout/stderr from the parent and reports the
 // child's exit code. (code, nil) on completion (any exit code); (-1, err) when
 // exec fails before the subprocess starts.
 func RunForeground(ctx context.Context, name string, args ...string) (int, error)
+
+// RunForegroundEnv is RunForeground with extra KEY=VALUE pairs appended to the
+// child's inherited environment (see Request.Env).
+func RunForegroundEnv(ctx context.Context, env []string, name string, args ...string) (int, error)
 
 // RunStreamedTail streams the child's stdout/stderr LIVE to the given writers
 // (tee'd, never buffered-until-exit) while capturing a bounded interleaved
@@ -181,7 +189,7 @@ These properties are tested at the source level (acceptance A-029, A-044, A-049,
 
 When `Request.Env` contains extra `KEY=VALUE` pairs, `defaultRunner` sets `cmd.Env` to `append(os.Environ(), req.Env...)`. The last value wins for duplicate keys. An empty slice leaves `cmd.Env` nil so the child inherits its environment. The override is local to that child.
 
-`RunStreamedTailEnv` passes `Env` through the `Runner` seam and uses the same null-stdin, live-tee transport as `RunStreamedTail`. `RunStreamedTail` delegates with a nil environment slice. The live streamed-child heartbeat uses the env-aware helper and [shll self-upgrade](/cli/update.md#trust-posture-and-the-homebrew-604-floor) supplies `HOMEBREW_NO_AUTO_UPDATE=1` for its brew child.
+`RunEnv`, `RunForegroundEnv`, `RunCapturedEnv`, and `RunStreamedTailEnv` pass `Env` through the `Runner` seam for all four transports; their base functions delegate with a `nil` environment slice. `RunEnv` and `RunForegroundEnv` carry the augmented `PATH` in `shll setup agent` and `refreshPlacedAgentSkills` ([cli/setup §Fallback PATH augmentation](/cli/setup.md#fallback-path-augmentation)). `RunStreamedTailEnv` backs the live streamed-child heartbeat, and [shll self-upgrade](/cli/update.md#trust-posture-and-the-homebrew-604-floor) supplies `HOMEBREW_NO_AUTO_UPDATE=1` for its brew child.
 
 ## ErrNotFound contract
 
@@ -210,6 +218,7 @@ If a future shll subcommand needs cwd scoping, the path forward is to either (a)
 
 - `TestRun_CaptureHappyPath` — fake records the Request, Run returns its Stdout.
 - `TestRun_ErrNotFound` — fake returns `ErrNotFound` → `errors.Is(err, ErrNotFound)` matches.
+- `TestRunEnv_ForwardsEnv` / `TestRunForegroundEnv_ForwardsEnv` (4k7f) — verify `RunEnv` and `RunForegroundEnv` forward `Request.Env` with `TransportCapture` and `TransportForeground`.
 - `TestRunForeground_ExitCode` — fake returns `ExitCode: 7` → `RunForeground` returns `(7, nil)`.
 - `TestRunForeground_ErrNotFound` — fake returns `ErrNotFound` → `(-1, ErrNotFound)`.
 - `TestRunner_RecordsTransportSelection` — `Run` records `TransportCapture`, `RunForeground` records `TransportForeground`.

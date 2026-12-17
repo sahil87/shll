@@ -131,6 +131,180 @@ const claudeToolName = "claude"
 // PATH"). Named per code-quality.md (no magic strings).
 const claudeSkillRelDir = ".claude/skills"
 
+// agentFallbackSystemBinDirs lists the standard system/Homebrew bin directories
+// appended to PATH (when existing and not already present) by buildAgentSetupPath
+// after $HOME/.local/bin. Daemon-triggered updates (UpdateChip / systemd / launchd)
+// often inherit a minimal PATH (/usr/bin:/bin); without these fallback dirs,
+// `hexokit agent teardown` wipes hooks while LookPath("claude") and `hexokit agent
+// setup` silently miss installed agent CLIs.
+//
+// Declared as a package-level var (mirroring osGoos in shell_setup.go) so unit
+// tests can substitute temp directories cleanly with t.Cleanup. These locate
+// third-party agent CLIs rather than shll's own install prefix (shll lives under
+// shll/bin, so os.Executable() cannot derive them).
+var agentFallbackSystemBinDirs = []string{
+	"/opt/homebrew/bin",
+	"/usr/local/bin",
+	"/home/linuxbrew/.linuxbrew/bin",
+}
+
+// isExistingDir reports whether dir is a non-empty path to an existing directory.
+func isExistingDir(dir string) bool {
+	if dir == "" {
+		return false
+	}
+	info, err := os.Stat(dir)
+	return err == nil && info.IsDir()
+}
+
+// agentRkShimsDir returns ${XDG_DATA_HOME:-$HOME/.local/share}/rk/shims from env,
+// or "" when neither XDG_DATA_HOME nor HOME is set. Matches shell_init.go's _rk_shims.
+func agentRkShimsDir(env func(string) string) string {
+	if xdg := strings.TrimSpace(env("XDG_DATA_HOME")); xdg != "" {
+		return filepath.Join(filepath.Clean(xdg), "rk", "shims")
+	}
+	if home := strings.TrimSpace(env("HOME")); home != "" {
+		return filepath.Join(filepath.Clean(home), ".local", "share", "rk", "shims")
+	}
+	return ""
+}
+
+// agentShllBinDir returns <shll-home>/bin derived strictly from env (without
+// falling back to os.UserHomeDir when env carries none of SHLL_HOME,
+// XDG_DATA_HOME, or HOME).
+func agentShllBinDir(env func(string) string) string {
+	if strings.TrimSpace(env(releases.EnvShllHome)) == "" &&
+		strings.TrimSpace(env("XDG_DATA_HOME")) == "" &&
+		strings.TrimSpace(env("HOME")) == "" {
+		return ""
+	}
+	home, err := releases.ManagedHomeWithEnv(env)
+	if err != nil {
+		return ""
+	}
+	return releases.BinDir(home)
+}
+
+// indexInPath returns the first index of dir in entries (compared via
+// filepath.Clean) and true when found, or (-1, false) otherwise.
+func indexInPath(entries []string, dir string) (int, bool) {
+	if dir == "" {
+		return -1, false
+	}
+	want := filepath.Clean(dir)
+	for i, e := range entries {
+		if filepath.Clean(e) == want {
+			return i, true
+		}
+	}
+	return -1, false
+}
+
+// insertAt returns a slice with val inserted at index idx without modifying the
+// relative order of existing elements.
+func insertAt(entries []string, idx int, val string) []string {
+	out := make([]string, 0, len(entries)+1)
+	out = append(out, entries[:idx]...)
+	out = append(out, val)
+	out = append(out, entries[idx:]...)
+	return out
+}
+
+// buildAgentSetupPath constructs an augmented PATH from env that ensures agent
+// setup and skill refresh can locate shll/hexokit/gig and third-party agent CLIs
+// even under a minimal daemon PATH (systemd / launchd):
+//
+//  1. Existing PATH entries keep their exact original order (never reordered).
+//  2. Managed toolkit dirs (rk/shims and shll/bin), when existing on disk and
+//     absent from PATH, are placed ahead while keeping rk/shims ahead of shll/bin
+//     without reordering existing entries.
+//  3. Existing standard user/Homebrew fallback dirs ($HOME/.local/bin,
+//     /opt/homebrew/bin, /usr/local/bin, /home/linuxbrew/.linuxbrew/bin) are
+//     appended at the end when not already present (preserving user PATH precedence).
+func buildAgentSetupPath(env func(string) string) string {
+	if env == nil {
+		env = os.Getenv
+	}
+	var entries []string
+	for _, raw := range filepath.SplitList(env("PATH")) {
+		if raw != "" {
+			entries = append(entries, raw)
+		}
+	}
+
+	rkShims := agentRkShimsDir(env)
+	shllBin := agentShllBinDir(env)
+	rkIdx, hasRk := indexInPath(entries, rkShims)
+	shllIdx, hasShll := indexInPath(entries, shllBin)
+	addRk := !hasRk && isExistingDir(rkShims)
+	addShll := !hasShll && isExistingDir(shllBin)
+	if addRk && addShll && filepath.Clean(rkShims) == filepath.Clean(shllBin) {
+		addShll = false
+	}
+
+	switch {
+	case addRk && addShll:
+		entries = append([]string{rkShims, shllBin}, entries...)
+	case addShll:
+		if hasRk {
+			entries = insertAt(entries, rkIdx+1, shllBin)
+		} else {
+			entries = insertAt(entries, 0, shllBin)
+		}
+	case addRk:
+		if hasShll {
+			entries = insertAt(entries, shllIdx, rkShims)
+		} else {
+			entries = insertAt(entries, 0, rkShims)
+		}
+	}
+
+	fallbacks := make([]string, 0, 1+len(agentFallbackSystemBinDirs))
+	if home := strings.TrimSpace(env("HOME")); home != "" {
+		fallbacks = append(fallbacks, filepath.Join(filepath.Clean(home), ".local", "bin"))
+	}
+	fallbacks = append(fallbacks, agentFallbackSystemBinDirs...)
+	for _, dir := range fallbacks {
+		if !isExistingDir(dir) {
+			continue
+		}
+		if _, exists := indexInPath(entries, dir); exists {
+			continue
+		}
+		entries = append(entries, dir)
+	}
+
+	return strings.Join(entries, string(os.PathListSeparator))
+}
+
+// applyAgentSetupPath temporarily sets the process PATH to pathVal so
+// proc.LookPath and exec.CommandContext resolve CLIs in the augmented PATH,
+// returning a defer-safe cleanup that restores the prior PATH (or unsets it if
+// it was originally unset).
+func applyAgentSetupPath(pathVal string) func() {
+	orig, hadOrig := os.LookupEnv("PATH")
+	if pathVal == "" || (hadOrig && pathVal == orig) {
+		return func() {}
+	}
+	_ = os.Setenv("PATH", pathVal)
+	return func() {
+		if hadOrig {
+			_ = os.Setenv("PATH", orig)
+		} else {
+			_ = os.Unsetenv("PATH")
+		}
+	}
+}
+
+// agentPathEnv returns the single-entry Request.Env override for pathVal, or
+// nil when pathVal is empty.
+func agentPathEnv(pathVal string) []string {
+	if pathVal == "" {
+		return nil
+	}
+	return []string{"PATH=" + pathVal}
+}
+
 // skillTargetRelDirs are ALL the global skill-DIRECTORY paths (relative to $HOME)
 // at which the toolkit bootstrap skill can be placed — the minimal covering set
 // for all four harnesses (verified 2026-07-18):
@@ -337,6 +511,15 @@ func runAgentSetup(ctx context.Context, env func(string) string, stdout, stderr 
 		return &errExitCode{code: usageExitCode, msg: agentSetupErrPrefix + ": --print and --uninstall are mutually exclusive"}
 	}
 
+	// Augment PATH before LookPath("claude") and any hexokit delegation so
+	// daemon-triggered runs (systemd/launchd minimal PATH) still discover
+	// installed agent CLIs and gig, preserving user PATH precedence and keeping
+	// rk/shims + shll/bin ahead. Restored on return so no caller state leaks.
+	agentPath := buildAgentSetupPath(env)
+	restorePath := applyAgentSetupPath(agentPath)
+	defer restorePath()
+	childEnv := agentPathEnv(agentPath)
+
 	// --print: emit the content + the target paths a real install would write NOW
 	// (the gate-reflecting set), touch nothing (no delegation).
 	if printMode {
@@ -345,9 +528,9 @@ func runAgentSetup(ctx context.Context, env func(string) string, stdout, stderr 
 	if uninstallMode {
 		// Uninstall covers ALL candidates regardless of the gate, so a pre-existing
 		// ~/.claude placement removes cleanly even where `claude` has disappeared.
-		return runAgentUninstall(ctx, resolveSkillTargets(env), yes, stdout, stderr)
+		return runAgentUninstall(ctx, resolveSkillTargets(env), yes, childEnv, stdout, stderr)
 	}
-	return runAgentInstall(ctx, resolveInstallTargets(env), yes, stdout, stderr)
+	return runAgentInstall(ctx, resolveInstallTargets(env), yes, childEnv, stdout, stderr)
 }
 
 // runAgentPrint writes the canonical SKILL.md content followed by the target paths
@@ -372,7 +555,7 @@ func runAgentPrint(targets []string, stdout, stderr io.Writer) error {
 // never deletes a pre-existing one), creating the skill directory as needed (shll
 // owns it), printing a per-path written/updated/unchanged summary, then delegates
 // hexokit's harness hooks.
-func runAgentInstall(ctx context.Context, targets []string, yes bool, stdout, stderr io.Writer) error {
+func runAgentInstall(ctx context.Context, targets []string, yes bool, childEnv []string, stdout, stderr io.Writer) error {
 	content := []byte(agentSkillContent)
 	anyFailed := false
 	for _, path := range targets {
@@ -385,8 +568,8 @@ func runAgentInstall(ctx context.Context, targets []string, yes bool, stdout, st
 	// hexokit installed (when the installed hexokit has teardown), then set them up
 	// again. Setup runs whatever teardown did. Skip silently when hexokit is absent
 	// (Constitution V).
-	tornDown := delegateHexokitAgentTeardown(ctx, yes, stderr)
-	delegateHexokitAgentSetup(ctx, false, yes, tornDown, stderr)
+	tornDown := delegateHexokitAgentTeardown(ctx, yes, childEnv, stderr)
+	delegateHexokitAgentSetup(ctx, false, yes, tornDown, childEnv, stderr)
 
 	if anyFailed {
 		return errSilent
@@ -441,7 +624,7 @@ func placeSkill(path string, content []byte, stdout, stderr io.Writer) error {
 // the placement gate), so a pre-existing ~/.claude placement removes cleanly on a
 // machine where `claude` has since disappeared. Removing an shll-owned directory is
 // safe and needs no confirmation.
-func runAgentUninstall(ctx context.Context, targets []string, yes bool, stdout, stderr io.Writer) error {
+func runAgentUninstall(ctx context.Context, targets []string, yes bool, childEnv []string, stdout, stderr io.Writer) error {
 	anyFailed := false
 	for _, path := range targets {
 		dir := filepath.Dir(path) // .../shll-toolkit
@@ -459,7 +642,7 @@ func runAgentUninstall(ctx context.Context, targets []string, yes bool, stdout, 
 
 	// Delegate hexokit's own uninstall (hexokit removes its hooks through its own
 	// teardown path, so no separate teardown call here).
-	delegateHexokitAgentSetup(ctx, true, yes, false, stderr)
+	delegateHexokitAgentSetup(ctx, true, yes, false, childEnv, stderr)
 
 	if anyFailed {
 		return errSilent
@@ -472,10 +655,10 @@ func runAgentUninstall(ctx context.Context, targets []string, yes bool, stdout, 
 // parent listing `hexokit agent --help` (mirrors update.go's toolSupportsSkipFlag).
 // Any probe failure — hexokit absent, a non-zero exit, the timeout — reads as
 // "unsupported", so the caller skips teardown silently and setup runs as it always did.
-func hexokitSupportsAgentTeardown(ctx context.Context) bool {
+func hexokitSupportsAgentTeardown(ctx context.Context, childEnv []string) bool {
 	probeCtx, cancel := context.WithTimeout(ctx, hexokitAgentProbeTimeout)
 	defer cancel()
-	out, err := proc.Run(probeCtx, hexokitToolName, hexokitAgentHelpArgs...)
+	out, err := proc.RunEnv(probeCtx, childEnv, hexokitToolName, hexokitAgentHelpArgs...)
 	if err != nil {
 		return false
 	}
@@ -492,15 +675,15 @@ func hexokitSupportsAgentTeardown(ctx context.Context) bool {
 // Unsupported (older hexokit) or absent hexokit: skipped silently (Constitution V). A
 // failed teardown warns and continues: the setup that follows still runs, and neither
 // changes the command's exit code — hexokit hooks are agent-setup's optional adjunct.
-func delegateHexokitAgentTeardown(ctx context.Context, yes bool, stderr io.Writer) bool {
-	if !hexokitSupportsAgentTeardown(ctx) {
+func delegateHexokitAgentTeardown(ctx context.Context, yes bool, childEnv []string, stderr io.Writer) bool {
+	if !hexokitSupportsAgentTeardown(ctx, childEnv) {
 		return false
 	}
 	args := append([]string{}, hexokitAgentTeardownArgs...)
 	if yes {
 		args = append(args, "--"+yesFlag)
 	}
-	code, err := proc.RunForeground(ctx, hexokitToolName, args...)
+	code, err := proc.RunForegroundEnv(ctx, childEnv, hexokitToolName, args...)
 	if errors.Is(err, proc.ErrNotFound) {
 		return false // hexokit vanished after the probe — skip silently.
 	}
@@ -519,7 +702,7 @@ func delegateHexokitAgentTeardown(ctx context.Context, yes bool, stderr io.Write
 // foreground subprocess (via internal/proc — Constitution I) for hexokit's dashboard
 // hooks. When hexokit is not on PATH (proc.ErrNotFound) the delegation is skipped
 // silently (Constitution V — graceful degradation); its stdio is inherited
-// (proc.RunForeground always wires the real os.Stdout/os.Stderr) so the user sees
+// (proc.RunForegroundEnv always wires the real os.Stdout/os.Stderr) so the user sees
 // hexokit's own output — this helper only writes its own diagnostics to stderr, so it
 // takes no stdout writer. yes forwards --yes so hexokit's hook-wiring confirmation is
 // skipped (unattended runs) — appended on both the install and uninstall paths, the
@@ -531,7 +714,7 @@ func delegateHexokitAgentTeardown(ctx context.Context, yes bool, stderr io.Write
 // tornDown is true when `hexokit agent teardown` just ran and exited 0. A setup
 // failure then prints hooksRemovedWarnFmt instead of the plain `(continuing)` line,
 // because the machine is left with no hooks at all.
-func delegateHexokitAgentSetup(ctx context.Context, uninstall, yes, tornDown bool, stderr io.Writer) {
+func delegateHexokitAgentSetup(ctx context.Context, uninstall, yes, tornDown bool, childEnv []string, stderr io.Writer) {
 	args := append([]string{}, hexokitAgentSetupArgs...)
 	if uninstall {
 		args = append(args, "--uninstall")
@@ -539,7 +722,7 @@ func delegateHexokitAgentSetup(ctx context.Context, uninstall, yes, tornDown boo
 	if yes {
 		args = append(args, "--"+yesFlag)
 	}
-	code, err := proc.RunForeground(ctx, hexokitToolName, args...)
+	code, err := proc.RunForegroundEnv(ctx, childEnv, hexokitToolName, args...)
 	if errors.Is(err, proc.ErrNotFound) && !tornDown {
 		return // hexokit absent — skip silently.
 	}
@@ -631,11 +814,15 @@ func refreshPlacedAgentSkills(ctx context.Context, env func(string) string, stdo
 		return
 	}
 	fmt.Fprintf(stdout, "\n%s\n", agentSkillRefreshHeader)
+	agentPath := buildAgentSetupPath(env)
+	restorePath := applyAgentSetupPath(agentPath)
+	defer restorePath()
+
 	argv := refreshArgv()
 	if home, err := releases.ManagedHomeWithEnv(env); err == nil {
 		argv = resolveDelegatedArgv(home, argv)
 	}
-	code, err := proc.RunForeground(ctx, argv[0], argv[1:]...)
+	code, err := proc.RunForegroundEnv(ctx, agentPathEnv(agentPath), argv[0], argv[1:]...)
 	if errors.Is(err, proc.ErrNotFound) {
 		return // shll not on PATH (dev build) — skip silently.
 	}
