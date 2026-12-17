@@ -469,7 +469,7 @@ func TestManifestEntry_LegacyKeyFallback(t *testing.T) {
 }
 
 func TestCheckUpdates_JSONResolvesHexokitFromLegacyManifestKey(t *testing.T) {
-	// The hexokit.com manifest still keys the tool `run-kit`: the JSON row is named
+	// The shll.ai manifest also carries the legacy `run-kit` key: the JSON row is named
 	// hexokit (the roster name) but carries the run-kit row's latest/notify.
 	checkUpdatesManifestServer(t, http.StatusOK, `{
 	"schema": 1,

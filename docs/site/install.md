@@ -11,7 +11,7 @@ The deep guide to getting `shll` and the rest of the [HexoKit toolkit](https://h
 The one-liner bootstraps `shll`, runs `shll install` to install tools and wire the machine, then runs `shll update` to repair any remaining gaps and upgrade installed tools. On Ubuntu or Debian images without curl, run `sudo apt-get install -y curl` first.
 
 ```sh
-curl -fsSL https://hexokit.com/install | sh     # the whole toolkit
+curl -fsSL https://shll.ai/install | sh         # the whole toolkit
 ```
 
 The script preflights the machine before touching Homebrew — it probes git (on macOS via `xcode-select -p`, the real Command Line Tools check; the `/usr/bin/git` shim false-positives when the CLT is absent), curl, and on macOS tmux, then reports every problem at once with its fix command. Missing curl (or missing git on Linux without Homebrew) is fatal; missing tmux on macOS is a warning with its install hint, never a block. On Linux tmux isn't checked at all: HexoKit's formula brings a current tmux (apt's can be too old — 3.3a on Debian 12).
@@ -49,7 +49,7 @@ The installer reuses an existing Homebrew installation. When Homebrew supports `
 The script hands off to `shll install`, then `shll update` after a successful install. The bootstrap forwards flags to `shll install` and invokes `shll update` without arguments.
 
 - **The closing update pass installs anything still missing and runs each previously present tool's update.** This preserves steps such as HexoKit's daemon restart. Tools installed during the closing pass are already current and are left out of its update phase. The closing pass runs after a successful `shll install`.
-- **Shell integration and agent setup run automatically** at the end of `shll install`. If either step fails, shll prints a warning and the manual command. To opt out of agent setup during bootstrap, run `curl -fsSL https://hexokit.com/install | sh -s -- --no-agent-setup`.
+- **Shell integration and agent setup run automatically** at the end of `shll install`. If either step fails, shll prints a warning and the manual command. To opt out of agent setup during bootstrap, run `curl -fsSL https://shll.ai/install | sh -s -- --no-agent-setup`.
 
 > **A failed download exits 0.** If the download itself fails, `curl -fsSL … | sh` still **exits 0 silently** — `sh` reads the empty input and succeeds — so an `&&`-chained next step proceeds as if the install worked. Curl's error does appear on stderr (that's the `-S`), but the pipeline's exit code cannot be trusted. (The script's `main()` wrapper protects against *partial* execution of a truncated download, not against a *failed* one.) After a run that seemed to do nothing, check `command -v shll` — or re-read stderr — before chaining on.
 

@@ -39,7 +39,7 @@ const (
 )
 
 const (
-	shllFarewellMsg       = "shll has been uninstalled. Reinstall the toolkit with: curl -fsSL https://hexokit.com/install | sh"
+	shllFarewellMsg       = "shll has been uninstalled. Reinstall the toolkit with: curl -fsSL https://shll.ai/install | sh"
 	hexokitDaemonStopHint = "Before removal, run 'hexokit daemon stop' if you want to stop the HexoKit daemon."
 	shellUnwireHint       = "Before removal, run 'shll setup shell --uninstall' if you want to remove shell integration."
 	shellManualUnwireFmt  = "To remove shell integration manually, delete the block from '%s' through '%s' (or the legacy block from '%s' through '%s') in your shell startup file."

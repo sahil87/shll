@@ -2,10 +2,10 @@
 // single surface behind `shll check-updates` (both backends) and the GitHub
 // anchor of `shll changelog`'s no-range resolution.
 //
-// It owns the versions-manifest fetch (hexokit.com, with shll.ai as the
-// fallback host; schema decode + notify policy) and the notify-threshold
-// ("notable") computation, and delegates the GitHub
-// backend to internal/changelog's existing fetch — no duplicated GitHub code.
+// It owns the versions-manifest fetch (https://shll.ai/versions.json; schema
+// decode + notify policy) and the notify-threshold ("notable") computation,
+// and delegates the GitHub backend to internal/changelog's existing fetch — no
+// duplicated GitHub code.
 // Together with internal/changelog it keeps net/http isolated in internal
 // packages (Constitution I spirit): command code in src/cmd/shll never talks
 // to net/http directly. It holds no state (Constitution II): every call
@@ -26,17 +26,11 @@ import (
 	"github.com/sahil87/shll/internal/changelog"
 )
 
-// manifestURLDefault is the production hexokit.com versions manifest — the
-// roster + policy authority for the `--released` backend, and the first URL
-// FetchManifest tries. Named constant per code-quality.md (no magic strings);
-// heads the manifestURLs seam below.
-const manifestURLDefault = "https://hexokit.com/versions.json"
-
-// manifestURLFallback is the previous manifest host, tried only when the
-// hexokit.com fetch is unavailable: shll.ai keeps serving a byte copy of the
-// manifest through the site cutover, so an older host outage never blinds
-// `shll check-updates`. Second entry of the manifestURLs seam.
-const manifestURLFallback = "https://shll.ai/versions.json"
+// manifestURLDefault is the production shll.ai versions manifest — the
+// roster + policy authority for the `--released` backend, and the sole
+// production entry in the manifestURLs seam below. Named constant per
+// code-quality.md (no magic strings).
+const manifestURLDefault = "https://shll.ai/versions.json"
 
 // manifestSchema is the versions.json schema this binary understands. A
 // manifest reporting any other schema is treated as unavailable — shll is the
@@ -63,10 +57,10 @@ const (
 // manifestURLs is the package-level ordered URL seam (mirrors internal/changelog's
 // baseURL and proc.Runner's package-level-swappable injection). FetchManifest
 // tries the entries in order and stops at the first intact manifest. Production
-// uses {manifestURLDefault, manifestURLFallback}; tests swap in httptest.Server
-// URLs so the real net/http code paths (status codes, JSON decode, timeout,
-// fallback ordering) are exercised without network access.
-var manifestURLs = []string{manifestURLDefault, manifestURLFallback}
+// uses {manifestURLDefault} (1 HTTPS GET directly to shll.ai); tests swap in
+// httptest.Server URLs so the real net/http code paths (status codes, JSON
+// decode, timeout, fallback ordering) are exercised without network access.
+var manifestURLs = []string{manifestURLDefault}
 
 // httpClient is the package-level client seam, swappable in tests. Requests
 // carry their own context timeout (requestTimeout), so the client itself
@@ -95,9 +89,9 @@ func SetTransportForTest(url string, client *http.Client) (restore func()) {
 // ErrUnavailable is the sentinel wrapped by every manifest-fetch failure —
 // network error, timeout, non-200 status, JSON decode failure, or an
 // unsupported schema — after every URL in manifestURLs has been tried. For the
-// `--released` backend there is exactly one manifest fetch (one or two GETs),
-// so unavailability fails the whole check (unlike the per-tool GitHub
-// degradation) — the caller writes a diagnostic and exits 1.
+// `--released` backend there is exactly one manifest fetch (one GET against
+// shll.ai in production), so unavailability fails the whole check (unlike the
+// per-tool GitHub degradation) — the caller writes a diagnostic and exits 1.
 var ErrUnavailable = errors.New("versions: manifest unavailable")
 
 // ManifestTool is one tool's entry in the versions manifest: its latest
@@ -119,14 +113,13 @@ type Manifest struct {
 }
 
 // FetchManifest GETs the versions manifest, trying each manifestURLs entry in
-// order (hexokit.com first, then the shll.ai fallback) and decoding the first
-// one that arrives intact. An attempt that fails for any reason — transport
-// error, timeout, non-200 status, decode failure, or an unsupported schema
-// value — moves on to the next URL; a success returns immediately, so the
-// fallback is never contacted on the happy path. When every URL fails, the
-// last attempt's error (wrapping ErrUnavailable) is returned — the single
-// degradation point for the `--released` backend. No retries within a URL,
-// no caching (Constitution II): every call re-fetches.
+// order (in production, only https://shll.ai/versions.json) and decoding the
+// first one that arrives intact. An attempt that fails for any reason —
+// transport error, timeout, non-200 status, decode failure, or an unsupported
+// schema value — moves on to the next URL; a success returns immediately. When
+// every URL fails, the last attempt's error (wrapping ErrUnavailable) is
+// returned — the single degradation point for the `--released` backend. No
+// retries within a URL, no caching (Constitution II): every call re-fetches.
 func FetchManifest(ctx context.Context) (Manifest, error) {
 	if ctx == nil {
 		ctx = context.Background()

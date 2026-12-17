@@ -7,7 +7,7 @@ Task-oriented walkthroughs for `shll`, the meta-CLI for the [HexoKit toolkit](ht
 From a fresh machine to a fully wired toolkit:
 
 ```sh
-curl -fsSL https://hexokit.com/install | sh                              # bootstrap shll, then install + wire the whole toolkit
+curl -fsSL https://shll.ai/install | sh                                  # bootstrap shll, then install + wire the whole toolkit
 exec $SHELL                                                              # reload so the shell integration takes effect
 ```
 
