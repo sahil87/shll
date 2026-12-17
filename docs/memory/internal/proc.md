@@ -1,12 +1,12 @@
 ---
 type: memory
-description: "Subprocess wrapper with capture, foreground, and streamed-tail transports, child environment, the ErrNotFound sentinel, and the Runner, LookPath, and Path test seams."
+description: "Subprocess wrapper with capture, foreground, streamed-tail, detached, and in-place ExecSelf transports, child environment, ErrNotFound/ErrExecUnsupported sentinels, and the Runner, LookPath, and Path test seams."
 ---
 # internal/proc
 
 The centralized subprocess-execution wrapper used by every command in `src/cmd/shll/`. Constitution Principle I (Security First) requires this routing — **no package outside `src/internal/proc` may import `os/exec`**. Verified by `src/cmd/shll/` having zero `os/exec` imports today (acceptance A-029, A-044).
 
-Source: `src/internal/proc/proc.go`.
+Source: `src/internal/proc/proc.go`, `src/internal/proc/detach_unix.go`, `src/internal/proc/detach_other.go`, `src/internal/proc/exec.go`, `src/internal/proc/exec_unix.go`, `src/internal/proc/exec_other.go`.
 
 ## Public API
 
@@ -58,6 +58,16 @@ func RunCaptured(ctx context.Context, name string, args ...string) (stdout, stde
 // RunCapturedEnv is RunCaptured with extra KEY=VALUE pairs appended to the
 // child's inherited environment (see Request.Env).
 func RunCapturedEnv(ctx context.Context, env []string, name string, args ...string) (stdout, stderr []byte, code int, err error)
+
+// Sentinel: returned by ExecSelf on non-Unix platforms that do not support
+// in-place process replacement.
+var ErrExecUnsupported = errors.New("in-place exec unsupported on this platform")
+
+// ExecSelf replaces the current process image with argv0 using argv and envv
+// via syscall.Exec on Unix (//go:build unix) and returns ErrExecUnsupported on
+// non-Unix platforms (//go:build !unix). Used by `shll update` for SHLL_REEXEC=1
+// self-update handoff.
+func ExecSelf(argv0 string, argv []string, envv []string) error
 
 // StartDetached starts name with args in a detached session (SysProcAttr{Setsid:
 // true} on Unix) with null stdio and returns without waiting. Used by
@@ -227,9 +237,17 @@ If a future shll subcommand needs cwd scoping, the path forward is to either (a)
 - `TestDefaultRunner_RealBinary` — exercises the production path with `true`, `false`, and a missing binary; none of these binaries are project tools.
 - `TestDefaultRunnerAppendsEnv` verifies that a child inherits existing environment variables and receives the request override.
 - `TestLookPath_ReflectsPATH` / `TestLookPath_SwappableSeam` — the probe tracks the real PATH (a tempdir binary) and the package-level var swaps cleanly.
+- `TestExecSelf_MissingBinaryReturnsError` (yh04) — verifies `ExecSelf` returns a non-`ErrExecUnsupported` error on Unix when the target path does not exist.
 
 
 ## Design Decisions
+
+### Platform-isolated `proc.ExecSelf` for in-place self-re-exec
+
+**Decision**: Isolate `syscall.Exec` behind `proc.ExecSelf(argv0 string, argv []string, envv []string) error` in `src/internal/proc/exec_unix.go` (`//go:build unix`) and `src/internal/proc/exec_other.go` (`//go:build !unix`, returning `proc.ErrExecUnsupported`), wired via a package-level `reexecSelfFn` test seam in `src/cmd/shll/update.go`.
+**Why**: Satisfies Constitution Principle I (all process execution through `internal/proc`) and Cross-Platform Behavior (mirroring `detach_unix.go`/`detach_other.go`) while allowing unit tests to verify exact `argv0`, `argv`, and `envv` without replacing the test process.
+**Rejected**: Calling `syscall.Exec` directly from `src/cmd/shll/update.go` (leaks platform-specific `syscall` details into command code and breaks non-Unix compilation).
+*Introduced by*: 261217-yh04-update-self-reexec-scoped-agent-setup
 
 ### Keep `runStreamedChild` as the transport seam; keep the tail API intact
 

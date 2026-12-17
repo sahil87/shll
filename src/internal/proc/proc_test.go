@@ -454,3 +454,14 @@ func TestDefaultRunnerAppendsEnv(t *testing.T) {
 		t.Errorf("child saw %q, want %q", got, "kept added")
 	}
 }
+
+func TestExecSelf_MissingBinaryReturnsError(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "does-not-exist")
+	err := ExecSelf(missing, []string{"shll"}, os.Environ())
+	if err == nil {
+		t.Fatalf("ExecSelf(%q) = nil, want non-nil error", missing)
+	}
+	if errors.Is(err, ErrExecUnsupported) {
+		t.Fatalf("ExecSelf on unix returned ErrExecUnsupported: %v", err)
+	}
+}
