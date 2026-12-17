@@ -32,7 +32,7 @@ All third-party actions are pinned to commit SHAs.
 
 `just test` delegates to `scripts/test.sh`, which runs `go test ./...` first in `src` and then in `src/telemetry`.
 
-`.github/workflows/ci.yml` uses `src/go.mod` for the Go version and `src/go.sum` for the dependency cache. Its formatting check runs `gofmt -l .` from `src` and covers both modules. The `go vet ./...` and `go test ./...` steps run separately in `src` and `src/telemetry` because Go package patterns stop at nested module boundaries. The `ci-gate` job reports the test job's result for branch protection.
+`.github/workflows/ci.yml` uses `src/go.mod` for the Go version and `src/go.sum` for the dependency cache. Its formatting check runs `gofmt -l .` from `src` and covers both modules. The `go vet ./...` and `go test ./...` steps run separately in `src` and `src/telemetry` because Go package patterns stop at nested module boundaries. `jobs.test` also sets up Node 22 and runs `node --test site/build.test.mjs` for the [`ci/pages-plumbing`](/ci/pages-plumbing.md) generator. The `ci-gate` job reports the test job's result for branch protection.
 
 ## hexokit.com help-tree integration
 

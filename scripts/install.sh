@@ -1,9 +1,9 @@
 #!/bin/sh
-# HexoKit toolkit bootstrap — served at https://hexokit.com/install
-# (shll.ai/install is a byte copy). Downloads and SHA256-verifies shll from
-# GitHub Releases, then runs `shll update --setup` in a single pass.
+# HexoKit toolkit bootstrap — served at https://shll.ai/install.
+# Downloads and SHA256-verifies shll from GitHub Releases, then runs
+# `shll update --setup` in a single pass.
 #
-#   curl -fsSL https://hexokit.com/install | sh
+#   curl -fsSL https://shll.ai/install | sh
 #
 # Wrapped in functions and invoked via `main "$@"` on the last line so a
 # truncated download defines nothing runnable.
@@ -83,6 +83,22 @@ ensure_path() {
             PATH="${rk_shims}${_rest:+:${_rest}}"
             ;;
     esac
+    _extra="${SHLL_EXTRA_PATH-/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin}"
+    if [ -n "${HOME-}" ]; then
+        _extra="${HOME}/.local/bin${_extra:+:${_extra}}"
+    fi
+    while [ -n "$_extra" ]; do
+        case "$_extra" in
+            *:*) _dir=${_extra%%:*}; _extra=${_extra#*:} ;;
+            *)   _dir=$_extra; _extra="" ;;
+        esac
+        [ -n "$_dir" ] && [ -d "$_dir" ] || continue
+        case ":${PATH}:" in
+            *":${_dir}:"*) ;;
+            *) PATH="${PATH:+${PATH}:}${_dir}" ;;
+        esac
+    done
+    unset _extra _dir
     export PATH
 }
 

@@ -7,6 +7,7 @@ on:
   pull_request:
     paths:
       - scripts/install.sh
+      - scripts/link.sh
       - scripts/test-install-rc.sh
       - scripts/test-install-trust.sh
       - .github/workflows/installer.yml
@@ -15,6 +16,7 @@ on:
       - main
     paths:
       - scripts/install.sh
+      - scripts/link.sh
       - scripts/test-install-rc.sh
       - scripts/test-install-trust.sh
       - .github/workflows/installer.yml
@@ -79,7 +81,7 @@ jobs:
 
       - name: shellcheck
         if: runner.os == 'Linux'
-        run: shellcheck -s sh -S warning scripts/install.sh scripts/test-install-rc.sh scripts/test-install-trust.sh
+        run: shellcheck -s sh -S warning scripts/install.sh scripts/link.sh scripts/test-install-rc.sh scripts/test-install-trust.sh
 
       - name: Installer preflight and PATH tests (sh)
         run: sh scripts/test-install-rc.sh

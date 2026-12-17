@@ -1,0 +1,11 @@
+{
+  "run-kit": { "notify": "minor", "envelope": "hexokit", "formula": "hexokit" },
+  "hexokit": { "notify": "minor" },
+  "fab-kit": { "notify": "minor" },
+  "shll": { "notify": "patch" },
+  "tu": { "notify": "minor" },
+  "wt": { "notify": "minor" },
+  "idea": { "notify": "minor" },
+  "hop": { "notify": "minor" },
+  "gig": { "notify": "minor" }
+}
