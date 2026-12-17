@@ -158,38 +158,67 @@ func TestRunCycleTmux_OrderingAndPathEnv(t *testing.T) {
 }
 
 func TestRunCycleTmux_SkipsDaemonStopWhenNotApplicable(t *testing.T) {
-	home := filepath.Join(t.TempDir(), "shll-home")
-	tmpRoot := t.TempDir()
-	installTmuxPathFake(t, "/usr/bin/tmux")
-
-	prevSleep := sleepCtxFn
-	t.Cleanup(func() { sleepCtxFn = prevSleep })
-	sleepCtxFn = func(context.Context, time.Duration) error { return nil }
-
-	f := &fakeRunner{}
-	installFakeRunner(t, f)
-
-	err := runCycleTmux(context.Background(), cycleTmuxOpts{
-		home:          home,
-		servers:       []string{"alpha", "beta"},
-		restartDaemon: false,
-		hexokit:       "",
-		env:           envFunc(map[string]string{"TMUX_TMPDIR": tmpRoot}),
-	})
-	if err != nil {
-		t.Fatalf("runCycleTmux err = %v", err)
+	cases := []struct {
+		name          string
+		servers       []string
+		restartDaemon bool
+		hexokit       string
+		wantOps       []string
+	}{
+		{
+			name:          "empty hexokit with restartDaemon and rk-daemon",
+			servers:       []string{"alpha", "rk-daemon"},
+			restartDaemon: true,
+			hexokit:       "",
+			wantOps: []string{
+				"tmux -L alpha kill-server",
+				"tmux -L rk-daemon kill-server",
+			},
+		},
+		{
+			name:          "restartDaemon false without rk-daemon",
+			servers:       []string{"alpha", "beta"},
+			restartDaemon: false,
+			hexokit:       "/fake/bin/hexokit",
+			wantOps: []string{
+				"tmux -L alpha kill-server",
+				"tmux -L beta kill-server",
+			},
+		},
 	}
 
-	var ops []string
-	for _, c := range f.recordedCalls() {
-		ops = append(ops, filepath.Base(c.Name)+" "+strings.Join(c.Args, " "))
-	}
-	want := []string{
-		"tmux -L alpha kill-server",
-		"tmux -L beta kill-server",
-	}
-	if !slices.Equal(ops, want) {
-		t.Fatalf("ops = %v, want %v", ops, want)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			home := filepath.Join(t.TempDir(), "shll-home")
+			tmpRoot := t.TempDir()
+			installTmuxPathFake(t, "/usr/bin/tmux")
+
+			prevSleep := sleepCtxFn
+			t.Cleanup(func() { sleepCtxFn = prevSleep })
+			sleepCtxFn = func(context.Context, time.Duration) error { return nil }
+
+			f := &fakeRunner{}
+			installFakeRunner(t, f)
+
+			err := runCycleTmux(context.Background(), cycleTmuxOpts{
+				home:          home,
+				servers:       tc.servers,
+				restartDaemon: tc.restartDaemon,
+				hexokit:       tc.hexokit,
+				env:           envFunc(map[string]string{"TMUX_TMPDIR": tmpRoot}),
+			})
+			if err != nil {
+				t.Fatalf("runCycleTmux err = %v", err)
+			}
+
+			var ops []string
+			for _, c := range f.recordedCalls() {
+				ops = append(ops, filepath.Base(c.Name)+" "+strings.Join(c.Args, " "))
+			}
+			if !slices.Equal(ops, tc.wantOps) {
+				t.Fatalf("ops = %v, want %v", ops, tc.wantOps)
+			}
+		})
 	}
 }
 

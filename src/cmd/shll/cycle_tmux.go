@@ -18,10 +18,10 @@ import (
 )
 
 const (
-	cycleTmuxCmdName      = "_cycle-tmux"
-	allowMajorFlag        = "allow-major"
-	allowMajorFlagUsage   = "confirm major HexoKit upgrades and cycling live < 3.8 tmux servers on this computer"
-	rkDaemonServerName    = "rk-daemon"
+	cycleTmuxCmdName            = "_cycle-tmux"
+	allowMajorFlag              = "allow-major"
+	allowMajorFlagUsage         = "confirm major HexoKit upgrades and cycling live < 3.8 tmux servers on this computer"
+	rkDaemonServerName          = "rk-daemon"
 	cycleTmuxDefaultDelay       = 1 * time.Second
 	cycleTmuxOpTimeout          = 15 * time.Second
 	cycleTmuxSocketWaitTimeout  = 5 * time.Second

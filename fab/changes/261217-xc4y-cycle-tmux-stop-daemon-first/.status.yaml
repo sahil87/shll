@@ -7,15 +7,15 @@ issues: []
 progress:
     intake: done
     apply: done
-    review: active
-    hydrate: pending
+    review: done
+    hydrate: active
     ship: pending
     review-pr: pending
 plan:
     generated: true
     task_count: 4
     acceptance_count: 11
-    acceptance_completed: 0
+    acceptance_completed: 11
 confidence:
     certain: 4
     confident: 1
@@ -30,25 +30,26 @@ confidence:
         disambiguation: 87.0
 stage_metrics:
     intake: {started_at: "2026-12-17T04:33:24Z", driver: fab-new, iterations: 1, completed_at: "2026-12-17T04:39:48Z", first_started_at: "2026-12-17T04:33:24Z", active_s: 97}
-    apply: {started_at: "2026-12-17T04:39:48Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-17T04:44:11Z", first_started_at: "2026-12-17T04:39:48Z", active_s: 263}
-    review: {started_at: "2026-12-17T04:44:11Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-17T04:44:11Z"}
+    apply: {started_at: "2026-12-17T04:49:15Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-17T04:49:50Z", first_started_at: "2026-12-17T04:39:48Z", active_s: 298}
+    review: {started_at: "2026-12-17T04:49:50Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-17T04:50:42Z", first_started_at: "2026-12-17T04:44:11Z", active_s: 356}
+    hydrate: {started_at: "2026-12-17T04:50:42Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-17T04:50:42Z"}
 prs: []
 change_type_source: explicit
 base_branch: main
 true_impact:
-    added: 0
-    deleted: 0
-    net: 0
+    added: 612
+    deleted: 28
+    net: 584
     excluding:
-        added: 0
-        deleted: 0
-        net: 0
+        added: 303
+        deleted: 27
+        net: 276
     tests:
-        added: 0
-        deleted: 0
-        net: 0
-    computed_at: "2026-12-17T04:44:11Z"
+        added: 227
+        deleted: 4
+        net: 223
+    computed_at: "2026-12-17T04:49:50Z"
     computed_at_stage: apply
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-17T04:44:11Z
+last_updated: 2026-12-17T04:50:42Z

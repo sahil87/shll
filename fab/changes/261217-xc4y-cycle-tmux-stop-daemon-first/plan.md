@@ -89,35 +89,39 @@ After issuing `kill-server` for all target servers (`nonDaemon` and, when presen
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `runCycleTmux` in `src/cmd/shll/cycle_tmux.go` runs `hexokit daemon stop` with `prependPathEnv(home)` before every `tmux -L <s> kill-server` call (both `nonDaemon` and `rk-daemon`) when `(opts.restartDaemon || hasRkDaemon) && opts.hexokit != ""`
-- [ ] A-002 R2: `runCycleTmux` polls `${TMUX_TMPDIR:-/tmp}/tmux-<uid>/` for all killed server sockets via `waitForSocketsExit` (bounded by `cycleTmuxSocketPollInterval = 100ms` and `cycleTmuxSocketWaitTimeout = 5s`) before calling `hexokit daemon start --if-not-running`
-- [ ] A-003 R4: `docs/site/standards/update.md` reflects the stop-daemon-first and bounded socket-wait `_cycle-tmux` behavior, and `src/cmd/shll/standards/update.md` matches it byte-for-byte
+- [x] A-001 R1: `runCycleTmux` in `src/cmd/shll/cycle_tmux.go` runs `hexokit daemon stop` with `prependPathEnv(home)` before every `tmux -L <s> kill-server` call (both `nonDaemon` and `rk-daemon`) when `(opts.restartDaemon || hasRkDaemon) && opts.hexokit != ""`
+- [x] A-002 R2: `runCycleTmux` polls `${TMUX_TMPDIR:-/tmp}/tmux-<uid>/` for all killed server sockets via `waitForSocketsExit` (bounded by `cycleTmuxSocketPollInterval = 100ms` and `cycleTmuxSocketWaitTimeout = 5s`) before calling `hexokit daemon start --if-not-running`
+- [x] A-003 R4: `docs/site/standards/update.md` reflects the stop-daemon-first and bounded socket-wait `_cycle-tmux` behavior, and `src/cmd/shll/standards/update.md` matches it byte-for-byte
 
 ### Behavioral Correctness
 
-- [ ] A-004 R1: `TestRunCycleTmux_OrderingAndPathEnv` asserts `hexokit daemon stop` precedes `tmux -L alpha kill-server`, `tmux -L beta kill-server`, and `tmux -L rk-daemon kill-server`, followed by `hexokit daemon start --if-not-running`, `hexokit update --help`, and `hexokit update --post-swap` with `PATH=<home>/bin:...` on `daemon stop`, `daemon start`, and `update --post-swap`
+- [x] A-004 R1: `TestRunCycleTmux_OrderingAndPathEnv` asserts `hexokit daemon stop` precedes `tmux -L alpha kill-server`, `tmux -L beta kill-server`, and `tmux -L rk-daemon kill-server`, followed by `hexokit daemon start --if-not-running`, `hexokit update --help`, and `hexokit update --post-swap` with `PATH=<home>/bin:...` on `daemon stop`, `daemon start`, and `update --post-swap`
 
 ### Scenario Coverage
 
-- [ ] A-005 R3: Unit tests in `src/cmd/shll/cycle_tmux_test.go` cover sockets disappearing after N polls (daemon start runs only after removal) and immediate return with zero sleeps when sockets are already absent
-- [ ] A-006 R3: `just test` and `(cd src && go test -race ./...)` (including `TestStandardsEmbedMatchesCanonical` and `TestCycleTmuxCmd_HiddenFromHelpAndHelpDump`) pass with zero failures
+- [x] A-005 R3: Unit tests in `src/cmd/shll/cycle_tmux_test.go` cover sockets disappearing after N polls (daemon start runs only after removal) and immediate return with zero sleeps when sockets are already absent
+- [x] A-006 R3: `just test` and `(cd src && go test -race ./...)` (including `TestStandardsEmbedMatchesCanonical` and `TestCycleTmuxCmd_HiddenFromHelpAndHelpDump`) pass with zero failures
 
 ### Edge Cases & Error Handling
 
-- [ ] A-007 R2: When a socket file remains on disk past `cycleTmuxSocketWaitTimeout`, `waitForSocketsExit` exits cleanly without hanging and `runCycleTmux` still executes `hexokit daemon start --if-not-running`
-- [ ] A-008 R2: When `ctx` is cancelled while waiting for sockets to exit, `runCycleTmux` returns `ctx.Err()` promptly and does not invoke `hexokit daemon start`
-- [ ] A-009 R1: When `opts.hexokit == ""` or neither `opts.restartDaemon` nor `hasRkDaemon` is set, `daemon stop` is not invoked and `kill-server` still runs for target servers
+- [x] A-007 R2: When a socket file remains on disk past `cycleTmuxSocketWaitTimeout`, `waitForSocketsExit` exits cleanly without hanging and `runCycleTmux` still executes `hexokit daemon start --if-not-running`
+- [x] A-008 R2: When `ctx` is cancelled while waiting for sockets to exit, `runCycleTmux` returns `ctx.Err()` promptly and does not invoke `hexokit daemon start`
+- [x] A-009 R1: When `opts.hexokit == ""` or neither `opts.restartDaemon` nor `hasRkDaemon` is set, `daemon stop` is not invoked and `kill-server` still runs for target servers
 
 ### Code Quality
 
-- [ ] A-010 Pattern consistency: All subprocess invocations route through `internal/proc` with `context.WithTimeout` (Constitution Principle I); timeout and poll interval use named constants (no magic numbers); `runCycleTmux` and `waitForSocketsExit` remain focused and readable
-- [ ] A-011 No unnecessary duplication: `${TMUX_TMPDIR:-/tmp}/tmux-<uid>` socket-directory resolution is shared between `probeLiveOldTmuxServers` and `runCycleTmux` via `tmuxSocketDir(env)`
+- [x] A-010 Pattern consistency: All subprocess invocations route through `internal/proc` with `context.WithTimeout` (Constitution Principle I); timeout and poll interval use named constants (no magic numbers); `runCycleTmux` and `waitForSocketsExit` remain focused and readable
+- [x] A-011 No unnecessary duplication: `${TMUX_TMPDIR:-/tmp}/tmux-<uid>` socket-directory resolution is shared between `probeLiveOldTmuxServers` and `runCycleTmux` via `tmuxSocketDir(env)`
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- None — this change reorders existing teardown steps and adds bounded socket-exit polling without making existing code redundant
 
 ## Assumptions
 

@@ -11,3 +11,15 @@
 {"action":"done","event":"task","task":"T004","ts":"2026-12-17T04:44:11Z"}
 {"action":"exit","driver":"fab-fff","duration_s":263,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-17T04:44:11Z"}
 {"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-17T04:44:11Z"}
+{"action":"start","cli":"pi","effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-neon","run":"6b4e0d68","rung":"pane","stage":"review","ts":"2026-12-17T04:45:34Z"}
+{"action":"end","cli":"pi","duration_s":207,"effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-neon","run":"6b4e0d68","rung":"pane","stage":"review","state":"done","ts":"2026-12-17T04:49:01Z"}
+{"action":"exit","duration_s":304,"event":"stage-transition","stage":"review","state":"failed","ts":"2026-12-17T04:49:15Z"}
+{"event":"review","result":"failed","ts":"2026-12-17T04:49:15Z"}
+{"action":"re-entry","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-17T04:49:15Z"}
+{"action":"exit","driver":"fab-fff","duration_s":35,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-17T04:49:50Z"}
+{"action":"re-entry","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-17T04:49:50Z"}
+{"action":"start","cli":"pi","effort":"high","event":"dispatch","kind":"continuation","model":"google-vertex/gemini-4-neon","run":"a1822531","rung":"pane","stage":"review","ts":"2026-12-17T04:49:59Z"}
+{"action":"end","cli":"pi","duration_s":31,"effort":"high","event":"dispatch","kind":"continuation","model":"google-vertex/gemini-4-neon","run":"a1822531","rung":"pane","stage":"review","state":"done","ts":"2026-12-17T04:50:30Z"}
+{"action":"exit","driver":"fab-fff","duration_s":52,"event":"stage-transition","stage":"review","state":"done","ts":"2026-12-17T04:50:42Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"hydrate","ts":"2026-12-17T04:50:42Z"}
+{"event":"review","result":"passed","ts":"2026-12-17T04:50:42Z"}
