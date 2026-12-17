@@ -87,33 +87,33 @@
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `src/internal/versions/versions.go` defines `manifestURLDefault = "https://shll.ai/versions.json"`, sets `manifestURLs = []string{manifestURLDefault}`, and has no `manifestURLFallback` constant or `hexokit.com` reference
-- [ ] A-002 R2: `src/cmd/shll/check_updates.go`, `src/cmd/shll/update.go`, and `src/cmd/shll/uninstall.go` reference `shll.ai/versions.json` and `https://shll.ai/install` with no `hexokit.com/versions.json` or `hexokit.com/install` strings
-- [ ] A-003 R3: `docs/site/skill.md` and synced `src/cmd/shll/skill/skill.md`, plus `README.md`, `docs/site/install.md`, and `docs/site/workflows.md`, use `shll.ai/versions.json` and `https://shll.ai/install` while preserving `hexokit.com` website/docs/telemetry URLs
-- [ ] A-004 R4: `.github/workflows/release.yml` builds and publishes the GitHub Release without any `Update Homebrew tap` step or `HOMEBREW_TAP_TOKEN` reference
+- [x] A-001 R1: `src/internal/versions/versions.go` defines `manifestURLDefault = "https://shll.ai/versions.json"`, sets `manifestURLs = []string{manifestURLDefault}`, and has no `manifestURLFallback` constant or `hexokit.com` reference
+- [x] A-002 R2: `src/cmd/shll/check_updates.go`, `src/cmd/shll/update.go`, and `src/cmd/shll/uninstall.go` reference `shll.ai/versions.json` and `https://shll.ai/install` with no `hexokit.com/versions.json` or `hexokit.com/install` strings
+- [x] A-003 R3: `docs/site/skill.md` and synced `src/cmd/shll/skill/skill.md`, plus `README.md`, `docs/site/install.md`, and `docs/site/workflows.md`, use `shll.ai/versions.json` and `https://shll.ai/install` while preserving `hexokit.com` website/docs/telemetry URLs
+- [x] A-004 R4: `.github/workflows/release.yml` builds and publishes the GitHub Release without any `Update Homebrew tap` step or `HOMEBREW_TAP_TOKEN` reference
 
 ### Behavioral Correctness
 
-- [ ] A-005 R1: `src/internal/versions/versions_test.go` passes `TestSetTransportForTest_CollapsesToSingleURL` asserting the single-element production `manifestURLs` (`manifestURLDefault`) and all manifest fetch tests pass
-- [ ] A-006 R2: `src/cmd/shll/uninstall_test.go` and `src/cmd/shll/check_updates_test.go` pass asserting `curl -fsSL https://shll.ai/install | sh` and manifest resolution behavior
+- [x] A-005 R1: `src/internal/versions/versions_test.go` passes `TestSetTransportForTest_CollapsesToSingleURL` asserting the single-element production `manifestURLs` (`manifestURLDefault`) and all manifest fetch tests pass
+- [x] A-006 R2: `src/cmd/shll/uninstall_test.go` and `src/cmd/shll/check_updates_test.go` pass asserting `curl -fsSL https://shll.ai/install | sh` and manifest resolution behavior
 
 ### Removal Verification
 
-- [ ] A-007 R1: `manifestURLFallback` and `https://hexokit.com/versions.json` are completely removed from `src/`
-- [ ] A-008 R4: `.github/formula-template.rb` is deleted and no references to `formula-template.rb` or `homebrew-tap` remain in `.github/workflows/release.yml`
+- [x] A-007 R1: `manifestURLFallback` and `https://hexokit.com/versions.json` are completely removed from `src/`
+- [x] A-008 R4: `.github/formula-template.rb` is deleted and no references to `formula-template.rb` or `homebrew-tap` remain in `.github/workflows/release.yml`
 
 ### Scenario Coverage
 
-- [ ] A-009 R3: `just test` (covering both `src` and `src/telemetry` Go modules, including `TestShllSkillEmbedMatchesCanonical`), `go vet`, and `node --test site/build.test.mjs` all pass cleanly
+- [x] A-009 R3: `just test` (covering both `src` and `src/telemetry` Go modules, including `TestShllSkillEmbedMatchesCanonical`), `go vet`, and `node --test site/build.test.mjs` all pass cleanly
 
 ### Edge Cases & Error Handling
 
-- [ ] A-010 R1: `SetTransportForTest` restores the 1-element production `manifestURLs` slice cleanly without out-of-bounds indexing and `FetchManifest` still returns `ErrUnavailable` on non-200, malformed JSON, or unsupported schema
+- [x] A-010 R1: `SetTransportForTest` restores the 1-element production `manifestURLs` slice cleanly without out-of-bounds indexing and `FetchManifest` still returns `ErrUnavailable` on non-200, malformed JSON, or unsupported schema
 
 ### Code Quality
 
-- [ ] A-011 Pattern consistency: Changes follow surrounding Go/YAML conventions, named constants (`manifestURLDefault`, `sourceFlagUsage`, `shllFarewellMsg`) are preserved without magic strings, and `gofmt -l .` in `src` reports no unformatted files
-- [ ] A-012 No unnecessary duplication: `internal/releases` continues delegating manifest resolution to `versions.FetchManifest` with no duplicated manifest URL constants
+- [x] A-011 Pattern consistency: Changes follow surrounding Go/YAML conventions, named constants (`manifestURLDefault`, `sourceFlagUsage`, `shllFarewellMsg`) are preserved without magic strings, and `gofmt -l .` in `src` reports no unformatted files
+- [x] A-012 No unnecessary duplication: `internal/releases` continues delegating manifest resolution to `versions.FetchManifest` with no duplicated manifest URL constants
 
 ## Notes
 
