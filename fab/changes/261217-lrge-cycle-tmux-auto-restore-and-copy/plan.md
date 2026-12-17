@@ -85,42 +85,46 @@ Go source changes SHALL be confined to `src/cmd/shll/cycle_tmux.go` and `src/cmd
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `runCycleTmux` invokes `hexokit mux snapshot restore <s> --resume` with `pathEnv` and `cycleTmuxRestoreTimeout` (45 s) for each server in `nonDaemon` after `daemon start --if-not-running` and optional `update --post-swap`, never passing `rk-daemon`
-- [ ] A-002 R2: Per-server restore failures (non-zero exit or error) are non-fatal; `runCycleTmux` continues restoring subsequent `nonDaemon` servers and returns `nil`
-- [ ] A-003 R3: `majorRefusalHexokitFmt`, `majorRefusalTmuxFmt`, and `detachedCycleNoteFmt` match the updated copy requirements (no HexoKit UI major-update prompt claim; automatic snapshot/restore and brief disconnect noted; detached note says cycling & restoring)
+- [x] A-001 R1: `runCycleTmux` invokes `hexokit mux snapshot restore <s> --resume` with `pathEnv` and `cycleTmuxRestoreTimeout` (45 s) for each server in `nonDaemon` after `daemon start --if-not-running` and optional `update --post-swap`, never passing `rk-daemon`
+- [x] A-002 R2: Per-server restore failures (non-zero exit or error) are non-fatal; `runCycleTmux` continues restoring subsequent `nonDaemon` servers and returns `nil`
+- [x] A-003 R3: `majorRefusalHexokitFmt`, `majorRefusalTmuxFmt`, and `detachedCycleNoteFmt` match the updated copy requirements (no HexoKit UI major-update prompt claim; automatic snapshot/restore and brief disconnect noted; detached note says cycling & restoring)
 
 ### Behavioral Correctness
 
-- [ ] A-004 R1: When `restartDaemon` is `false` or `hexokit` is empty, `runCycleTmux` does not invoke `mux snapshot restore`
-- [ ] A-005 R3: Existing `update_test.go` refusal tests continue passing without modifying `src/cmd/shll/update_test.go`
+- [x] A-004 R1: When `restartDaemon` is `false` or `hexokit` is empty, `runCycleTmux` does not invoke `mux snapshot restore`
+- [x] A-005 R3: Existing `update_test.go` refusal tests continue passing without modifying `src/cmd/shll/update_test.go`
 
 ### Scenario Coverage
 
-- [ ] A-006 R1: `TestRunCycleTmux_OrderingAndPathEnv` asserts the full subprocess order through `mux snapshot restore alpha --resume` and `mux snapshot restore beta --resume`, excludes `rk-daemon`, and verifies `PATH=<shll-home>/bin` prefix on restore invocations
-- [ ] A-007 R2: A dedicated test in `src/cmd/shll/cycle_tmux_test.go` exercises a failing restore on the first server and verifies the second server still restores with `pathEnv`
-- [ ] A-008 R3: A unit test in `src/cmd/shll/cycle_tmux_test.go` asserts the refusal and detached-cycle copy invariants
+- [x] A-006 R1: `TestRunCycleTmux_OrderingAndPathEnv` asserts the full subprocess order through `mux snapshot restore alpha --resume` and `mux snapshot restore beta --resume`, excludes `rk-daemon`, and verifies `PATH=<shll-home>/bin` prefix on restore invocations
+- [x] A-007 R2: A dedicated test in `src/cmd/shll/cycle_tmux_test.go` exercises a failing restore on the first server and verifies the second server still restores with `pathEnv`
+- [x] A-008 R3: A unit test in `src/cmd/shll/cycle_tmux_test.go` asserts the refusal and detached-cycle copy invariants
 
 ### Edge Cases & Error Handling
 
-- [ ] A-009 R2: When `nonDaemon` is empty (e.g. only `rk-daemon` was cycled), the restore loop is a clean no-op
+- [x] A-009 R2: When `nonDaemon` is empty (e.g. only `rk-daemon` was cycled), the restore loop is a clean no-op
 
 ### Code Quality
 
-- [ ] A-010 Pattern consistency: New helper and tests follow surrounding `cycle_tmux.go` / `cycle_tmux_test.go` naming, style, and `fakeRunner` patterns
-- [ ] A-011 No unnecessary duplication: Existing `proc.RunCapturedEnv` and `prependPathEnv` helpers are reused
-- [ ] A-012 Named constants: The 45 s restore timeout is declared as a named constant (`cycleTmuxRestoreTimeout`), with no magic numbers
-- [ ] A-013 Function size: Restore loop is extracted into a focused helper (`restoreCycledServers`) so `runCycleTmux` does not grow into a god function
-- [ ] A-014 Sub-tool CLI delegation: Restore delegates to `hexokit mux snapshot restore` rather than reimplementing snapshot logic
+- [x] A-010 Pattern consistency: New helper and tests follow surrounding `cycle_tmux.go` / `cycle_tmux_test.go` naming, style, and `fakeRunner` patterns
+- [x] A-011 No unnecessary duplication: Existing `proc.RunCapturedEnv` and `prependPathEnv` helpers are reused
+- [x] A-012 Named constants: The 45 s restore timeout is declared as a named constant (`cycleTmuxRestoreTimeout`), with no magic numbers
+- [x] A-013 Function size: Restore loop is extracted into a focused helper (`restoreCycledServers`) so `runCycleTmux` does not grow into a god function
+- [x] A-014 Sub-tool CLI delegation: Restore delegates to `hexokit mux snapshot restore` rather than reimplementing snapshot logic
 
 ### Security
 
-- [ ] A-015 R4: All subprocess invocations route through `internal/proc` (`proc.RunCapturedEnv`) with bounded `context.WithTimeout` and explicit argument slices (Constitution Principle I); no direct `os/exec` calls or shell strings
+- [x] A-015 R4: All subprocess invocations route through `internal/proc` (`proc.RunCapturedEnv`) with bounded `context.WithTimeout` and explicit argument slices (Constitution Principle I); no direct `os/exec` calls or shell strings
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+None — this change adds new functionality without making existing code redundant.
 
 ## Assumptions
 
