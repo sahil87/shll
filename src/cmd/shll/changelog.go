@@ -281,19 +281,20 @@ type resolvedChangelog struct {
 // rather than erroring).
 func resolveChangelog(ctx context.Context, home string, specs []changelogSpec, bare bool) []resolvedChangelog {
 	out := make([]resolvedChangelog, len(specs))
+	hasLegacyTap := newLegacyBrewTapChecker(ctx)
 	var wg sync.WaitGroup
 	for i, s := range specs {
 		wg.Add(1)
 		go func(i int, s changelogSpec) {
 			defer wg.Done()
-			out[i] = resolveOneSpec(ctx, home, s, bare)
+			out[i] = resolveOneSpec(ctx, home, s, bare, hasLegacyTap)
 		}(i, s)
 	}
 	wg.Wait()
 	return out
 }
 
-func resolveOneSpec(ctx context.Context, home string, s changelogSpec, bare bool) resolvedChangelog {
+func resolveOneSpec(ctx context.Context, home string, s changelogSpec, bare bool, hasLegacyTap func() bool) resolvedChangelog {
 	repo := repoForSpec(s)
 	if s.explicit {
 		old, new := changelog.NormalizeVer(s.old), changelog.NormalizeVer(s.new)
@@ -301,7 +302,7 @@ func resolveOneSpec(ctx context.Context, home string, s changelogSpec, bare bool
 	}
 
 	// No-range: installed → latest.
-	installed := installedVersionForSpec(ctx, home, s)
+	installed := installedVersionForSpec(ctx, home, s, hasLegacyTap)
 	if installed == "" {
 		// Not installed. Bare sweep → skip silently (graceful degradation);
 		// explicitly named → error.
@@ -361,12 +362,12 @@ func repoForSpec(s changelogSpec) string {
 // delegated Probe spec (`rk desktop status`) for a non-brew one (never a brew
 // read on a formula-less entry). "" means not installed (or the probe could not
 // report it).
-func installedVersionForSpec(ctx context.Context, home string, s changelogSpec) string {
+func installedVersionForSpec(ctx context.Context, home string, s changelogSpec, hasLegacyTap func() bool) string {
 	if s.self {
-		_, v := probeInstalledVersionAny(ctx, home, shllSelf)
+		_, v := probeInstalledVersionAny(ctx, home, shllSelf, hasLegacyTap)
 		return v
 	}
-	_, v := probeInstalledVersionAny(ctx, home, Roster[s.rosterIx])
+	_, v := probeInstalledVersionAny(ctx, home, Roster[s.rosterIx], hasLegacyTap)
 	return v
 }
 

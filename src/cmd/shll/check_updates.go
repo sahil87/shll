@@ -249,24 +249,25 @@ func checkUpdateTargets() []checkTarget {
 // already-fetched manifest with no further network access.
 func resolveCheckUpdates(ctx context.Context, home string, targets []checkTarget, source string, manifest versions.Manifest) []checkUpdateRow {
 	rows := make([]checkUpdateRow, len(targets))
+	hasLegacyTap := newLegacyBrewTapChecker(ctx)
 	var wg sync.WaitGroup
 	for i, tgt := range targets {
 		wg.Add(1)
 		go func(i int, tgt checkTarget) {
 			defer wg.Done()
-			rows[i] = resolveOneTarget(ctx, home, tgt, source, manifest)
+			rows[i] = resolveOneTarget(ctx, home, tgt, source, manifest, hasLegacyTap)
 		}(i, tgt)
 	}
 	wg.Wait()
 	return rows
 }
 
-func resolveOneTarget(ctx context.Context, home string, tgt checkTarget, source string, manifest versions.Manifest) checkUpdateRow {
+func resolveOneTarget(ctx context.Context, home string, tgt checkTarget, source string, manifest versions.Manifest, hasLegacyTap func() bool) checkUpdateRow {
 	row := checkUpdateRow{name: tgt.name, formulaLeaf: tgt.formulaLeaf}
 	if tgt.name == shllSelf.Name {
-		_, row.installed = probeInstalledVersionAny(ctx, home, shllSelf)
+		_, row.installed = probeInstalledVersionAny(ctx, home, shllSelf, hasLegacyTap)
 	} else {
-		_, row.installed = probeInstalledVersionAny(ctx, home, tgt.tool)
+		_, row.installed = probeInstalledVersionAny(ctx, home, tgt.tool, hasLegacyTap)
 	}
 
 	switch source {

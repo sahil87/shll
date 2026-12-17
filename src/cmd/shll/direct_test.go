@@ -211,8 +211,8 @@ func TestCleanupLegacyBrewFormulas(t *testing.T) {
 		if req.Name != brewBinary {
 			return proc.Result{Err: proc.ErrNotFound}
 		}
-		if len(req.Args) == 1 && req.Args[0] == "--version" {
-			return proc.Result{Stdout: []byte("Homebrew 4.4\n")}
+		if len(req.Args) == 1 && req.Args[0] == "tap" {
+			return proc.Result{Stdout: []byte(tapName + "\n")}
 		}
 		if len(req.Args) == 4 && req.Args[0] == "list" && req.Args[3] == formulaPrefix+"wt" {
 			return proc.Result{Stdout: []byte("wt 0.4.0\n")}
@@ -251,4 +251,38 @@ func TestCleanupLegacyBrewFormulas(t *testing.T) {
 	if !strings.Contains(stderr.String(), "warning: could not uninstall legacy Homebrew formula sahil87/tap/gig") {
 		t.Errorf("stderr missing non-fatal warning for gig: %q", stderr.String())
 	}
+	for _, c := range f.recordedCalls() {
+		if c.Name == brewBinary {
+			assertBrewQuietEnv(t, c)
+		}
+	}
+}
+
+func TestCleanupLegacyBrewFormulas_NoTapFastPath(t *testing.T) {
+	home := t.TempDir()
+	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+		if req.Name == brewBinary && slices.Equal(req.Args, []string{"tap"}) {
+			return proc.Result{Stdout: []byte("homebrew/cask\n")}
+		}
+		t.Errorf("unexpected call when sahil87/tap is absent: %s %v", req.Name, req.Args)
+		return proc.Result{ExitCode: 1}
+	}}
+	installFakeRunner(t, f)
+
+	var stdout, stderr bytes.Buffer
+	got := cleanupLegacyBrewFormulas(context.Background(), home, &stdout, &stderr, "shll update", []string{
+		formulaPrefix + "wt",
+		formulaPrefix + "hop",
+	})
+	if len(got) != 0 {
+		t.Fatalf("uninstalled = %v, want empty", got)
+	}
+	if stdout.Len() != 0 || stderr.Len() != 0 {
+		t.Fatalf("expected silent fast-path, got stdout=%q stderr=%q", stdout.String(), stderr.String())
+	}
+	calls := f.recordedCalls()
+	if len(calls) != 1 || calls[0].Name != brewBinary || !slices.Equal(calls[0].Args, []string{"tap"}) || calls[0].Transport != proc.TransportCaptureAll {
+		t.Fatalf("calls = %+v, want single quiet brew tap probe", calls)
+	}
+	assertBrewQuietEnv(t, calls[0])
 }

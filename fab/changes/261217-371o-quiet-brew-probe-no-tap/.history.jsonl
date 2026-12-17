@@ -1,0 +1,8 @@
+{"action":"enter","driver":"fab-new","event":"stage-transition","stage":"intake","ts":"2026-12-17T07:44:23Z"}
+{"args":"Avoid Homebrew API download and No available formula error spam when sahil87/tap is not tapped","cmd":"fab-new","event":"command","ts":"2026-12-17T07:44:23Z"}
+{"delta":"+0.0","event":"confidence","score":5,"trigger":"calc-score","ts":"2026-12-17T07:47:51Z"}
+{"action":"exit","duration_s":208,"event":"stage-transition","stage":"intake","state":"ready","ts":"2026-12-17T07:47:51Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-17T07:48:09Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-17T07:48:15Z"}
+{"action":"exit","driver":"fab-fff","duration_s":354,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-17T07:54:09Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-17T07:54:09Z"}

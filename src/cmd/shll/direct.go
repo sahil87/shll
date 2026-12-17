@@ -211,11 +211,11 @@ func runPostUpdateHook(ctx context.Context, home string, stdout, stderr io.Write
 }
 
 // cleanupLegacyBrewFormulas uninstalls any legacy Homebrew tap formulas for the
-// given formula list when `brew` is on PATH. Best-effort: logs a migration note
-// on success and warns on failure without failing the run. Returns the formulas
-// that were successfully uninstalled.
+// given formula list when sahil87/tap is tapped. Best-effort: logs a migration
+// note on success and warns on failure without failing the run. Returns the
+// formulas that were successfully uninstalled.
 func cleanupLegacyBrewFormulas(ctx context.Context, home string, stdout, stderr io.Writer, cmdPrefix string, formulas []string) []string {
-	if len(formulas) == 0 || !hasBrew(ctx) {
+	if len(formulas) == 0 || !hasLegacyBrewTap(ctx) {
 		return nil
 	}
 	binDir := releases.BinDir(home)
@@ -228,7 +228,7 @@ func cleanupLegacyBrewFormulas(ctx context.Context, home string, stdout, stderr 
 		if !installed {
 			continue
 		}
-		code, err := runStreamedChild(ctx, stdout, stderr, brewBinary, "uninstall", "--ignore-dependencies", formula)
+		code, err := runStreamedChildEnv(ctx, stdout, stderr, brewQuietEnv, brewBinary, "uninstall", "--ignore-dependencies", formula)
 		if err != nil || code != 0 {
 			fmt.Fprintf(stderr, "%s: "+legacyBrewCleanWarn+"\n", cmdPrefix, formula)
 			continue
@@ -259,9 +259,16 @@ func pathContainsDir(pathEnv, dir string) bool {
 
 // probeInstalledVersionAny resolves a tool's installed version across direct
 // managed layout, PATH `--version` probe (or delegated Probe), and optional
-// Homebrew fallback (only when brew is present). Used by Brew-free
-// `check-updates` and `changelog`.
-func probeInstalledVersionAny(ctx context.Context, home string, t Tool) (installed bool, version string) {
+// Homebrew fallback (only when sahil87/tap is tapped). If hasLegacyTap is nil,
+// falls back to hasLegacyBrewTap(ctx). Used by Brew-free `check-updates` and
+// `changelog`.
+func probeInstalledVersionAny(ctx context.Context, home string, t Tool, hasLegacyTap func() bool) (installed bool, version string) {
+	tapPresent := func() bool {
+		if hasLegacyTap != nil {
+			return hasLegacyTap()
+		}
+		return hasLegacyBrewTap(ctx)
+	}
 	if t.Probe != nil {
 		return probeToolInstalledVersion(ctx, t)
 	}
@@ -271,7 +278,7 @@ func probeInstalledVersionAny(ctx context.Context, home string, t Tool) (install
 		}
 	}
 	if t.Name == shllTargetToken {
-		if hasBrew(ctx) {
+		if tapPresent() {
 			if ok, ver := probeInstalledVersion(ctx, shllFormula); ok {
 				return true, changelog.NormalizeVer(ver)
 			}
@@ -286,7 +293,7 @@ func probeInstalledVersionAny(ctx context.Context, home string, t Tool) (install
 			return true, changelog.NormalizeVer(v)
 		}
 	}
-	if t.brewManaged() && hasBrew(ctx) {
+	if t.brewManaged() && tapPresent() {
 		if ok, ver := probeInstalledVersion(ctx, t.Formula); ok {
 			return true, changelog.NormalizeVer(ver)
 		}

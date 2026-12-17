@@ -170,13 +170,13 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 		selected = Roster
 	}
 
-	brewPresent := hasBrew(ctx)
+	hasLegacyTap := hasLegacyBrewTap(ctx)
 	var directCandidates []updateDirectTarget
 	var delegatedTargets []Tool
 	hexokitInDirect := false
 
 	if wholeRoster || selfSelected {
-		before, hasDirect, fromBrew := directOrLegacyBeforeVersion(ctx, home, brewPresent, shllSelf, shllFormula, true)
+		before, hasDirect, fromBrew := directOrLegacyBeforeVersion(ctx, home, hasLegacyTap, shllSelf, shllFormula, true)
 		directCandidates = append(directCandidates, updateDirectTarget{
 			tool:      shllSelf,
 			spec:      shllSelf.releaseSpec(),
@@ -206,7 +206,7 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 			if t.Name == hexokitToolName {
 				hexokitInDirect = true
 			}
-			before, hasDirect, fromBrew := directOrLegacyBeforeVersion(ctx, home, brewPresent, t, t.Formula, false)
+			before, hasDirect, fromBrew := directOrLegacyBeforeVersion(ctx, home, hasLegacyTap, t, t.Formula, false)
 			directCandidates = append(directCandidates, updateDirectTarget{
 				tool:      t,
 				spec:      t.releaseSpec(),
@@ -318,7 +318,7 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 	}
 
 	var legacyCleanups []string
-	if brewPresent {
+	if hasLegacyTap {
 		for _, c := range directCandidates {
 			if c.formula == "" || (!c.hasDirect && !c.needsSwap) {
 				continue
@@ -465,7 +465,7 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 
 	// Best-effort legacy Homebrew cleanup for every target now verified under <home>/libexec/.
 	var uninstalledLegacy []string
-	if brewPresent {
+	if hasLegacyTap {
 		var verifiedFormulas []string
 		for _, c := range directCandidates {
 			if c.formula == "" {
@@ -596,11 +596,11 @@ func spawnDetachedTmuxCycle(home string, servers []string, hexokitSwapped bool, 
 	fmt.Fprintf(stdout, detachedCycleNoteFmt+"\n", strings.Join(servers, ", "))
 }
 
-func directOrLegacyBeforeVersion(ctx context.Context, home string, brewPresent bool, t Tool, formula string, isSelf bool) (before string, hasDirect, fromBrew bool) {
+func directOrLegacyBeforeVersion(ctx context.Context, home string, hasLegacyTap bool, t Tool, formula string, isSelf bool) (before string, hasDirect, fromBrew bool) {
 	if ver, ok := releases.InstalledVersion(home, t.Name, t.primaryBinary()); ok {
 		return changelog.NormalizeVer(ver), true, false
 	}
-	if brewPresent && formula != "" {
+	if hasLegacyTap && formula != "" {
 		if installed, ver := probeInstalledVersion(ctx, formula); installed {
 			if ver != "" {
 				return changelog.NormalizeVer(ver), false, true

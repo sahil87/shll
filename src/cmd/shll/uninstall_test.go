@@ -44,8 +44,8 @@ func (b *brewKegs) respond(req proc.Request) proc.Result {
 		return proc.Result{Err: proc.ErrNotFound}
 	}
 	switch {
-	case slices.Equal(req.Args, []string{"--version"}):
-		return proc.Result{}
+	case slices.Equal(req.Args, []string{"tap"}):
+		return proc.Result{Stdout: []byte(tapName + "\n")}
 	case len(req.Args) == 4 && slices.Equal(req.Args[:3], []string{"list", "--formula", "--versions"}):
 		if versions, ok := b.installed[req.Args[3]]; ok {
 			return proc.Result{Stdout: []byte(req.Args[3] + " " + strings.Join(versions, " ") + "\n")}
@@ -591,5 +591,61 @@ func TestUninstall_DirectDryRunNoDeletes(t *testing.T) {
 	}
 	if _, ok := releases.InstalledVersion(home, "wt", "wt"); !ok {
 		t.Errorf("dry-run must not delete wt")
+	}
+}
+
+func TestUninstall_BrewWithoutTapSkipsFormulaProbes(t *testing.T) {
+	t.Setenv(releases.EnvShllHome, filepath.Join(t.TempDir(), "empty-shll"))
+
+	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+		if req.Name == brewBinary && slices.Equal(req.Args, []string{"tap"}) {
+			return proc.Result{Stdout: []byte("homebrew/cask\n")}
+		}
+		t.Errorf("unexpected call when sahil87/tap is absent: %s %v", req.Name, req.Args)
+		return proc.Result{ExitCode: 1}
+	}}
+	installFakeRunner(t, f)
+
+	var stdout, stderr bytes.Buffer
+	if err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, nil); err != nil {
+		t.Fatalf("runUninstall() = %v, stderr: %s", err, &stderr)
+	}
+	if !strings.Contains(stdout.String(), uninstallNothingMsg) {
+		t.Errorf("stdout = %q, want %q", stdout.String(), uninstallNothingMsg)
+	}
+	if stderr.Len() != 0 {
+		t.Errorf("stderr = %q, want empty", stderr.String())
+	}
+	calls := f.recordedCalls()
+	if len(calls) != 1 || calls[0].Name != brewBinary || !slices.Equal(calls[0].Args, []string{"tap"}) {
+		t.Fatalf("calls = %+v, want exactly 1 brew tap call", calls)
+	}
+	assertBrewQuietEnv(t, calls[0])
+}
+
+func TestUninstall_BrewTapFailureAbortsBeforeRemoval(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "shll-home")
+	t.Setenv(releases.EnvShllHome, home)
+	wtTool, _ := rosterTool("wt")
+	seedDirectInstall(t, home, "wt", "0.5.0", map[string]string{"wt": "wt"}, wtTool.releaseSpec().Symlinks)
+
+	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+		if req.Name == brewBinary && slices.Equal(req.Args, []string{"tap"}) {
+			return proc.Result{ExitCode: 2, Stderr: []byte("Error: Cellar unreadable\n")}
+		}
+		return proc.Result{ExitCode: 1}
+	}}
+	installFakeRunner(t, f)
+
+	var stdout, stderr bytes.Buffer
+	err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, nil)
+	if !errors.Is(err, errSilent) {
+		t.Fatalf("runUninstall() = %v, want errSilent when brew tap fails", err)
+	}
+	if !strings.Contains(stderr.String(), "could not read Homebrew inventory") {
+		t.Errorf("stderr = %q, want inventory error", stderr.String())
+	}
+	if _, ok := releases.InstalledVersion(home, "wt", "wt"); !ok {
+		t.Errorf("direct-installed wt must not be removed when brew inventory fails")
 	}
 }

@@ -100,14 +100,10 @@ func runUninstall(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer
 		return errSilent
 	}
 
-	brewPresent := hasBrew(ctx)
-	var brewInventory map[string]string
-	if brewPresent {
-		brewInventory, err = installedTapFormulae(ctx, suiteFormulae())
-		if err != nil {
-			fmt.Fprintf(stderr, uninstallInventoryErrorFmt+"\n", err)
-			return errSilent
-		}
+	brewInventory, err := installedTapFormulae(ctx, suiteFormulae())
+	if err != nil {
+		fmt.Fprintf(stderr, uninstallInventoryErrorFmt+"\n", err)
+		return errSilent
 	}
 
 	directTargets := collectDirectUninstallTargets(home)
@@ -163,7 +159,7 @@ func runUninstall(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer
 	brewRanZero := len(brewTargets) == 0
 	if len(brewTargets) > 0 {
 		argv := brewUninstallArgv(brewTargets)
-		code, err := runStreamedChild(ctx, stdout, stderr, argv...)
+		code, err := runStreamedChildEnv(ctx, stdout, stderr, brewQuietEnv, argv...)
 		if err != nil {
 			fmt.Fprintf(stderr, uninstallFailedFmt+"\n", err)
 			return errSilent

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -264,8 +265,8 @@ func TestUpdate_LegacyHomebrewMigrationCleanup(t *testing.T) {
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
 		if req.Name == brewBinary {
 			switch {
-			case len(req.Args) == 1 && req.Args[0] == "--version":
-				return proc.Result{Stdout: []byte("Homebrew 4.4\n")}
+			case len(req.Args) == 1 && req.Args[0] == "tap":
+				return proc.Result{Stdout: []byte(tapName + "\n")}
 			case len(req.Args) == 4 && req.Args[0] == "list" && req.Args[3] == formulaPrefix+"wt":
 				return proc.Result{Stdout: []byte("wt 0.4.0\n")}
 			case len(req.Args) == 3 && req.Args[0] == "uninstall" && req.Args[1] == "--ignore-dependencies" && req.Args[2] == formulaPrefix+"wt":
@@ -282,6 +283,11 @@ func TestUpdate_LegacyHomebrewMigrationCleanup(t *testing.T) {
 	}
 	if !invocationsContain(f.recordedCalls(), brewBinary, "uninstall", "--ignore-dependencies", formulaPrefix+"wt") {
 		t.Errorf("expected legacy brew uninstall for wt, calls: %+v", f.recordedCalls())
+	}
+	for _, c := range f.recordedCalls() {
+		if c.Name == brewBinary {
+			assertBrewQuietEnv(t, c)
+		}
 	}
 	if !strings.Contains(stdout.String(), "uninstalled legacy Homebrew formula sahil87/tap/wt") {
 		t.Errorf("stdout missing migration note:\n%s", stdout.String())
@@ -721,8 +727,8 @@ func TestUpdate_ShllBrewMigrationPersistsPathAndReloadHint(t *testing.T) {
 		return &fakeRunner{respond: func(req proc.Request) proc.Result {
 			if req.Name == brewBinary {
 				switch {
-				case len(req.Args) == 1 && req.Args[0] == "--version":
-					return proc.Result{Stdout: []byte("Homebrew 4.4\n")}
+				case len(req.Args) == 1 && req.Args[0] == "tap":
+					return proc.Result{Stdout: []byte(tapName + "\n")}
 				case len(req.Args) == 4 && req.Args[0] == "list" && req.Args[3] == shllFormula:
 					return proc.Result{Stdout: []byte("shll 0.3.9\n")}
 				case len(req.Args) == 3 && req.Args[0] == "uninstall" && req.Args[1] == "--ignore-dependencies" && req.Args[2] == shllFormula:
@@ -1129,6 +1135,88 @@ func TestUpdate_ManagedTmuxUpgradesAndSkipsWhenLatest(t *testing.T) {
 					t.Errorf("up-to-date tmux should not be swapped, got %q", string(gotBytes))
 				}
 			}
+		})
+	}
+}
+
+func TestUpdate_BrewWithoutTapSkipsLegacyProbes(t *testing.T) {
+	assets := defaultDirectAssets()
+	assets["shll"] = fakeAssetSpec{version: "0.9.0", files: map[string]string{"shll": "shll-v9"}}
+	startReleaseServer(t, assets, &fakeAssetSpec{
+		version: "3.8a-hk1",
+		files:   map[string]string{"tmux": "tmux-v38"},
+	}, "")
+	installTmuxPathFake(t, "")
+	clSrv := httptest.NewServer(http.NotFoundHandler())
+	defer clSrv.Close()
+	restoreCL := changelog.SetTransportForTest(clSrv.URL, clSrv.Client())
+	defer restoreCL()
+
+	for _, tc := range []struct {
+		name         string
+		seedExisting bool
+	}{
+		{name: "fresh host with brew but no sahil87/tap", seedExisting: false},
+		{name: "direct-installed host with brew but no sahil87/tap", seedExisting: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env, dir := installWiredEnvDir(t)
+			home := filepath.Join(dir, "shll-home")
+			if tc.seedExisting {
+				seedDirectInstall(t, home, "shll", "0.8.0", map[string]string{"shll": "shll-v8"}, shllSelf.releaseSpec().Symlinks)
+				seedDirectInstall(t, home, "tmux", "3.8a-hk1", map[string]string{"tmux": "tmux-v38"}, releases.TmuxSpec().Symlinks)
+				for _, tool := range Roster {
+					if !tool.directManaged() {
+						continue
+					}
+					spec := tool.releaseSpec()
+					seedVer := "0.1.0"
+					if tool.Name == hexokitToolName {
+						seedVer = "3.9.0"
+					}
+					seedDirectInstall(t, home, tool.Name, seedVer, assets[tool.Name].files, spec.Symlinks)
+				}
+			}
+
+			f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+				if req.Name == brewBinary {
+					if slices.Equal(req.Args, []string{"tap"}) {
+						return proc.Result{Stdout: []byte("homebrew/cask\n")}
+					}
+					t.Errorf("unexpected brew call when sahil87/tap is absent: brew %v", req.Args)
+					return proc.Result{ExitCode: 1, Stderr: []byte("Error: No available formula\n")}
+				}
+				if filepath.Base(req.Name) == hexokitToolName && len(req.Args) == 2 && req.Args[0] == "update" && req.Args[1] == "--help" {
+					return proc.Result{Stdout: []byte("  --post-swap\n")}
+				}
+				if filepath.Base(req.Name) == hexokitToolName && len(req.Args) == 2 && req.Args[0] == "update" && req.Args[1] == "--post-swap" {
+					return proc.Result{}
+				}
+				if filepath.Base(req.Name) == rkBinary && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "status" {
+					return proc.Result{ExitCode: 1, Stderr: []byte("Error: xk desktop requires a graphical display on Linux\n")}
+				}
+				return proc.Result{Err: proc.ErrNotFound}
+			}}
+			installFakeRunner(t, f)
+
+			var stdout, stderr bytes.Buffer
+			if err := runUpdate(context.Background(), env, &stdout, &stderr, false, nil); err != nil {
+				t.Fatalf("runUpdate err = %v, stderr: %s", err, stderr.String())
+			}
+			if stderr.Len() != 0 {
+				t.Errorf("expected empty stderr when sahil87/tap is absent, got:\n%s", stderr.String())
+			}
+
+			var brewCalls []proc.Request
+			for _, c := range f.recordedCalls() {
+				if c.Name == brewBinary {
+					brewCalls = append(brewCalls, c)
+				}
+			}
+			if len(brewCalls) != 1 || !slices.Equal(brewCalls[0].Args, []string{"tap"}) || brewCalls[0].Transport != proc.TransportCaptureAll {
+				t.Fatalf("brew calls = %+v, want exactly 1 quiet brew tap call", brewCalls)
+			}
+			assertBrewQuietEnv(t, brewCalls[0])
 		})
 	}
 }
