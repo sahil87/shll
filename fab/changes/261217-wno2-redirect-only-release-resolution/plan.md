@@ -102,42 +102,46 @@
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `releases.LatestTag(ctx, repo)` resolves tags via `GET /sahil87/<repo>/releases/latest` with `CheckRedirect` returning `http.ErrUseLastResponse`, strictly parses `3xx` + `/releases/tag/<tag>`, and retries bounded on transient errors/429/5xx
-- [ ] A-002 R2: `ResolveRelease` uses `LatestTag` for unpinned specs and direct download URLs for pinned tags, failing loudly with `ErrReleaseUnavailable` when redirect resolution fails; `VerifyAndInstall` verifies downloads fail-closed against `checksums.txt` / `SHA256SUMS`
-- [ ] A-003 R3: `shll install --dry-run` renders `download tmux-<latest>-<os>-<arch>.tar.gz (sahil87/tmux)` with zero network calls
-- [ ] A-004 R4: `shll check-updates --source github` resolves latest tags through `versions.LatestGitHubTag` → `releases.LatestTag` with zero `api.github.com` calls, while `shll changelog` remains on `versions.LatestGitHub` / `changelog.LatestTag`
-- [ ] A-005 R5: `shll update --help`, `shll check-updates --help`, `docs/site/standards/update.md`, `src/cmd/shll/standards/update.md`, and `.github/workflows/pages.yml` (`cron: '13 */12 * * *'`) are updated and in sync
+- [x] A-001 R1: `releases.LatestTag(ctx, repo)` resolves tags via `GET /sahil87/<repo>/releases/latest` with `CheckRedirect` returning `http.ErrUseLastResponse`, strictly parses `3xx` + `/releases/tag/<tag>`, and retries bounded on transient errors/429/5xx
+- [x] A-002 R2: `ResolveRelease` uses `LatestTag` for unpinned specs and direct download URLs for pinned tags, failing loudly with `ErrReleaseUnavailable` when redirect resolution fails; `VerifyAndInstall` verifies downloads fail-closed against `checksums.txt` / `SHA256SUMS`
+- [x] A-003 R3: `shll install --dry-run` renders `download tmux-<latest>-<os>-<arch>.tar.gz (sahil87/tmux)` with zero network calls
+- [x] A-004 R4: `shll check-updates --source github` resolves latest tags through `versions.LatestGitHubTag` → `releases.LatestTag` with zero `api.github.com` calls, while `shll changelog` remains on `versions.LatestGitHub` / `changelog.LatestTag`
+- [x] A-005 R5: `shll update --help`, `shll check-updates --help`, `docs/site/standards/update.md`, `src/cmd/shll/standards/update.md`, and `.github/workflows/pages.yml` (`cron: '13 */12 * * *'`) are updated and in sync
 
 ### Behavioral Correctness
 
-- [ ] A-006 R1, R2: `internal/releases` makes zero requests to `api.github.com` or `shll.ai/versions.json` and does not import `internal/versions`
-- [ ] A-007 R4: `shll check-updates --source github` continues to degrade per-tool failures to `unavailable` (human) / omitted (`--json`) and exit `0`
+- [x] A-006 R1, R2: `internal/releases` makes zero requests to `api.github.com` or `shll.ai/versions.json` and does not import `internal/versions`
+- [x] A-007 R4: `shll check-updates --source github` continues to degrade per-tool failures to `unavailable` (human) / omitted (`--json`) and exit `0`
 
 ### Removal Verification
 
-- [ ] A-008 R2, R3: `apiBaseDefault`, `apiBaseURL`, `resolveViaGitHubAPI`, `manifestFetcher`, `FallbackTag`, `FallbackVersion`, `TmuxReleaseTag`, `TmuxReleaseVersion`, and `ResolvedRelease.Digest` are removed with no dead code remaining
-- [ ] A-009 R5: `versions-policy.json` and `site/lib.mjs` remain unmodified
+- [x] A-008 R2, R3: `apiBaseDefault`, `apiBaseURL`, `resolveViaGitHubAPI`, `manifestFetcher`, `FallbackTag`, `FallbackVersion`, `TmuxReleaseTag`, `TmuxReleaseVersion`, and `ResolvedRelease.Digest` are removed with no dead code remaining
+- [x] A-009 R5: `versions-policy.json` and `site/lib.mjs` remain unmodified
 
 ### Scenario Coverage
 
-- [ ] A-010 R1: Unit tests cover `302` redirect happy path (including semver `v0.3.15` and tmux `v3.8a-hk2`), retries on `429`/`5xx`, and `shll check-updates --source github` redirect resolution
-- [ ] A-011 R2, R3, R4, R5: Full Go test suite (`go test ./...` under `src/`, including `TestCmdShllNoNetHTTP` and `TestStandardsEmbedMatchesCanonical`) and `node --test site/build.test.mjs` pass
+- [x] A-010 R1: Unit tests cover `302` redirect happy path (including semver `v0.3.15` and tmux `v3.8a-hk2`), retries on `429`/`5xx`, and `shll check-updates --source github` redirect resolution
+- [x] A-011 R2, R3, R4, R5: Full Go test suite (`go test ./...` under `src/`, including `TestCmdShllNoNetHTTP` and `TestStandardsEmbedMatchesCanonical`) and `node --test site/build.test.mjs` pass
 
 ### Edge Cases & Error Handling
 
-- [ ] A-012 R1: `LatestTag` rejects `200 OK` responses, `404`, missing `Location`, redirects to `/releases` without `/tag/`, and empty or slash-containing tags, wrapping `ErrReleaseUnavailable`
+- [x] A-012 R1: `LatestTag` rejects `200 OK` responses, `404`, missing `Location`, redirects to `/releases` without `/tag/`, and empty or slash-containing tags, wrapping `ErrReleaseUnavailable`
 
 ### Code Quality
 
-- [ ] A-013 Pattern consistency: New code follows naming, constant, and test-seam conventions of surrounding packages (`internal/releases`, `internal/versions`, `cmd/shll`)
-- [ ] A-014 No unnecessary duplication: `releases.LatestTag` is the single redirect implementation shared by `ResolveRelease` and `check-updates --source github`
-- [ ] A-015 Named constants & isolation: HTTP status/path tokens and timeouts use named constants (`code-quality.md`), and `src/cmd/shll` continues to have zero direct `net/http` or `os/exec` imports
+- [x] A-013 Pattern consistency: New code follows naming, constant, and test-seam conventions of surrounding packages (`internal/releases`, `internal/versions`, `cmd/shll`)
+- [x] A-014 No unnecessary duplication: `releases.LatestTag` is the single redirect implementation shared by `ResolveRelease` and `check-updates --source github`
+- [x] A-015 Named constants & isolation: HTTP status/path tokens and timeouts use named constants (`code-quality.md`), and `src/cmd/shll` continues to have zero direct `net/http` or `os/exec` imports
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+None — this change already removes the obsolete GitHub API, `versions.json` fallback, and hardcoded `tmux` fallback code without making other existing code redundant.
 
 ## Assumptions
 
