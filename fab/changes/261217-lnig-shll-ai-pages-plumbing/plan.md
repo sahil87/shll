@@ -7,13 +7,17 @@
 
 ### Installer & Link Scripts: Canonical Ownership
 
-#### R1: Canonical `scripts/link.sh`, `scripts/install.sh` comment update, and `installer.yml` coverage
-The repository MUST provide `scripts/link.sh` (executable POSIX `sh`, `set -eu`) copied from `hexokit-site`'s proven SHA256-verified static `hexokit` bootstrapper with header and usage comments referencing `https://shll.ai/link` and all executable work wrapped inside `main() { ... }` invoked via `main "$@"` as the last non-empty line. `scripts/install.sh` header comments MUST reference `https://shll.ai/install` as canonical without changing behavior or its `main "$@"` tail. `.github/workflows/installer.yml` MUST trigger on changes to `scripts/link.sh` (`pull_request` and `push` to `main`) and lint `scripts/link.sh` with `shellcheck -s sh -S warning`.
+#### R1: Canonical `scripts/link.sh`, `scripts/install.sh` updates, and `installer.yml` coverage
+The repository MUST provide `scripts/link.sh` (executable POSIX `sh`, `set -eu`) copied from `hexokit-site`'s proven SHA256-verified static `hexokit` bootstrapper with header and usage comments referencing `https://shll.ai/link` and all executable work wrapped inside `main() { ... }` invoked via `main "$@"` as the last non-empty line. `scripts/install.sh` header comments MUST reference `https://shll.ai/install` as canonical with `main "$@"` intact, and its `ensure_path` MUST append existing standard user/Homebrew bin directories (`$HOME/.local/bin` and existing directories from `${SHLL_EXTRA_PATH-/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin}`) to `PATH` when absent while keeping `rk/shims` and `$shll_home/bin` ahead of them, covered by unit tests in `scripts/test-install-rc.sh`. `.github/workflows/installer.yml` MUST trigger on changes to `scripts/link.sh` (`pull_request` and `push` to `main`) and lint `scripts/link.sh` with `shellcheck -s sh -S warning`.
 
 - **GIVEN** a clean host invoking `sh scripts/link.sh` with zero arguments
 - **WHEN** `main` executes
 - **THEN** it prints `usage: curl -fsSL https://shll.ai/link | sh -s -- <peer-url> [flags...]` to stderr and exits `2`
 - **AND** `tail -n 1 scripts/link.sh` and `tail -n 1 scripts/install.sh` both equal `main "$@"`
+
+- **GIVEN** a minimal-PATH shell running `scripts/install.sh` where `$HOME/.local/bin` and standard Homebrew bin directories exist on disk
+- **WHEN** `ensure_path "$shll_home/bin"` runs
+- **THEN** existing standard directories absent from `PATH` are appended at the tail (nonexistent directories are skipped, already-present directories are not duplicated) while `rk/shims` and `$shll_home/bin` stay ahead of them
 
 - **GIVEN** `.github/workflows/installer.yml`
 - **WHEN** a PR modifies `scripts/link.sh`
@@ -122,7 +126,7 @@ The repository MUST commit `site/fixtures/shll-ai-paths.txt` copied verbatim fro
 
 ### Phase 1: Setup
 
-- [x] T001 [P] Add canonical `scripts/link.sh` (copied from `hexokit-site` with `https://shll.ai/link` comments and `main "$@"` tail), update `scripts/install.sh` header comments to `https://shll.ai/install`, and add `scripts/link.sh` to `.github/workflows/installer.yml` path triggers and `shellcheck` <!-- R1 -->
+- [x] T001 [P] Add canonical `scripts/link.sh` (copied from `hexokit-site` with `https://shll.ai/link` comments and `main "$@"` tail), update `scripts/install.sh` (header comments to `https://shll.ai/install` and `ensure_path` appending existing standard user/Homebrew bin dirs behind `rk/shims` and `$shll_home/bin`), add `ensure_path` unit test in `scripts/test-install-rc.sh`, and add `scripts/link.sh` to `.github/workflows/installer.yml` path triggers and `shellcheck` <!-- R1 -->
 - [x] T002 [P] Add root `versions-policy.json` (verbatim policy for all 9 keys) and `site/fixtures/shll-ai-paths.txt` (verbatim floor from `sahil87/shll.ai`) <!-- R2, R4 -->
 
 ### Phase 2: Core Implementation
@@ -138,7 +142,7 @@ The repository MUST commit `site/fixtures/shll-ai-paths.txt` copied verbatim fro
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `scripts/link.sh` exists (executable, POSIX `sh`, `main "$@"` tail, `https://shll.ai/link` usage/comments), `scripts/install.sh` references `https://shll.ai/install` in header comments with `main "$@"` intact, and `.github/workflows/installer.yml` triggers on and `shellcheck`s `scripts/link.sh`
+- [ ] A-001 R1: `scripts/link.sh` exists (executable, POSIX `sh`, `main "$@"` tail, `https://shll.ai/link` usage/comments), `scripts/install.sh` references `https://shll.ai/install` in header comments with `main "$@"` intact and appends existing standard user/Homebrew bin dirs (`$HOME/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `/home/linuxbrew/.linuxbrew/bin`) behind `rk/shims` and `$shll_home/bin` (tested in `scripts/test-install-rc.sh`), and `.github/workflows/installer.yml` triggers on and `shellcheck`s `scripts/link.sh`
 - [ ] A-002 R2: `versions-policy.json` at repo root matches the exact 9-key policy including `"run-kit"` (`"envelope": "hexokit"`, `"formula": "hexokit"`) and `"shll"` (`"notify": "patch"`)
 - [ ] A-003 R3: `site/lib.mjs` validates `versions-policy.json`, deduplicates repos via `entry.envelope ?? key`, strips leading `v`, validates strict semver, emits schema-1 `versions.json`, and validates local `install`/`link` scripts fail-closed
 - [ ] A-004 R4: `site/fixtures/shll-ai-paths.txt` is committed verbatim and `site/lib.mjs` implements `map.keep`-free redirect validation, `DEFAULT_REDIRECT_RULES` fallback map synthesis, floor path merging, agent-copy validation, and HTML/404/security.txt rendering

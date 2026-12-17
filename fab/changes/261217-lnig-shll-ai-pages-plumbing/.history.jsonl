@@ -12,3 +12,8 @@
 {"action":"done","event":"task","task":"T005","ts":"2026-12-17T04:47:00Z"}
 {"action":"exit","driver":"fab-fff","duration_s":365,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-17T04:47:00Z"}
 {"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-17T04:47:00Z"}
+{"action":"re-entry","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-17T04:48:10Z"}
+{"action":"exit","driver":"fab-fff","duration_s":70,"event":"stage-transition","stage":"review","state":"pending","ts":"2026-12-17T04:48:10Z"}
+{"action":"done","event":"task","task":"T001","ts":"2026-12-17T04:49:13Z"}
+{"action":"exit","driver":"fab-fff","duration_s":63,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-17T04:49:13Z"}
+{"action":"re-entry","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-17T04:49:13Z"}

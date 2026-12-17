@@ -25,7 +25,10 @@ Initiated as a one-shot invocation referencing the locked multi-repo plan `26-12
   - Keep all executable work inside `main() { ... }` with `main "$@"` as the last line so a truncated pipe download executes nothing.
   - Preserve full existing behavior: `set -eu`, `RELEASE_BASE="https://github.com/sahil87/hexokit/releases/latest/download"`, `PATH` augmentation (`$HOME/.local/share/shll/bin:$HOME/.local/bin` + `HEXOKIT_EXTRA_PATH` default `/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin`), fast handoff to `exec xk hosts link "$@"` when `xk` is on `PATH`, otherwise `detect_os`/`detect_arch`, `mktemp -d` + `EXIT`/`INT`/`TERM` traps, `curl -fsSL` of `hexokit-${os}-${arch}.tar.gz` and `checksums.txt`, fail-closed `verify_checksum` (`sha256sum` or `shasum -a 256`), `tar -xzf ... hexokit`, `HEXOKIT_BOOTSTRAP_TMP` export, and `exec "${BOOTSTRAP_TMP}/hexokit" hosts link --bootstrap "$@"`.
   - Usage error when `$# -eq 0`: `usage: curl -fsSL https://shll.ai/link | sh -s -- <peer-url> [flags...]` (exit 2).
-- **Update `scripts/install.sh` header comments**: reference `https://shll.ai/install` as the canonical URL (`# HexoKit toolkit bootstrap — served at https://shll.ai/install` and `#   curl -fsSL https://shll.ai/install | sh`). No functional changes; keep `main "$@"` as the last line.
+- **Update `scripts/install.sh`**:
+  - Update header comments to reference `https://shll.ai/install` as the canonical URL (`# HexoKit toolkit bootstrap — served at https://shll.ai/install` and `#   curl -fsSL https://shll.ai/install | sh`). Keep `main "$@"` as the last line.
+  - Update `ensure_path` (mirroring `scripts/link.sh`) to append existing standard user/Homebrew bin dirs (`$HOME/.local/bin` plus existing entries in `${SHLL_EXTRA_PATH-/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin}`) to `PATH` if absent, keeping `rk/shims` and `$shll_home/bin` ahead of them. This prevents minimal-PATH shells (`curl -fsSL .../install | sh`) from silently skipping already-installed agent CLIs (in `~/.local/bin`, `/home/linuxbrew/.linuxbrew/bin`, `/opt/homebrew/bin`, `/usr/local/bin`) during `shll update --setup -> hexokit agent setup --yes`.
+- **Add unit test coverage in `scripts/test-install-rc.sh`**: verify `ensure_path` appends existing `$HOME/.local/bin` and standard/Homebrew bin dirs in order when absent, skips nonexistent dirs, avoids duplicates, and preserves `rk/shims` and `$shll_home/bin` ahead of them.
 - **Update `.github/workflows/installer.yml`**:
   - Add `scripts/link.sh` to both `on.pull_request.paths` and `on.push.paths`.
   - Add `scripts/link.sh` to the `shellcheck -s sh -S warning` command in `jobs.unit-tests`:
@@ -182,7 +185,7 @@ Add `.github/workflows/pages.yml` to build and deploy `https://shll.ai` via GitH
 ## Impact
 
 - **Added files**: `scripts/link.sh`, `versions-policy.json`, `site/build.mjs`, `site/lib.mjs`, `site/build.test.mjs`, `site/fixtures/shll-ai-paths.txt`, `.github/workflows/pages.yml`.
-- **Modified files**: `scripts/install.sh` (header comments only), `.github/workflows/installer.yml`, `.github/workflows/ci.yml`.
+- **Modified files**: `scripts/install.sh` (header comments + `ensure_path` standard bin dirs), `scripts/test-install-rc.sh`, `.github/workflows/installer.yml`, `.github/workflows/ci.yml`.
 - **Untouched**: all Go code under `src/`, `justfile`, `.github/workflows/release.yml`, `.github/formula-template.rb` (reserved for P2).
 - **Dependencies**: zero external Node dependencies (Node 22 built-ins only; no `package.json`).
 - **PR Evidence**: no CLI binary output change — per `fab/project/context.md`, use `No evidence: <reason>` citing `node --test site/build.test.mjs`, `sh scripts/test-install-rc.sh`, `sh scripts/test-install-trust.sh`, `go test ./...`, and local `node site/build.mjs` dry-run output.

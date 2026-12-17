@@ -75,7 +75,7 @@ else
 fi
 
 # 4. ensure_path prepends shll/bin idempotently and preserves rk/shims ahead.
-got=$(HOME=/u XDG_DATA_HOME="" "$test_sh" -c '
+got=$(HOME=/u XDG_DATA_HOME="" SHLL_EXTRA_PATH="" "$test_sh" -c '
     . "$0"
     PATH="/u/.local/share/rk/shims:/usr/bin:/bin"
     ensure_path "/u/.local/share/shll/bin"
@@ -86,6 +86,55 @@ if [ "$got" = "/u/.local/share/rk/shims:/u/.local/share/shll/bin:/usr/bin:/bin" 
     pass "ensure_path: idempotent and keeps rk/shims ahead of shll/bin"
 else
     fail "ensure_path: got '$got'"
+fi
+
+# 4b. ensure_path appends existing standard user/Homebrew bin dirs behind rk/shims and shll/bin,
+#     skips nonexistent dirs, and does not duplicate dirs already in PATH.
+ep_home="$work/ep-home"
+ep_brew1="$work/ep-brew1"
+ep_brew2="$work/ep-brew2"
+ep_missing="$work/ep-missing"
+mkdir -p "$ep_home/.local/bin" "$ep_brew1" "$ep_brew2"
+got=$(HOME="$ep_home" XDG_DATA_HOME="" SHLL_EXTRA_PATH="$ep_brew1:$ep_missing:$ep_brew2" EP_BREW2="$ep_brew2" "$test_sh" -c '
+    . "$0"
+    PATH="$HOME/.local/share/rk/shims:/usr/bin:/bin:$EP_BREW2"
+    ensure_path "$HOME/.local/share/shll/bin"
+    ensure_path "$HOME/.local/share/shll/bin"
+    printf "%s\n" "$PATH"
+' "$work/fns.sh")
+want="$ep_home/.local/share/rk/shims:$ep_home/.local/share/shll/bin:/usr/bin:/bin:$ep_brew2:$ep_home/.local/bin:$ep_brew1"
+if [ "$got" = "$want" ]; then
+    pass "ensure_path: appends existing standard bin dirs behind rk/shims and shll/bin without duplicates"
+else
+    fail "ensure_path standard dirs: got '$got' want '$want'"
+fi
+
+# 4c. ensure_path default (unset SHLL_EXTRA_PATH) appends $HOME/.local/bin and any existing
+#     system/Homebrew bin dirs behind shll/bin.
+got_def=$(HOME="$ep_home" XDG_DATA_HOME="" "$test_sh" -c '
+    unset SHLL_EXTRA_PATH
+    . "$0"
+    PATH="/usr/bin:/bin"
+    ensure_path "$HOME/.local/share/shll/bin"
+    printf "%s\n" "$PATH"
+' "$work/fns.sh")
+def_ok=1
+case ":${got_def}:" in
+    ":${ep_home}/.local/share/shll/bin:"*":${ep_home}/.local/bin:"*) ;;
+    *) def_ok=0 ;;
+esac
+for d in /opt/homebrew/bin /usr/local/bin /home/linuxbrew/.linuxbrew/bin; do
+    if [ -d "$d" ]; then
+        case ":${got_def}:" in
+            *":${d}:"*) ;;
+            *) def_ok=0 ;;
+        esac
+    fi
+done
+if [ "$def_ok" -eq 1 ]; then
+    pass "ensure_path: default appends \$HOME/.local/bin and existing system/Homebrew dirs behind shll/bin"
+else
+    fail "ensure_path default: got '$got_def'"
 fi
 
 # 5. Real shell-init PATH block check under bash and zsh when available.
