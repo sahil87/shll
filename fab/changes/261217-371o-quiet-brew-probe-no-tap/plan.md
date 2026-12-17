@@ -96,39 +96,43 @@
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `checkLegacyBrewTap`, `hasLegacyBrewTap`, and `newLegacyBrewTapChecker` exist in `src/cmd/shll/brew.go`, run `brew tap` via `proc.RunCapturedEnv` with `HOMEBREW_NO_AUTO_UPDATE=1` (without `HOMEBREW_NO_INSTALL_FROM_API=1`), and match `tapName` by trimmed line equality
-- [ ] A-002 R2: `probeInstalledVersion`, `probeSuiteFormula`, `brewTrustAvailable`, and `brewTrustList` run via `proc.RunCapturedEnv` with `brewQuietEnv`, never inheriting parent stderr
-- [ ] A-003 R3: `shll update` and `cleanupLegacyBrewFormulas` gate legacy Homebrew probes on `sahil87/tap` presence and pass `brewQuietEnv` to `brew uninstall`
-- [ ] A-004 R4: `installedTapFormulae` gates on `checkLegacyBrewTap` and `shll uninstall` passes `brewQuietEnv` to `brew uninstall`
-- [ ] A-005 R5: `probeInstalledVersionAny`, `resolveCheckUpdates`, and `resolveChangelog` use a per-invocation `newLegacyBrewTapChecker` instead of `hasBrew`
+- [x] A-001 R1: `checkLegacyBrewTap`, `hasLegacyBrewTap`, and `newLegacyBrewTapChecker` exist in `src/cmd/shll/brew.go`, run `brew tap` via `proc.RunCapturedEnv` with `HOMEBREW_NO_AUTO_UPDATE=1` (without `HOMEBREW_NO_INSTALL_FROM_API=1`), and match `tapName` by trimmed line equality
+- [x] A-002 R2: `probeInstalledVersion`, `probeSuiteFormula`, `brewTrustAvailable`, and `brewTrustList` run via `proc.RunCapturedEnv` with `brewQuietEnv`, never inheriting parent stderr
+- [x] A-003 R3: `shll update` and `cleanupLegacyBrewFormulas` gate legacy Homebrew probes on `sahil87/tap` presence and pass `brewQuietEnv` to `brew uninstall`
+- [x] A-004 R4: `installedTapFormulae` gates on `checkLegacyBrewTap` and `shll uninstall` passes `brewQuietEnv` to `brew uninstall`
+- [x] A-005 R5: `probeInstalledVersionAny`, `resolveCheckUpdates`, and `resolveChangelog` use a per-invocation `newLegacyBrewTapChecker` instead of `hasBrew`
 
 ### Behavioral Correctness
 
-- [ ] A-006 R3: On a host with `brew` on `PATH` and `sahil87/tap` absent, `shll update` runs exactly 1 `brew tap` call, 0 `brew list` calls, 0 `brew uninstall` calls, and emits zero Homebrew stderr
-- [ ] A-007 R3: On a host with `brew` on `PATH` and `sahil87/tap` tapped with legacy formulas installed, legacy formulas are still detected for before-version/dry-run and uninstalled during cleanup
+- [x] A-006 R3: On a host with `brew` on `PATH` and `sahil87/tap` absent, `shll update` runs exactly 1 `brew tap` call, 0 `brew list` calls, 0 `brew uninstall` calls, and emits zero Homebrew stderr
+- [x] A-007 R3: On a host with `brew` on `PATH` and `sahil87/tap` tapped with legacy formulas installed, legacy formulas are still detected for before-version/dry-run and uninstalled during cleanup
 
 ### Removal Verification
 
-- [ ] A-008 R5: Unused `hasBrew` function has been removed from `src/cmd/shll/brew.go` with zero remaining call sites
+- [x] A-008 R5: Unused `hasBrew` function has been removed from `src/cmd/shll/brew.go` with zero remaining call sites
 
 ### Scenario Coverage
 
-- [ ] A-009 R1: Unit tests exercise `brew` present without `sahil87/tap`, `brew` present with `sahil87/tap`, and `brew` absent (`proc.ErrNotFound`) across `brew_test.go`, `direct_test.go`, `update_test.go`, `uninstall_test.go`, `check_updates_test.go`, and `changelog_test.go`
+- [x] A-009 R1: Unit tests exercise `brew` present without `sahil87/tap`, `brew` present with `sahil87/tap`, and `brew` absent (`proc.ErrNotFound`) across `brew_test.go`, `direct_test.go`, `update_test.go`, `uninstall_test.go`, `check_updates_test.go`, and `changelog_test.go`
 
 ### Edge Cases & Error Handling
 
-- [ ] A-010 R4: Unit tests verify that `installedTapFormulae` fails closed when `brew tap` exits non-zero or returns a non-`ErrNotFound` error, while `hasLegacyBrewTap` degrades safely to `false`
+- [x] A-010 R4: Unit tests verify that `installedTapFormulae` fails closed when `brew tap` exits non-zero or returns a non-`ErrNotFound` error, while `hasLegacyBrewTap` degrades safely to `false`
 
 ### Code Quality
 
-- [ ] A-011 Pattern consistency: All subprocess invocations route through `internal/proc`, env vars/constants are named (no magic strings), and no state persists across command invocations (Constitutions I, II, III)
-- [ ] A-012 No unnecessary duplication: Tap-presence checking and `brewQuietEnv` are single-sourced in `src/cmd/shll/brew.go` and reused across all callers; all `go test ./...` tests pass
+- [x] A-011 Pattern consistency: All subprocess invocations route through `internal/proc`, env vars/constants are named (no magic strings), and no state persists across command invocations (Constitutions I, II, III)
+- [x] A-012 No unnecessary duplication: Tap-presence checking and `brewQuietEnv` are single-sourced in `src/cmd/shll/brew.go` and reused across all callers; all `go test ./...` tests pass
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- None — this change replaces `hasBrew` (already removed under Removal Verification) with `checkLegacyBrewTap` / `hasLegacyBrewTap` / `newLegacyBrewTapChecker` without making additional existing code redundant.
 
 ## Assumptions
 
