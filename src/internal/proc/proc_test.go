@@ -82,6 +82,48 @@ func TestRunForeground_ErrNotFound(t *testing.T) {
 	}
 }
 
+func TestRunEnv_ForwardsEnv(t *testing.T) {
+	calls := withFakeRunner(t, func(req Request) Result {
+		return Result{Stdout: []byte("ok\n")}
+	})
+	wantEnv := []string{"PATH=/custom/a:/custom/b"}
+	out, err := RunEnv(context.Background(), wantEnv, "hexokit", "agent", "--help")
+	if err != nil {
+		t.Fatalf("RunEnv err = %v", err)
+	}
+	if string(out) != "ok\n" {
+		t.Fatalf("RunEnv stdout = %q, want %q", out, "ok\n")
+	}
+	got := (*calls)[0]
+	if got.Transport != TransportCapture {
+		t.Fatalf("transport = %v, want TransportCapture", got.Transport)
+	}
+	if len(got.Env) != 1 || got.Env[0] != wantEnv[0] {
+		t.Fatalf("Env = %v, want %v", got.Env, wantEnv)
+	}
+}
+
+func TestRunForegroundEnv_ForwardsEnv(t *testing.T) {
+	calls := withFakeRunner(t, func(req Request) Result {
+		return Result{ExitCode: 3}
+	})
+	wantEnv := []string{"PATH=/custom/a:/custom/b"}
+	code, err := RunForegroundEnv(context.Background(), wantEnv, "hexokit", "agent", "setup", "--yes")
+	if err != nil {
+		t.Fatalf("RunForegroundEnv err = %v", err)
+	}
+	if code != 3 {
+		t.Fatalf("RunForegroundEnv code = %d, want 3", code)
+	}
+	got := (*calls)[0]
+	if got.Transport != TransportForeground {
+		t.Fatalf("transport = %v, want TransportForeground", got.Transport)
+	}
+	if len(got.Env) != 1 || got.Env[0] != wantEnv[0] {
+		t.Fatalf("Env = %v, want %v", got.Env, wantEnv)
+	}
+}
+
 func TestRunner_RecordsTransportSelection(t *testing.T) {
 	calls := withFakeRunner(t, func(req Request) Result {
 		if req.Transport == TransportForeground {
