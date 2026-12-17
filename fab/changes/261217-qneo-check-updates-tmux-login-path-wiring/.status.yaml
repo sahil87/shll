@@ -9,7 +9,7 @@ progress:
     apply: done
     review: done
     hydrate: done
-    ship: active
+    ship: done
     review-pr: pending
 plan:
     generated: true
@@ -33,13 +33,14 @@ stage_metrics:
     apply: {started_at: "2026-12-17T13:33:55Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-17T13:44:13Z", first_started_at: "2026-12-17T13:33:55Z", active_s: 618}
     review: {started_at: "2026-12-17T13:44:13Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-17T13:50:52Z", first_started_at: "2026-12-17T13:44:13Z", active_s: 399}
     hydrate: {started_at: "2026-12-17T13:50:52Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-17T13:52:10Z", first_started_at: "2026-12-17T13:50:52Z", active_s: 78}
-    ship: {started_at: "2026-12-17T13:52:10Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-17T13:52:10Z"}
-prs: []
+    ship: {started_at: "2026-12-17T13:52:10Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-17T13:53:35Z", first_started_at: "2026-12-17T13:52:10Z", active_s: 85}
+prs:
+    - https://github.com/sahil87/shll/pull/151
 base_branch: main
 true_impact:
-    added: 1549
-    deleted: 202
-    net: 1347
+    added: 1603
+    deleted: 239
+    net: 1364
     excluding:
         added: 1089
         deleted: 202
@@ -48,8 +49,8 @@ true_impact:
         added: 546
         deleted: 29
         net: 517
-    computed_at: "2026-12-17T13:52:10Z"
-    computed_at_stage: hydrate
+    computed_at: "2026-12-17T13:53:35Z"
+    computed_at_stage: ship
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-17T13:52:10Z
+last_updated: 2026-12-17T13:53:35Z
