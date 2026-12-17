@@ -33,7 +33,7 @@ Source: `src/cmd/shll/update.go`, `src/cmd/shll/cycle_tmux.go`, `src/cmd/shll/di
 4. **`--allow-major` refusal guard & live `< 3.8` tmux discovery.**
    - Whenever `hexokitMajorCrossing || tmuxInSwaps`, `probeLiveOldTmuxServersFn(ctx, env)` scans `${TMUX_TMPDIR:-/tmp}/tmux-<uid>` (skipping dirs, hidden entries, and `.lock` files) and probes each socket via `tmux -L <name> display-message -p #{version}` (bounded by `versionTimeout`). Servers parsing below `3.8` (`releases.TmuxSocketVersionMeetsFloor`) are collected in `oldTmuxServers`.
    - Guard triggers when `hexokitMajorCrossing || (tmuxInSwaps && len(oldTmuxServers) > 0)`. Fresh hosts (`beforeVer == ""` and no live `< 3.8` servers) never trigger it.
-   - Without `--allow-major`: `--dry-run` appends `majorDryRunNote`; live runs refuse before any download or mutation, printing a prompt-free stderr diagnostic naming `--allow-major` and session cycling, and exit 1 (`errSilent`).
+   - Without `--allow-major`: `--dry-run` appends `majorDryRunNote`; live runs refuse before any download or mutation, printing a prompt-free stderr diagnostic naming `--allow-major`, session cycling, and automatic snapshot/restore with a brief disconnect (without promising a HexoKit UI major-update prompt), and exit 1 (`errSilent`). (lrge)
    - With `--allow-major` and `len(oldTmuxServers) > 0`: runs best-effort `snapshotHexokitBeforeCycle` (`daemon status` → `mux snapshot --help` → `mux snapshot save` or `list` fallback) before swapping.
 5. **Parallel downloads, atomic swaps & `PostUpdate` hooks.**
    - `releases.InstallAll` downloads, SHA256-verifies, extracts, and atomically swaps `swaps` (concurrency 4) while reporting determinate OSC 9;4 progress on stderr.
@@ -45,7 +45,7 @@ Source: `src/cmd/shll/update.go`, `src/cmd/shll/cycle_tmux.go`, `src/cmd/shll/di
    - Otherwise (non-`--setup`): runs `ensureUpdateShellWiring` and invokes `refreshPlacedAgentSkills` only when an agent-relevant tool (`shll`, `hexokit`, `gig`, `fab-kit` via `isAgentRelevantTool`) swapped successfully (including `reexeced == true` on pass 2 after a pass-1 `shll` self-swap, even if pass 2 has `total == 0`) or `migratedFromBrew == true`. Updates touching only `tmux`, `wt`, `idea`, `tu`, `hop`, or no-op runs (`total == 0 && !reexeced`) skip `refreshPlacedAgentSkills`. `--dry-run` (`previewDirectUpdate`) applies the same gate for its `Then: shll setup agent --yes` preview line. (yh04)
    - `refreshPlacedAgentSkills` augments `PATH` (keeping `rk/shims` + `shll/bin` ahead and appending existing missing fallback dirs `$HOME/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `/home/linuxbrew/.linuxbrew/bin`) via `buildAgentSetupPath` / `proc.RunForegroundEnv` so daemon-triggered updates under a minimal `PATH` preserve agent hooks ([cli/setup §Fallback PATH augmentation](/cli/setup.md#fallback-path-augmentation)).
    - Prints `printSummaryTail` and `printUpdateDigest` (concurrent `changelog.FetchAll` + shared `renderReleases`).
-   - If a detached cycle is scheduled (`len(oldTmuxServers) > 0 && opts.allowMajor && !tmuxSwapFailed`), spawns hidden detached `shll _cycle-tmux` via `proc.StartDetached` (`SysProcAttr{Setsid: true}`).
+   - If a detached cycle is scheduled (`len(oldTmuxServers) > 0 && opts.allowMajor && !tmuxSwapFailed`), spawns hidden detached `shll _cycle-tmux` via `proc.StartDetached` (`SysProcAttr{Setsid: true}`) and prints `note: cycling & restoring < 3.8 tmux servers (<servers>) in background...`. (lrge)
 
 ## Detached session cycle (`shll _cycle-tmux`)
 
@@ -56,8 +56,16 @@ Source: `src/cmd/shll/update.go`, `src/cmd/shll/cycle_tmux.go`, `src/cmd/shll/di
 3. Kills all non-`rk-daemon` `< 3.8` tmux servers (`tmux -L <name> kill-server` via `internal/proc`) and, when `rk-daemon` was in the target list, runs `tmux -L rk-daemon kill-server`.
 4. Polls `${TMUX_TMPDIR:-/tmp}/tmux-<uid>/` (via shared `tmuxSocketDir`) every `100ms` up to `5s` (`waitForSocketsExit`) until all killed server sockets disappear; timeout expiry is non-fatal so daemon restart still proceeds, while context cancellation aborts immediately without starting the daemon.
 5. Starts `hexokit daemon start --if-not-running`, and if `--run-post-swap` is set and `--post-swap` appears in `hexokit update --help`, runs `hexokit update --post-swap`.
+6. When `opts.restartDaemon && opts.hexokit != ""`, invokes `restoreCycledServers` (`hexokit mux snapshot restore <server> --resume` via `proc.RunCapturedEnv` with `pathEnv` and a bounded 45 s per-server timeout `cycleTmuxRestoreTimeout`) for each cycled non-`rk-daemon` server in order. Per-server restore failures are non-fatal so remaining servers still restore and pre-cycle snapshots stay available in HexoKit's Recovery UI. (lrge)
 
 ## Design Decisions
+
+### Auto-restore cycled non-daemon servers at the end of `_cycle-tmux`
+
+**Decision**: After `hexokit daemon start --if-not-running` (and optional `hexokit update --post-swap`) completes in `runCycleTmux`, invoke `hexokit mux snapshot restore <server> --resume` via `proc.RunCapturedEnv` with `pathEnv` (`<shll-home>/bin` prepended) and a 45 s per-server timeout (`cycleTmuxRestoreTimeout`) for every cycled non-daemon server, treating per-server errors as non-fatal.
+**Why**: Running restore inside the already-detached helper with `pathEnv` recreates every cycled user workspace server directly on managed `tmux >= 3.8` instead of stranding users in an empty sidebar until they manually click Restore in HexoKit's Recovery UI, while keeping Recovery snapshots intact on any per-server failure.
+**Rejected**: Leaving restore to HexoKit's `daemon.autorestore` setting (off by default and boot-scoped) or aborting remaining server restores on the first error (one failing workspace would block healthy workspaces from returning).
+*Introduced by*: 261217-lrge-cycle-tmux-auto-restore-and-copy
 
 ### Swap `shll (self)` first and re-exec before `--allow-major` evaluation
 
