@@ -18,13 +18,15 @@ import (
 )
 
 const (
-	cycleTmuxCmdName      = "_cycle-tmux"
-	allowMajorFlag        = "allow-major"
-	allowMajorFlagUsage   = "confirm major HexoKit upgrades and cycling live < 3.8 tmux servers on this computer"
-	rkDaemonServerName    = "rk-daemon"
-	cycleTmuxDefaultDelay = 1 * time.Second
-	cycleTmuxOpTimeout    = 15 * time.Second
-	snapshotTimeout       = 5 * time.Second
+	cycleTmuxCmdName            = "_cycle-tmux"
+	allowMajorFlag              = "allow-major"
+	allowMajorFlagUsage         = "confirm major HexoKit upgrades and cycling live < 3.8 tmux servers on this computer"
+	rkDaemonServerName          = "rk-daemon"
+	cycleTmuxDefaultDelay       = 1 * time.Second
+	cycleTmuxOpTimeout          = 15 * time.Second
+	cycleTmuxSocketWaitTimeout  = 5 * time.Second
+	cycleTmuxSocketPollInterval = 100 * time.Millisecond
+	snapshotTimeout             = 5 * time.Second
 
 	majorRefusalHexokitFmt = "shll update: HexoKit v%s is a major release requiring tmux >= 3.8 and will cycle all running tmux sessions on this computer. Run 'shll update --allow-major' (or confirm the major-update prompt in HexoKit) only when you are ready to cycle all sessions."
 	majorRefusalTmuxFmt    = "shll update: installing managed tmux >= 3.8 will cycle running < 3.8 tmux sessions (%s) on this computer. Run 'shll update --allow-major' only when you are ready to cycle all sessions."
@@ -86,16 +88,20 @@ func parseMajorComponent(norm string) (int, bool) {
 	return n, true
 }
 
-// probeLiveOldTmuxServers scans ${TMUX_TMPDIR:-/tmp}/tmux-<uid> for live tmux
-// server sockets and returns the names of servers reporting a version < 3.8.
-func probeLiveOldTmuxServers(ctx context.Context, env func(string) string) []string {
+func tmuxSocketDir(env func(string) string) string {
 	tmpDir := "/tmp"
 	if env != nil {
 		if v := strings.TrimSpace(env("TMUX_TMPDIR")); v != "" {
 			tmpDir = filepath.Clean(v)
 		}
 	}
-	sockDir := filepath.Join(tmpDir, fmt.Sprintf("tmux-%d", osGetuidFn()))
+	return filepath.Join(tmpDir, fmt.Sprintf("tmux-%d", osGetuidFn()))
+}
+
+// probeLiveOldTmuxServers scans ${TMUX_TMPDIR:-/tmp}/tmux-<uid> for live tmux
+// server sockets and returns the names of servers reporting a version < 3.8.
+func probeLiveOldTmuxServers(ctx context.Context, env func(string) string) []string {
+	sockDir := tmuxSocketDir(env)
 	entries, err := os.ReadDir(sockDir)
 	if err != nil {
 		return nil
@@ -189,6 +195,7 @@ type cycleTmuxOpts struct {
 	hexokit       string
 	runPostSwap   bool
 	delay         time.Duration
+	env           func(string) string
 }
 
 func cycleTmuxArgs(opts cycleTmuxOpts) []string {
@@ -257,6 +264,10 @@ func runCycleTmux(ctx context.Context, opts cycleTmuxOpts) error {
 	if home == "" {
 		home, _ = releases.ManagedHome()
 	}
+	env := opts.env
+	if env == nil {
+		env = os.Getenv
+	}
 
 	var nonDaemon []string
 	hasRkDaemon := false
@@ -273,27 +284,34 @@ func runCycleTmux(ctx context.Context, opts cycleTmuxOpts) error {
 		tmuxKillBin = releases.TmuxBinaryName
 	}
 
-	// Kill non-rk-daemon < 3.8 servers first so a running HexoKit daemon can
-	// tombstone their layout snapshots onto disk before stopping rk-daemon.
+	pathEnv := prependPathEnv(home)
+
+	// Stop the HexoKit daemon before killing any tmux server so attached
+	// control clients (including older unpatched daemons) detach cleanly and
+	// cannot hang tmux server exit. Pre-cycle snapshots were already saved
+	// synchronously before _cycle-tmux was spawned.
+	if (opts.restartDaemon || hasRkDaemon) && opts.hexokit != "" {
+		stopCtx, cancel := context.WithTimeout(ctx, cycleTmuxOpTimeout)
+		_, _, _, _ = proc.RunCapturedEnv(stopCtx, pathEnv, opts.hexokit, "daemon", "stop")
+		cancel()
+	}
+
+	var killed []string
 	for _, s := range nonDaemon {
 		killCtx, cancel := context.WithTimeout(ctx, cycleTmuxOpTimeout)
 		_, _, _, _ = proc.RunCaptured(killCtx, tmuxKillBin, "-L", s, "kill-server")
 		cancel()
+		killed = append(killed, s)
+	}
+	if hasRkDaemon {
+		killCtx, cancel := context.WithTimeout(ctx, cycleTmuxOpTimeout)
+		_, _, _, _ = proc.RunCapturedEnv(killCtx, pathEnv, tmuxKillBin, "-L", rkDaemonServerName, "kill-server")
+		cancel()
+		killed = append(killed, rkDaemonServerName)
 	}
 
-	pathEnv := prependPathEnv(home)
-
-	if opts.restartDaemon || hasRkDaemon {
-		if opts.hexokit != "" {
-			stopCtx, cancel := context.WithTimeout(ctx, cycleTmuxOpTimeout)
-			_, _, _, _ = proc.RunCapturedEnv(stopCtx, pathEnv, opts.hexokit, "daemon", "stop")
-			cancel()
-		}
-		if hasRkDaemon {
-			killCtx, cancel := context.WithTimeout(ctx, cycleTmuxOpTimeout)
-			_, _, _, _ = proc.RunCapturedEnv(killCtx, pathEnv, tmuxKillBin, "-L", rkDaemonServerName, "kill-server")
-			cancel()
-		}
+	if err := waitForSocketsExit(ctx, tmuxSocketDir(env), killed, cycleTmuxSocketWaitTimeout, cycleTmuxSocketPollInterval); err != nil {
+		return err
 	}
 
 	if opts.restartDaemon && opts.hexokit != "" {
@@ -314,6 +332,41 @@ func runCycleTmux(ctx context.Context, opts cycleTmuxOpts) error {
 	}
 
 	return nil
+}
+
+// waitForSocketsExit polls sockDir until every named tmux socket file is
+// absent, bounded by timeout. Timeout expiry is non-fatal (returns nil) so
+// daemon startup can still proceed; context cancellation returns ctx.Err().
+func waitForSocketsExit(ctx context.Context, sockDir string, servers []string, timeout, interval time.Duration) error {
+	if len(servers) == 0 || interval <= 0 {
+		return nil
+	}
+	for elapsed := time.Duration(0); ; elapsed += interval {
+		if !anySocketPresent(sockDir, servers) {
+			return nil
+		}
+		if elapsed >= timeout {
+			return nil
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := sleepCtxFn(ctx, interval); err != nil {
+			return err
+		}
+	}
+}
+
+func anySocketPresent(sockDir string, servers []string) bool {
+	for _, name := range servers {
+		if name == "" {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(sockDir, name)); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 func prependPathEnv(home string) []string {

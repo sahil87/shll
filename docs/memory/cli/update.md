@@ -44,10 +44,19 @@ Source: `src/cmd/shll/update.go`, `src/cmd/shll/cycle_tmux.go`, `src/cmd/shll/di
 `newCycleTmuxCmd()` (`Hidden: true`, excluded from `--help` and `shll help-dump`) executes `runCycleTmux` (`src/cmd/shll/cycle_tmux.go`):
 
 1. Sleeps `--delay` (default `1s`) so the parent `shll update` process finishes cleanly.
-2. Kills all non-`rk-daemon` `< 3.8` tmux servers first (`tmux -L <name> kill-server` via `internal/proc`) so a running HexoKit daemon can tombstone their layout snapshots onto disk.
-3. With `PATH=<shll-home>/bin:<existing PATH>` (`prependPathEnv`), stops `rk-daemon` (`hexokit daemon stop` + `tmux -L rk-daemon kill-server` when `rk-daemon` was in the list), starts `hexokit daemon start --if-not-running`, and if `--run-post-swap` is set and `--post-swap` appears in `hexokit update --help`, runs `hexokit update --post-swap`.
+2. With `PATH=<shll-home>/bin:<existing PATH>` (`prependPathEnv`), stops the HexoKit daemon first (`hexokit daemon stop`) whenever `(opts.restartDaemon || hasRkDaemon) && opts.hexokit != ""`.
+3. Kills all non-`rk-daemon` `< 3.8` tmux servers (`tmux -L <name> kill-server` via `internal/proc`) and, when `rk-daemon` was in the target list, runs `tmux -L rk-daemon kill-server`.
+4. Polls `${TMUX_TMPDIR:-/tmp}/tmux-<uid>/` (via shared `tmuxSocketDir`) every `100ms` up to `5s` (`waitForSocketsExit`) until all killed server sockets disappear; timeout expiry is non-fatal so daemon restart still proceeds, while context cancellation aborts immediately without starting the daemon.
+5. Starts `hexokit daemon start --if-not-running`, and if `--run-post-swap` is set and `--post-swap` appears in `hexokit update --help`, runs `hexokit update --post-swap`.
 
 ## Design Decisions
+
+### Stop HexoKit daemon before killing user tmux servers in `_cycle-tmux`
+
+**Decision**: Stop the HexoKit daemon (`hexokit daemon stop`) before invoking `tmux -L <s> kill-server` on `< 3.8` servers, then poll `${TMUX_TMPDIR:-/tmp}/tmux-<uid>/` every `100ms` up to `5s` for killed sockets to vanish before starting the fresh daemon.
+**Why**: Killing a `< 3.8` tmux server while an unpatched HexoKit daemon's `-CC` control client is attached can hang server exit indefinitely and leave the socket wedged; `snapshotHexokitBeforeCycle` has already saved recovery state synchronously before `_cycle-tmux` spawns, and `daemon stop` cleanly detaches control clients and records its shutdown cohort. Bounded socket-exit polling prevents slow-exiting servers from colliding with fresh daemon startup without ever deadlocking restart if a socket lingers.
+**Rejected**: Killing non-daemon servers before stopping the daemon (reproduces the cross-version `-CC` hang on hosts upgrading older daemons); unbounded waiting for socket unlink (could leave the daemon stopped indefinitely if a single socket fails to unlink).
+*Introduced by*: 261217-xc4y-cycle-tmux-stop-daemon-first
 
 ### Prompt-free `--allow-major` guard and detached `Setsid` cycle helper
 
