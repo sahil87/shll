@@ -102,7 +102,7 @@ func TestUninstall_WholeSuiteOneStreamedCall(t *testing.T) {
 		!invocationsContain(writes, brewBinary, "uninstall", hop, gig, hexokit, shllFormula) {
 		t.Errorf("writes = %+v, want one streamed uninstall in reverse roster order with shll last", writes)
 	}
-	for _, want := range []string{"rk-desktop: " + delegatedUninstallNote, "curl -fsSL https://hexokit.com/install | sh",
+	for _, want := range []string{"rk-desktop: " + delegatedUninstallNote, "curl -fsSL https://shll.ai/install | sh",
 		"Done — 4 of 4 tools succeeded in 1m12s.", "hexokit daemon stop", shellUnwireHint} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("stdout missing %q:\n%s", want, &stdout)
@@ -400,7 +400,7 @@ func TestUninstall_CleanupHintsBeforeConfirmation(t *testing.T) {
 			t.Errorf("want %q only before confirmation:\n%s", cmd, &stdout)
 		}
 	}
-	for _, want := range []string{"curl -fsSL https://hexokit.com/install | sh", openSentinel, closeSentinel, legacyOpenSentinel, legacyCloseSentinel} {
+	for _, want := range []string{"curl -fsSL https://shll.ai/install | sh", openSentinel, closeSentinel, legacyOpenSentinel, legacyCloseSentinel} {
 		if !strings.Contains(after, want) {
 			t.Errorf("missing post-removal guidance %q:\n%s", want, after)
 		}

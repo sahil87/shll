@@ -3,6 +3,7 @@
 
 ## 2026-12-17
 - **Update** [proc](/internal/proc.md) — Augment PATH with fallback user/Homebrew bin dirs (and rk/shims + shll/bin ahead) in shll setup agent and refreshPlacedAgentSkills, plus proc.RunEnv/RunForegroundEnv. (4k7f)
+- **Update** [versions](/internal/versions.md) — Flip primary versions manifest URL to https://shll.ai/versions.json, align CLI/docs copy to shll.ai, and retire Homebrew tap release CI (qtdv)
 
 ## 2026-06-13
 - **Update** [proc](/internal/proc.md) — fix: Linux brew-trust sandbox workaround (HOMEBREW_NO_REQUIRE_TAP_TRUST) (#27)

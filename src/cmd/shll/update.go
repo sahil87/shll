@@ -65,7 +65,7 @@ func newUpdateCmd() *cobra.Command {
 		Long: `Install missing roster tools and upgrade the toolkit.
 
 shll update resolves the latest GitHub Releases in parallel (falling back to
-hexokit.com/versions.json if the GitHub API is unavailable), verifies SHA256
+shll.ai/versions.json if the GitHub API is unavailable), verifies SHA256
 digests (fail closed), and atomically swaps binaries under
 ` + "`${XDG_DATA_HOME:-$HOME/.local/share}/shll/`" + ` with zero Homebrew or sudo required.
 

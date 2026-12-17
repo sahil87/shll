@@ -129,9 +129,7 @@ Roster invariants:
 
 ### Homebrew suite formula
 
-`suiteFormulae()` in `brew.go` returns `sahil87/tap/shll` followed by each `Roster` formula with `brewManaged() == true`, in roster order. Uninstall uses this list for the pre-removal inventory. rk-desktop has a delegated install command and is outside the Homebrew bundle.
-
-The release 2 formula contract is one `depends_on` entry in `.github/formula-template.rb` per brew-managed `Roster` entry, in roster order, with a template-to-roster drift test. Tool formulas must never depend on `sahil87/tap/shll`. HexoKit calls shll at runtime, and a dependency from HexoKit to shll would cycle once the bundle includes HexoKit. See the [rollout decision](/ci/release-workflow.md#ship-dependency-trust-before-formula-edges).
+`suiteFormulae()` in `brew.go` returns `sahil87/tap/shll` followed by each `Roster` formula with `brewManaged() == true`, in roster order. Uninstall uses this list for legacy Homebrew formula cleanup inventory. rk-desktop has a delegated install command and is outside the Homebrew formula set. Automated Homebrew tap publishing is retired ([`ci/release-workflow`](/ci/release-workflow.md#retire-homebrew-tap-ci-while-keeping-sahil87homebrew-tap-frozen)).
 
 ## Legacy names (rk, run-kit)
 

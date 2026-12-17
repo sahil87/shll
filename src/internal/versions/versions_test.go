@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 
@@ -200,8 +201,7 @@ func serve(status int, body string) http.HandlerFunc {
 
 func TestFetchManifest_PrimaryFailureFallsThrough(t *testing.T) {
 	// Every failure class the single-URL path degrades on must move the fetch
-	// to the next URL rather than end it: the fallback host is the whole point
-	// of the ordered list during the shll.ai → hexokit.com cutover.
+	// to the next URL in the ordered manifestURLs seam rather than end it.
 	for name, primary := range map[string]http.HandlerFunc{
 		"non-200":            serve(http.StatusInternalServerError, "boom"),
 		"malformed JSON":     serve(http.StatusOK, `{"schema": 1, "tools": [`),
@@ -282,7 +282,7 @@ func TestFetchManifest_AllUnavailable(t *testing.T) {
 }
 
 func TestSetTransportForTest_CollapsesToSingleURL(t *testing.T) {
-	// The exported seam collapses the ordered list to the one test URL — the
+	// The exported seam points the URL list at the single test URL — the
 	// contract cmd/shll's check_updates_test.go relies on — and the restore
 	// func puts the production list back.
 	prev := append([]string(nil), manifestURLs...)
@@ -291,11 +291,11 @@ func TestSetTransportForTest_CollapsesToSingleURL(t *testing.T) {
 		t.Errorf("manifestURLs during test = %v, want the single test URL", manifestURLs)
 	}
 	restore()
-	if len(manifestURLs) != len(prev) || manifestURLs[0] != prev[0] || manifestURLs[1] != prev[1] {
+	if !slices.Equal(manifestURLs, prev) {
 		t.Errorf("manifestURLs after restore = %v, want %v", manifestURLs, prev)
 	}
-	if manifestURLs[0] != manifestURLDefault || manifestURLs[1] != manifestURLFallback {
-		t.Errorf("production list = %v, want [%s %s]", manifestURLs, manifestURLDefault, manifestURLFallback)
+	if len(manifestURLs) != 1 || manifestURLs[0] != manifestURLDefault {
+		t.Errorf("production list = %v, want [%s]", manifestURLs, manifestURLDefault)
 	}
 }
 

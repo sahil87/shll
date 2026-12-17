@@ -1,18 +1,18 @@
 ---
 type: memory
-description: "`internal/versions` — shll's \"latest version per tool\" resolver seam behind `shll check-updates` (both backends) and `shll changelog`'s GitHub anchor: owns the versions-manifest fetch over an ordered URL list (hexokit.com primary, shll.ai fallback; schema-1 decode, typed `ErrUnavailable`), the notify-threshold `Notable` policy mapping, and a thin `LatestGitHub` delegation to `internal/changelog.LatestTag`; package-level URL-list/client test seams + `SetTransportForTest`."
+description: "`internal/versions` — shll's \"latest version per tool\" resolver seam behind `shll check-updates` (both backends) and `shll changelog`'s GitHub anchor: owns the versions-manifest fetch against `https://shll.ai/versions.json` (schema-1 decode, typed `ErrUnavailable`), the notify-threshold `Notable` policy mapping, and a thin `LatestGitHub` delegation to `internal/changelog.LatestTag`; package-level URL-list/client test seams + `SetTransportForTest`."
 ---
 # internal/versions
 
-The "latest version per tool" resolver seam — the single surface behind `shll check-updates` (both backends) and the GitHub anchor of `shll changelog`'s no-range resolution. It owns the versions-manifest fetch (hexokit.com, with shll.ai as the fallback host) and the notify-threshold (`notable`) computation, and delegates the GitHub backend to [internal/changelog](/internal/changelog.md)'s existing fetch — no duplicated GitHub code.
+The "latest version per tool" resolver seam — the single surface behind `shll check-updates` (both backends) and the GitHub anchor of `shll changelog`'s no-range resolution. It owns the versions-manifest fetch (`https://shll.ai/versions.json`) and the notify-threshold (`notable`) computation, and delegates the GitHub backend to [internal/changelog](/internal/changelog.md)'s existing fetch — no duplicated GitHub code.
 
 Together with `internal/changelog` it keeps `net/http` isolated in internal packages (Constitution I spirit): command code in `src/cmd/shll` never talks to `net/http` directly. It holds no state (Constitution II): every call re-fetches. **Future `versions.json` schema evolution is absorbed here**, so consumers (HexoKit's daemon — the run-kit repo's `internal/updatecheck` — exec'ing `shll check-updates --json`, and `shll changelog`) never compile in manifest or version-comparison policy.
 
-Source: `src/internal/versions/versions.go`, tests in `src/internal/versions/versions_test.go`. (puxw)
+Source: `src/internal/versions/versions.go`, tests in `src/internal/versions/versions_test.go`. (puxw, qtdv)
 
 ## Overview
 
-The package (a) GETs the versions manifest — `https://hexokit.com/versions.json`, falling back to `https://shll.ai/versions.json` only when that attempt is unavailable — and decodes schema 1, degrading failure on every URL to a typed `ErrUnavailable`; (b) maps a tool's notify policy over a pending version bump to decide whether it is `notable`; and (c) delegates the GitHub-releases backend to `internal/changelog.LatestTag`, preserving that package's single-fetch contract.
+The package (a) GETs the versions manifest at `https://shll.ai/versions.json` and decodes schema 1, degrading failure to a typed `ErrUnavailable`; (b) maps a tool's notify policy over a pending version bump to decide whether it is `notable`; and (c) delegates the GitHub-releases backend to `internal/changelog.LatestTag`, preserving that package's single-fetch contract.
 
 ## Constants and the test seams
 
@@ -20,21 +20,20 @@ Every magic value is a named constant (code-quality.md):
 
 | Constant | Value | Role |
 |----------|-------|------|
-| `manifestURLDefault` | `https://hexokit.com/versions.json` | production manifest URL — the roster + policy authority for `--released`; first entry of the `manifestURLs` seam |
-| `manifestURLFallback` | `https://shll.ai/versions.json` | the previous manifest host, tried only when the primary attempt is unavailable (shll.ai serves a byte copy through the site cutover); second entry of `manifestURLs` |
+| `manifestURLDefault` | `https://shll.ai/versions.json` | production manifest URL — the roster + policy authority for `--released`; sole production entry of the `manifestURLs` seam |
 | `manifestSchema` | `1` | the `versions.json` schema this binary understands; any other value is treated as unavailable |
 | `requestTimeout` | `10 * time.Second` | per-request `context.WithTimeout` bound (mirrors `internal/changelog`'s per-request timeout) |
 | `NotifyNever` / `NotifyPatch` / `NotifyMinor` | `never` / `patch` / `minor` | the manifest's per-tool `notify` policy values (exported — consumed by `Notable`) |
 
-**Test seams — package-level vars, mirroring `internal/changelog` and `proc.Runner`.** `var manifestURLs = []string{manifestURLDefault, manifestURLFallback}` (the ordered URL list `FetchManifest` walks) and `var httpClient = &http.Client{}` (the client; requests carry their own context timeout, so the client needs no `Timeout` field) are the injection points. The exported `SetTransportForTest(url string, client *http.Client) (restore func())` collapses the list to the single test URL, swaps the client, and returns a restore closure — the one cross-package entry (used by `cmd/shll`'s `check_updates_test.go`), driving the **real** `net/http` code paths against an `httptest.Server` without network. Fallback ordering is exercised by this package's own tests, which assign a two-server list to `manifestURLs` directly (`manifestServers` helper). Not for production use.
+**Test seams — package-level vars, mirroring `internal/changelog` and `proc.Runner`.** `var manifestURLs = []string{manifestURLDefault}` (the ordered URL list `FetchManifest` walks) and `var httpClient = &http.Client{}` (the client; requests carry their own context timeout, so the client needs no `Timeout` field) are the injection points. The exported `SetTransportForTest(url string, client *http.Client) (restore func())` points the list at the single test URL, swaps the client, and returns a restore closure — the one cross-package entry (used by `cmd/shll`'s `check_updates_test.go`), driving the **real** `net/http` code paths against an `httptest.Server` without network. Multi-URL fallback ordering in the loop seam is exercised by this package's own tests, which assign a two-server list to `manifestURLs` directly (`manifestServers` helper). Not for production use.
 
 ## API surface
 
 | Symbol | Contract |
 |--------|----------|
 | `ManifestTool{Latest, Notify, Formula}` | one tool's manifest entry (only the fields shll consumes decoded) |
-| `Manifest{Schema, GeneratedAt, Tools}` | the decoded `versions.json`; `Tools` is keyed by tool **name** (carries shll itself plus every roster tool; the hexokit.com manifest keys HexoKit's row `run-kit`, which `check-updates` reaches through its [legacy-name fallback](/cli/check-updates.md#manifest-lookup-falls-back-to-legacy-names)) |
-| `FetchManifest(ctx) (Manifest, error)` | walks `manifestURLs` in order — one bounded GET + decode per URL (`fetchManifestFrom`) — returning the first intact manifest; wraps `ErrUnavailable` when every URL fails (see § Degradation) |
+| `Manifest{Schema, GeneratedAt, Tools}` | the decoded `versions.json`; `Tools` is keyed by tool **name** (carries shll itself plus every roster tool; `versions-policy.json` publishes both `hexokit` and legacy `run-kit` keys, which `check-updates` reaches through its [legacy-name fallback](/cli/check-updates.md#manifest-lookup-falls-back-to-legacy-names)) |
+| `FetchManifest(ctx) (Manifest, error)` | walks `manifestURLs` in order — one bounded GET + decode per URL (`fetchManifestFrom`, one GET to `https://shll.ai/versions.json` in production) — returning the first intact manifest; wraps `ErrUnavailable` when every URL fails (see § Degradation) |
 | `Notable(notify, installed, latest) bool` | the notify-threshold policy mapping (see § Notify threshold) |
 | `LatestGitHub(ctx, repo) (latest string, rels []changelog.Release, err error)` | thin delegation to `changelog.LatestTag` (see § GitHub delegation) |
 | `ErrUnavailable` | sentinel wrapped by every manifest-fetch failure |
@@ -42,9 +41,9 @@ Every magic value is a named constant (code-quality.md):
 ## Requirements
 
 ### Requirement: Manifest fetch + degradation (Constitution II, V)
-`FetchManifest` SHALL try each entry of `manifestURLs` in order (`manifestURLDefault` on hexokit.com, then `manifestURLFallback` on shll.ai), performing one HTTP GET per URL with its own `requestTimeout`-bounded context, and MUST NOT cache. An attempt fails on a transport error, timeout, non-200 status, body-read error, JSON decode failure, or a `Schema` other than `manifestSchema`; a failed attempt moves to the next URL, and the first intact manifest is returned immediately, so a reachable primary never contacts the fallback. When every URL fails, the last attempt's error MUST wrap `ErrUnavailable`. On a non-200 the body is intentionally not read — the status code alone is the degradation signal (the deferred `Body.Close()` still releases the connection). There are no retries within a URL.
+`FetchManifest` SHALL try each entry of `manifestURLs` in order (`[]string{manifestURLDefault}` pointing at `https://shll.ai/versions.json` in production), performing one HTTP GET per URL with its own `requestTimeout`-bounded context, and MUST NOT cache. An attempt fails on a transport error, timeout, non-200 status, body-read error, JSON decode failure, or a `Schema` other than `manifestSchema`; a failed attempt moves to the next URL, and the first intact manifest is returned immediately. When every URL fails, the last attempt's error MUST wrap `ErrUnavailable`. On a non-200 the body is intentionally not read — the status code alone is the degradation signal (the deferred `Body.Close()` still releases the connection). There are no retries within a URL.
 
-For the `--released` backend there is exactly one manifest fetch (one or two GETs), so unavailability on every URL fails the whole check (unlike the per-tool GitHub degradation) — the caller writes a diagnostic and exits 1.
+For the `--released` backend there is exactly one manifest fetch (one GET in production), so unavailability fails the whole check (unlike the per-tool GitHub degradation) — the caller writes a diagnostic and exits 1.
 
 #### Scenario: schema-1 manifest decodes
 - **GIVEN** an httptest server serving a schema-1 manifest
@@ -85,11 +84,11 @@ For the `--released` backend there is exactly one manifest fetch (one or two GET
 
 ## Design Decisions
 
-### Ordered URL list with sequential fallback, not a single URL or a race
-**Decision**: The manifest host is an ordered package-level list `manifestURLs = {manifestURLDefault (hexokit.com), manifestURLFallback (shll.ai)}`; `FetchManifest` loops over it, returning the first intact manifest and wrapping `ErrUnavailable` only after every URL fails. The exported `SetTransportForTest` collapses the list to one URL so its signature and every existing consumer are unchanged.
-**Why**: The toolkit site moves from shll.ai to hexokit.com in phases; shll.ai keeps serving a byte copy of the manifest through the cutover, so a sequential fallback keeps every shipped binary reading a live manifest whichever host is up, with zero extra requests on the happy path and the single-degradation `ErrUnavailable` contract intact.
-**Rejected**: Racing both hosts adds a GET and cancellation complexity. Environment or config overrides would make release resolution depend on local preferences. Using shll.ai alone would tie release resolution to the redirect host's byte-copy endpoint.
-*Introduced by*: `260911-ttoa-hexokit-banner-and-policy`.
+### Single production manifest URL (`shll.ai`) while keeping the `manifestURLs` slice seam
+**Decision**: Set `manifestURLDefault = "https://shll.ai/versions.json"` and `manifestURLs = []string{manifestURLDefault}`, while retaining `FetchManifest`'s slice loop and `SetTransportForTest`.
+**Why**: `sahil87/shll` publishes `https://shll.ai/versions.json` directly from GitHub Pages ([`ci/pages-plumbing`](/ci/pages-plumbing.md)), so a single production URL makes 1 HTTPS GET per `check-updates` run while keeping `SetTransportForTest` and the ordered-URL fallback loop seam intact for tests or future host transitions.
+**Rejected**: Collapsing `manifestURLs` to a scalar string (adds test churn and removes the reusable multi-URL seam); probing `hexokit.com/versions.json` first (incurs a wasted 404 round-trip on every invocation).
+*Introduced by*: `261217-qtdv-shll-ai-primary-drop-tap-ci`.
 
 ### Version parsing stays in `internal/changelog`; `versions` owns only policy
 **Decision**: `Notable` maps policy over `changelog.CompareVer` + `changelog.FirstDiffComponent` rather than re-implementing version-component parsing; `LatestGitHub` delegates to `changelog.LatestTag` rather than fetching GitHub itself.

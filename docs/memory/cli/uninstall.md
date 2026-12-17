@@ -22,7 +22,7 @@ Source: `src/cmd/shll/uninstall.go`, removal helpers in `src/internal/releases/l
 - Live runs print `The following will be uninstalled:`, optional pre-removal hints (`hexokit daemon stop`, `shll setup shell --uninstall`), and `Proceed? [y/N] ` unless `--yes` is set (non-TTY stdin without `--yes` refuses with exit 1; declined answers print `Aborted — nothing was uninstalled.` and exit 0).
 - Direct targets are removed via `releases.RemoveManagedTool` (removing only `bin/` symlinks targeting `libexec/<tool>/`, then `libexec/<tool>/`, plus any regular-file bootstrap `bin/shll`), followed by `releases.RemoveEmptyManagedDirs`.
 - Legacy Homebrew targets (when present) run in one `brew uninstall <formulas...>` call and are verified afterward via `installedTapFormulae` (reporting retained kegs or failures to stderr).
-- On success, prints `printSummaryTail` and, when `shll` was removed, prints the reinstall command (`curl -fsSL https://hexokit.com/install | sh`) and manual rc-block removal instructions.
+- On success, prints `printSummaryTail` and, when `shll` was removed, prints the reinstall command (`curl -fsSL https://shll.ai/install | sh`) and manual rc-block removal instructions.
 
 ## Cross-references
 

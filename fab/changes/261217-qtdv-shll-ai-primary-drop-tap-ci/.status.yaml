@@ -1,0 +1,58 @@
+id: qtdv
+name: 261217-qtdv-shll-ai-primary-drop-tap-ci
+created: 2026-12-17T06:03:25Z
+created_by: sahil-noon
+change_type: chore
+issues: []
+progress:
+    intake: done
+    apply: done
+    review: done
+    hydrate: done
+    ship: done
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 4
+    acceptance_count: 12
+    acceptance_completed: 12
+confidence:
+    certain: 5
+    confident: 0
+    tentative: 0
+    unresolved: 0
+    score: 5.0
+    fuzzy: true
+    dimensions:
+        signal: 91.0
+        reversibility: 94.0
+        competence: 93.0
+        disambiguation: 93.0
+stage_metrics:
+    intake: {started_at: "2026-12-17T06:03:25Z", driver: fab-new, iterations: 1, completed_at: "2026-12-17T06:10:48Z", first_started_at: "2026-12-17T06:03:25Z", active_s: 121}
+    apply: {started_at: "2026-12-17T06:10:48Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-17T06:13:33Z", first_started_at: "2026-12-17T06:10:48Z", active_s: 165}
+    review: {started_at: "2026-12-17T06:13:33Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-17T06:17:03Z", first_started_at: "2026-12-17T06:13:33Z", active_s: 210}
+    hydrate: {started_at: "2026-12-17T06:17:03Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-17T06:19:01Z", first_started_at: "2026-12-17T06:17:03Z", active_s: 118}
+    ship: {started_at: "2026-12-17T06:19:01Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-17T06:20:07Z", first_started_at: "2026-12-17T06:19:01Z", active_s: 66}
+prs:
+    - https://github.com/sahil87/shll/pull/144
+change_type_source: explicit
+base_branch: main
+true_impact:
+    added: 405
+    deleted: 161
+    net: 244
+    excluding:
+        added: 44
+        deleted: 117
+        net: -73
+    tests:
+        added: 9
+        deleted: 9
+        net: 0
+    computed_at: "2026-12-17T06:20:07Z"
+    computed_at_stage: ship
+summary: Flip primary versions manifest URL to https://shll.ai/versions.json, align CLI/docs copy to shll.ai, and retire Homebrew tap release CI
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2026-12-17T06:20:07Z
