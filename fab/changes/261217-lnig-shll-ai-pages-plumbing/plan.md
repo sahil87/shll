@@ -142,40 +142,44 @@ The repository MUST commit `site/fixtures/shll-ai-paths.txt` copied verbatim fro
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `scripts/link.sh` exists (executable, POSIX `sh`, `main "$@"` tail, `https://shll.ai/link` usage/comments), `scripts/install.sh` references `https://shll.ai/install` in header comments with `main "$@"` intact and appends existing standard user/Homebrew bin dirs (`$HOME/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `/home/linuxbrew/.linuxbrew/bin`) behind `rk/shims` and `$shll_home/bin` (tested in `scripts/test-install-rc.sh`), and `.github/workflows/installer.yml` triggers on and `shellcheck`s `scripts/link.sh`
-- [ ] A-002 R2: `versions-policy.json` at repo root matches the exact 9-key policy including `"run-kit"` (`"envelope": "hexokit"`, `"formula": "hexokit"`) and `"shll"` (`"notify": "patch"`)
-- [ ] A-003 R3: `site/lib.mjs` validates `versions-policy.json`, deduplicates repos via `entry.envelope ?? key`, strips leading `v`, validates strict semver, emits schema-1 `versions.json`, and validates local `install`/`link` scripts fail-closed
-- [ ] A-004 R4: `site/fixtures/shll-ai-paths.txt` is committed verbatim and `site/lib.mjs` implements `map.keep`-free redirect validation, `DEFAULT_REDIRECT_RULES` fallback map synthesis, floor path merging, agent-copy validation, and HTML/404/security.txt rendering
-- [ ] A-005 R5: `site/build.mjs` emits the full `dist/` site (`CNAME`, `install`, `link`, `versions.json`, redirect stubs, available agent endpoints, `404.html`, `robots.txt`, `.well-known/security.txt`) with zero external dependencies and no `package.json`
-- [ ] A-006 R6: `site/build.test.mjs` passes via `node --test site/build.test.mjs` with zero network access and is wired into `.github/workflows/ci.yml` `jobs.test` (enforced by `ci-gate`)
-- [ ] A-007 R7: `.github/workflows/pages.yml` configures push-on-main paths, `workflow_dispatch`, `13 */2 * * *` cron, Pages permissions, `pages` concurrency, `GITHUB_TOKEN` pass-through, `dist` artifact upload, Pages deployment, and SHA-pinned actions
+- [x] A-001 R1: `scripts/link.sh` exists (executable, POSIX `sh`, `main "$@"` tail, `https://shll.ai/link` usage/comments), `scripts/install.sh` references `https://shll.ai/install` in header comments with `main "$@"` intact and appends existing standard user/Homebrew bin dirs (`$HOME/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `/home/linuxbrew/.linuxbrew/bin`) behind `rk/shims` and `$shll_home/bin` (tested in `scripts/test-install-rc.sh`), and `.github/workflows/installer.yml` triggers on and `shellcheck`s `scripts/link.sh`
+- [x] A-002 R2: `versions-policy.json` at repo root matches the exact 9-key policy including `"run-kit"` (`"envelope": "hexokit"`, `"formula": "hexokit"`) and `"shll"` (`"notify": "patch"`)
+- [x] A-003 R3: `site/lib.mjs` validates `versions-policy.json`, deduplicates repos via `entry.envelope ?? key`, strips leading `v`, validates strict semver, emits schema-1 `versions.json`, and validates local `install`/`link` scripts fail-closed
+- [x] A-004 R4: `site/fixtures/shll-ai-paths.txt` is committed verbatim and `site/lib.mjs` implements `map.keep`-free redirect validation, `DEFAULT_REDIRECT_RULES` fallback map synthesis, floor path merging, agent-copy validation, and HTML/404/security.txt rendering
+- [x] A-005 R5: `site/build.mjs` emits the full `dist/` site (`CNAME`, `install`, `link`, `versions.json`, redirect stubs, available agent endpoints, `404.html`, `robots.txt`, `.well-known/security.txt`) with zero external dependencies and no `package.json`
+- [x] A-006 R6: `site/build.test.mjs` passes via `node --test site/build.test.mjs` with zero network access and is wired into `.github/workflows/ci.yml` `jobs.test` (enforced by `ci-gate`)
+- [x] A-007 R7: `.github/workflows/pages.yml` configures push-on-main paths, `workflow_dispatch`, `13 */2 * * *` cron, Pages permissions, `pages` concurrency, `GITHUB_TOKEN` pass-through, `dist` artifact upload, Pages deployment, and SHA-pinned actions
 
 ### Scenario Coverage
 
-- [ ] A-008 R5: Integration test proves `site/build.mjs` never requests `/install`, `/link`, or `/versions.json` from `hexokit.com` even when `shll-ai-redirects.json` lists them in `keep`, and succeeds when `hexokit.com` returns 404 for those paths
-- [ ] A-009 R5: Integration test proves `site/build.mjs` forwards `Authorization: Bearer <token>` when `GITHUB_TOKEN` is set and deduplicates `run-kit`/`hexokit` to a single `sahil87/hexokit` release API call
-- [ ] A-010 R6: Existing installer tests (`sh scripts/test-install-rc.sh`, `sh scripts/test-install-trust.sh`) and Go test suite (`./scripts/test.sh`) remain green
+- [x] A-008 R5: Integration test proves `site/build.mjs` never requests `/install`, `/link`, or `/versions.json` from `hexokit.com` even when `shll-ai-redirects.json` lists them in `keep`, and succeeds when `hexokit.com` returns 404 for those paths
+- [x] A-009 R5: Integration test proves `site/build.mjs` forwards `Authorization: Bearer <token>` when `GITHUB_TOKEN` is set and deduplicates `run-kit`/`hexokit` to a single `sahil87/hexokit` release API call
+- [x] A-010 R6: Existing installer tests (`sh scripts/test-install-rc.sh`, `sh scripts/test-install-trust.sh`) and Go test suite (`./scripts/test.sh`) remain green
 
 ### Edge Cases & Error Handling
 
-- [ ] A-011 R3: Missing release, HTTP 5xx, timeout, or non-semver `tag_name` from GitHub Releases API fails the build non-zero BEFORE `dist/` is created or modified
-- [ ] A-012 R3: Malformed `versions-policy.json` or a truncated `scripts/install.sh`/`scripts/link.sh` (missing `#!/bin/sh` or `main "$@"`) fails the build non-zero BEFORE `dist/` is touched
-- [ ] A-013 R5: When `hexokit.com` returns HTTP 404/5xx/302 or invalid JSON, `site/build.mjs` logs a warning, falls back cleanly to `site/fixtures/shll-ai-paths.txt` + `DEFAULT_REDIRECT_RULES`, skips unavailable `/llms.txt`/`/llms-full.txt`, and exits `0` with intact `versions.json`, `install`, and `link`
+- [x] A-011 R3: Missing release, HTTP 5xx, timeout, or non-semver `tag_name` from GitHub Releases API fails the build non-zero BEFORE `dist/` is created or modified
+- [x] A-012 R3: Malformed `versions-policy.json` or a truncated `scripts/install.sh`/`scripts/link.sh` (missing `#!/bin/sh` or `main "$@"`) fails the build non-zero BEFORE `dist/` is touched
+- [x] A-013 R5: When `hexokit.com` returns HTTP 404/5xx/302 or invalid JSON, `site/build.mjs` logs a warning, falls back cleanly to `site/fixtures/shll-ai-paths.txt` + `DEFAULT_REDIRECT_RULES`, skips unavailable `/llms.txt`/`/llms-full.txt`, and exits `0` with intact `versions.json`, `install`, and `link`
 
 ### Security
 
-- [ ] A-014 R4: `renderStub` and `render404` HTML-escape and JS-escape (`<` → `\u003c`) targets, `validateMap` rejects dot-segment path traversal and non-`https://hexokit.com` origins, and upstream fetches use `redirect: 'manual'`
+- [x] A-014 R4: `renderStub` and `render404` HTML-escape and JS-escape (`<` → `\u003c`) targets, `validateMap` rejects dot-segment path traversal and non-`https://hexokit.com` origins, and upstream fetches use `redirect: 'manual'`
 
 ### Code Quality
 
-- [ ] A-015 Pattern consistency: New files follow repo naming, SHA-pinned workflow action conventions, and zero-dependency ESM structure; `src/` Go code and `release.yml` remain untouched
-- [ ] A-016 No unnecessary duplication: Shared constants (`LOCAL_OWNED_PATHS`, `DEFAULT_REDIRECT_RULES`, `FETCH_TIMEOUT_MS`) and pure helpers live once in `site/lib.mjs` without magic strings or god functions
+- [x] A-015 Pattern consistency: New files follow repo naming, SHA-pinned workflow action conventions, and zero-dependency ESM structure; `src/` Go code and `release.yml` remain untouched
+- [x] A-016 No unnecessary duplication: Shared constants (`LOCAL_OWNED_PATHS`, `DEFAULT_REDIRECT_RULES`, `FETCH_TIMEOUT_MS`) and pure helpers live once in `site/lib.mjs` without magic strings or god functions
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- None — this change adds new functionality without making existing code redundant
 
 ## Assumptions
 
