@@ -111,17 +111,20 @@ func TestRunCycleTmux_OrderingAndPathEnv(t *testing.T) {
 
 	calls := f.recordedCalls()
 	var ops []string
-	var stopEnv, startEnv, postSwapEnv []string
+	envByLabel := make(map[string][]string)
 	for _, c := range calls {
 		ops = append(ops, filepath.Base(c.Name)+" "+strings.Join(c.Args, " "))
 		if c.Name == hkBin && len(c.Args) == 2 && c.Args[0] == "daemon" && c.Args[1] == "stop" {
-			stopEnv = c.Env
+			envByLabel["daemon stop"] = c.Env
 		}
 		if c.Name == hkBin && len(c.Args) == 3 && c.Args[0] == "daemon" && c.Args[1] == "start" {
-			startEnv = c.Env
+			envByLabel["daemon start"] = c.Env
 		}
 		if c.Name == hkBin && len(c.Args) == 2 && c.Args[0] == "update" && c.Args[1] == "--post-swap" {
-			postSwapEnv = c.Env
+			envByLabel["post-swap"] = c.Env
+		}
+		if c.Name == hkBin && len(c.Args) == 5 && c.Args[0] == "mux" && c.Args[1] == "snapshot" && c.Args[2] == "restore" {
+			envByLabel["restore "+c.Args[3]] = c.Env
 		}
 	}
 
@@ -133,6 +136,8 @@ func TestRunCycleTmux_OrderingAndPathEnv(t *testing.T) {
 		"hexokit daemon start --if-not-running",
 		"hexokit update --help",
 		"hexokit update --post-swap",
+		"hexokit mux snapshot restore alpha --resume",
+		"hexokit mux snapshot restore beta --resume",
 	}
 	if !slices.Equal(ops, wantOrder) {
 		t.Fatalf("ops order =\n%v\nwant\n%v", ops, wantOrder)
@@ -144,7 +149,8 @@ func TestRunCycleTmux_OrderingAndPathEnv(t *testing.T) {
 	}
 
 	wantPrefix := "PATH=" + releases.BinDir(home)
-	for label, env := range map[string][]string{"daemon stop": stopEnv, "daemon start": startEnv, "post-swap": postSwapEnv} {
+	for _, label := range []string{"daemon stop", "daemon start", "post-swap", "restore alpha", "restore beta"} {
+		env := envByLabel[label]
 		found := false
 		for _, kv := range env {
 			if strings.HasPrefix(kv, wantPrefix) {
@@ -154,6 +160,120 @@ func TestRunCycleTmux_OrderingAndPathEnv(t *testing.T) {
 		if !found {
 			t.Errorf("%s env %v missing %q prefix", label, env, wantPrefix)
 		}
+	}
+}
+
+func TestRunCycleTmux_RestoreFailureContinuesRemainingServers(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "shll-home")
+	tmpRoot := t.TempDir()
+	hkBin := filepath.Join(releases.BinDir(home), "hexokit")
+	installTmuxPathFake(t, "/usr/bin/tmux")
+
+	prevSleep := sleepCtxFn
+	t.Cleanup(func() { sleepCtxFn = prevSleep })
+	sleepCtxFn = func(context.Context, time.Duration) error { return nil }
+
+	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+		if req.Name == hkBin && len(req.Args) == 5 && req.Args[0] == "mux" && req.Args[1] == "snapshot" && req.Args[2] == "restore" && req.Args[3] == "alpha" {
+			return proc.Result{ExitCode: 1, Err: errors.New("restore failed")}
+		}
+		return proc.Result{}
+	}}
+	installFakeRunner(t, f)
+
+	err := runCycleTmux(context.Background(), cycleTmuxOpts{
+		home:          home,
+		servers:       []string{"alpha", "rk-daemon", "beta"},
+		restartDaemon: true,
+		hexokit:       hkBin,
+		env:           envFunc(map[string]string{"TMUX_TMPDIR": tmpRoot}),
+	})
+	if err != nil {
+		t.Fatalf("runCycleTmux err = %v, want nil on non-fatal restore error", err)
+	}
+
+	var restored []string
+	wantPrefix := "PATH=" + releases.BinDir(home)
+	for _, c := range f.recordedCalls() {
+		if c.Name == hkBin && len(c.Args) == 5 && c.Args[0] == "mux" && c.Args[1] == "snapshot" && c.Args[2] == "restore" && c.Args[4] == "--resume" {
+			restored = append(restored, c.Args[3])
+			hasPath := false
+			for _, kv := range c.Env {
+				if strings.HasPrefix(kv, wantPrefix) {
+					hasPath = true
+				}
+			}
+			if !hasPath {
+				t.Errorf("restore %s env %v missing %q prefix", c.Args[3], c.Env, wantPrefix)
+			}
+		}
+	}
+	wantRestored := []string{"alpha", "beta"}
+	if !slices.Equal(restored, wantRestored) {
+		t.Fatalf("restored servers = %v, want %v", restored, wantRestored)
+	}
+}
+
+func TestRunCycleTmux_OnlyRkDaemonSkipsRestore(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "shll-home")
+	tmpRoot := t.TempDir()
+	hkBin := filepath.Join(releases.BinDir(home), "hexokit")
+	installTmuxPathFake(t, "/usr/bin/tmux")
+
+	prevSleep := sleepCtxFn
+	t.Cleanup(func() { sleepCtxFn = prevSleep })
+	sleepCtxFn = func(context.Context, time.Duration) error { return nil }
+
+	f := &fakeRunner{}
+	installFakeRunner(t, f)
+
+	err := runCycleTmux(context.Background(), cycleTmuxOpts{
+		home:          home,
+		servers:       []string{"rk-daemon"},
+		restartDaemon: true,
+		hexokit:       hkBin,
+		env:           envFunc(map[string]string{"TMUX_TMPDIR": tmpRoot}),
+	})
+	if err != nil {
+		t.Fatalf("runCycleTmux err = %v", err)
+	}
+
+	var ops []string
+	for _, c := range f.recordedCalls() {
+		ops = append(ops, filepath.Base(c.Name)+" "+strings.Join(c.Args, " "))
+	}
+	wantOps := []string{
+		"hexokit daemon stop",
+		"tmux -L rk-daemon kill-server",
+		"hexokit daemon start --if-not-running",
+	}
+	if !slices.Equal(ops, wantOps) {
+		t.Fatalf("ops = %v, want %v", ops, wantOps)
+	}
+}
+
+func TestCycleTmuxCopyInvariants(t *testing.T) {
+	hkMsg := fmt.Sprintf(majorRefusalHexokitFmt, "4.0.5")
+	for _, want := range []string{"--allow-major", "cycle all running tmux sessions", "snapshotted and restored automatically"} {
+		if !strings.Contains(hkMsg, want) {
+			t.Errorf("majorRefusalHexokitFmt = %q, missing %q", hkMsg, want)
+		}
+	}
+	if strings.Contains(hkMsg, "major-update prompt in HexoKit") {
+		t.Errorf("majorRefusalHexokitFmt = %q, must not promise HexoKit UI major-update prompt", hkMsg)
+	}
+
+	tmuxMsg := fmt.Sprintf(majorRefusalTmuxFmt, "work, rk-daemon")
+	for _, want := range []string{"--allow-major", "work, rk-daemon", "snapshotted and restored automatically"} {
+		if !strings.Contains(tmuxMsg, want) {
+			t.Errorf("majorRefusalTmuxFmt = %q, missing %q", tmuxMsg, want)
+		}
+	}
+
+	note := fmt.Sprintf(detachedCycleNoteFmt, "work, rk-daemon")
+	wantNote := "note: cycling & restoring < 3.8 tmux servers (work, rk-daemon) in background..."
+	if note != wantNote {
+		t.Errorf("detachedCycleNoteFmt = %q, want %q", note, wantNote)
 	}
 }
 

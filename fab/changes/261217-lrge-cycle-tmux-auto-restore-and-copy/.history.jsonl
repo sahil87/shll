@@ -1,0 +1,11 @@
+{"action":"enter","driver":"fab-new","event":"stage-transition","stage":"intake","ts":"2026-12-17T13:23:07Z"}
+{"args":"Execute step S3 (Restore cycled non-daemon servers via hexokit mux snapshot restore \u003cserver\u003e --resume at the end of runCycleTmux and tighten --allow-major refusal copy) of the plan at /home/sahil/code/sahil87/hexokit/fab/plans/sahil/26-12-17-seamless-v4-upgrade-experience.md","cmd":"fab-new","event":"command","ts":"2026-12-17T13:23:07Z"}
+{"delta":"+4.9","event":"confidence","score":4.9,"trigger":"calc-score","ts":"2026-12-17T13:24:27Z"}
+{"action":"exit","duration_s":88,"event":"stage-transition","stage":"intake","state":"ready","ts":"2026-12-17T13:24:35Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-17T13:29:04Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-17T13:29:18Z"}
+{"action":"done","event":"task","task":"T001","ts":"2026-12-17T13:31:47Z"}
+{"action":"done","event":"task","task":"T002","ts":"2026-12-17T13:31:47Z"}
+{"action":"done","event":"task","task":"T003","ts":"2026-12-17T13:31:47Z"}
+{"action":"exit","driver":"fab-fff","duration_s":149,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-17T13:31:47Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-17T13:31:47Z"}
