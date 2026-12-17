@@ -52,6 +52,7 @@ export const DEFAULT_REDIRECT_RULES = [
 const POLICY_ENTRY_KEYS = new Set(['notify', 'formula', 'envelope']);
 const SLUG_RE = /^[a-z0-9][a-z0-9._-]*$/;
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+const TMUX_VER_RE = /^\d+\.\d+[a-z]?(?:-hk\d+)?$/;
 
 function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -115,10 +116,21 @@ export function isValidSemver(version) {
   return typeof version === 'string' && SEMVER_RE.test(version);
 }
 
+/** Return true iff `version` is a bare tmux release version (e.g. `3.8a-hk3`, `3.8a`). */
+export function isValidTmuxVersion(version) {
+  return typeof version === 'string' && TMUX_VER_RE.test(version);
+}
+
+/** Return true iff `version` is valid for `slug` in schema-1 `versions.json`. */
+export function isValidManifestVersion(version, slug) {
+  if (isValidSemver(version)) return true;
+  return slug === 'tmux' && isValidTmuxVersion(version);
+}
+
 /**
  * Assemble schema-1 `versions.json` from validated `policy` and a map of
  * `{ [repo]: rawTagOrVersion }`. Fails closed if any repo is missing or
- * produces a non-semver version.
+ * produces an invalid version.
  */
 export function buildVersionsManifest(policy, latestByRepo, now = new Date()) {
   const tools = {};
@@ -129,7 +141,7 @@ export function buildVersionsManifest(policy, latestByRepo, now = new Date()) {
       throw new Error(`versions manifest: missing latest release version for repo '${repo}' (tool '${slug}')`);
     }
     const latest = stripVersionPrefix(rawTag.trim());
-    if (!isValidSemver(latest)) {
+    if (!isValidManifestVersion(latest, slug)) {
       throw new Error(
         `versions manifest: invalid semver for repo '${repo}' (tool '${slug}'): ${JSON.stringify(rawTag)}`,
       );

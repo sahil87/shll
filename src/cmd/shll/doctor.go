@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"text/tabwriter"
 
@@ -208,20 +209,23 @@ func runDoctor(ctx context.Context, jsonOut bool, env func(string) string, stdou
 // unresolved $SHELL value, carried for the explanatory suggestion.
 type wiringFact struct {
 	shellResolved bool
-	// wired is true only when the rc file holds a canonical `# >>> shll >>>`
-	// block with BOTH shllPathInitBlock() ahead of the eval line AND no
-	// lingering legacy sentinel block.
+	// wired is true only when BOTH the interactive rc file holds a canonical
+	// 1-line `# >>> shll >>>` eval block (with no lingering legacy sentinel or
+	// old multi-line PATH surgery) AND the login PATH file (~/.zshenv or
+	// ~/.profile / ~/.bash_profile) holds the canonical `# >>> shll path >>>`
+	// block.
 	wired bool
-	// outdatedWiring is true when !wired && !corrupt and the rc file already
-	// contains an older/incomplete shll wiring (a pre-migration eval-only
-	// `# >>> shll >>>` block, a legacy `# >>> shll shell-init >>>` block, or a
-	// bare top-level `eval "$(shll shell-init ...)"` line) that needs upgrading
-	// so shll/bin is added to PATH before eval runs.
+	// outdatedWiring is true when !wired && !corrupt and either file already
+	// contains an older/incomplete shll wiring (a pre-migration verbose
+	// `_shll_bin`/`_rk_shims` `# >>> shll >>>` block, a `# >>> shll >>>` block
+	// missing the companion `# >>> shll path >>>` block, a legacy
+	// `# >>> shll shell-init >>>` block, or a bare top-level
+	// `eval "$(shll shell-init ...)"` line) that needs upgrading.
 	outdatedWiring bool
-	// corrupt is true when the rc file holds an shll block with an opening
-	// sentinel but no matching close (locateBlock's partial signal). shell setup
-	// refuses to touch such a block, so doctor surfaces a distinct WARN rather
-	// than the plain "not wired, run shll setup shell" hint that would mislead.
+	// corrupt is true when either file holds an shll block with an opening
+	// sentinel but no matching close (partial signal). shell setup refuses to
+	// touch such a block, so doctor surfaces a distinct WARN rather than the
+	// plain "not wired, run shll setup shell" hint that would mislead.
 	corrupt  bool
 	rawShell string
 	shell    string
@@ -229,11 +233,12 @@ type wiringFact struct {
 }
 
 // resolveWiringFact computes the shared wiring fact: resolve the shell from $SHELL,
-// derive the rc path, read it, and report whether shll's canonical PATH + eval
-// block is present. It is strictly READ-ONLY (os.ReadFile only); doctor never
-// writes to the rc file. A missing/unreadable rc file is treated as "not wired"
-// (shellResolved stays true — the shell resolved fine, the wiring simply isn't
-// there yet).
+// derive the interactive rc path and login PATH file, read them, and report
+// whether shll's canonical two-file wiring (`# >>> shll path >>>` + 1-line
+// `# >>> shll >>>` eval) is present. It is strictly READ-ONLY (os.ReadFile only);
+// doctor never writes to any file. A missing/unreadable rc file is treated as
+// "not wired" (shellResolved stays true — the shell resolved fine, the wiring
+// simply isn't there yet).
 func resolveWiringFact(env func(string) string) wiringFact {
 	shell, err := resolveShell([]string{}, env)
 	if err != nil {
@@ -252,9 +257,19 @@ func resolveWiringFact(env func(string) string) wiringFact {
 		// "not wired, run shll setup shell" would send the user down a dead end.
 		return wiringFact{shellResolved: true, corrupt: true, shell: shell, rcPath: rcPath}
 	}
-	wired := newOK && !legacyOK && m.hasPathInit && m.hasEval
+	pathFile := resolvePathFileFromDir(shell, filepath.Dir(rcPath))
+	var pathWired, pathPresent bool
+	if pathContent, pErr := os.ReadFile(pathFile); pErr == nil {
+		pm, pok, pPartial := findBlockWith(pathContent, pathOpenSentinel, pathCloseSentinel)
+		if pPartial {
+			return wiringFact{shellResolved: true, corrupt: true, shell: shell, rcPath: pathFile}
+		}
+		pathPresent = pok
+		pathWired = pok && pm.hasPathLine
+	}
+	wired := newOK && !legacyOK && m.exactEval && pathWired
 	_, _, hasBareEval := findBareEvalLine(content)
-	outdated := !wired && (newOK || legacyOK || hasBareEval)
+	outdated := !wired && (newOK || legacyOK || hasBareEval || pathPresent)
 	return wiringFact{
 		shellResolved:  true,
 		wired:          wired,

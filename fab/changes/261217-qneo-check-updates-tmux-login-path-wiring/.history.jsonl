@@ -1,0 +1,9 @@
+{"action":"enter","driver":"fab-new","event":"stage-transition","stage":"intake","ts":"2026-12-17T13:25:17Z"}
+{"args":"Execute step S2: Add managed tmux row to shll check-updates / --json; split shll setup shell into 1-line PATH block in ~/.zshenv/~/.profile + 1-line eval in ~/.zshrc/~/.bashrc; drop duplicated _rk_shims PATH surgery from shell_setup.go and shell_init.go","cmd":"fab-new","event":"command","ts":"2026-12-17T13:25:17Z"}
+{"delta":"+5.0","event":"confidence","score":5,"trigger":"calc-score","ts":"2026-12-17T13:27:53Z"}
+{"delta":"+0.0","event":"confidence","score":5,"trigger":"calc-score","ts":"2026-12-17T13:28:19Z"}
+{"action":"exit","duration_s":182,"event":"stage-transition","stage":"intake","state":"ready","ts":"2026-12-17T13:28:19Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-17T13:33:44Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-17T13:33:55Z"}
+{"action":"exit","driver":"fab-fff","duration_s":618,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-17T13:44:13Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-17T13:44:13Z"}

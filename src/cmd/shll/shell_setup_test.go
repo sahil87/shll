@@ -9,13 +9,25 @@ import (
 	"testing"
 )
 
-// Canonical block fragments under the NEW combined sentinel, for test
-// readability. The exact bytes are load-bearing (findBlock/uninstall match them
-// literally), so they live in one place here mirroring the source constants.
+// Canonical block fragments for test readability. The exact bytes are
+// load-bearing (findBlock/uninstall match them literally), so they live in one
+// place here mirroring the source constants.
 var (
-	tNewBlockZsh    = openSentinel + "\n" + shllPathInitBlock() + "eval \"$(shll shell-init zsh)\"\n" + closeSentinel + "\n"
-	tNewBlockBash   = openSentinel + "\n" + shllPathInitBlock() + "eval \"$(shll shell-init bash)\"\n" + closeSentinel + "\n"
+	tNewBlockZsh    = openSentinel + "\neval \"$(shll shell-init zsh)\"\n" + closeSentinel + "\n"
+	tNewBlockBash   = openSentinel + "\neval \"$(shll shell-init bash)\"\n" + closeSentinel + "\n"
+	tPathBlock      = pathOpenSentinel + "\n" + shllPathLine + "\n" + pathCloseSentinel + "\n"
 	tLegacyBlockZsh = "# >>> shll shell-init >>>\neval \"$(shll shell-init zsh)\"\n# <<< shll shell-init <<<\n"
+	// tVerboseBlockZsh mimics the pre-S2 8-line `# >>> shll >>>` block containing
+	// `_shll_bin` + `_rk_shims` PATH surgery ahead of eval.
+	tVerboseBlockZsh = "# >>> shll >>>\n" +
+		"_shll_bin=\"${SHLL_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/shll}/bin\"\n" +
+		"case \":${PATH}:\" in *\":${_shll_bin}:\"*) ;; *) PATH=\"${_shll_bin}${PATH:+:${PATH}}\" ;; esac\n" +
+		"_rk_shims=\"${XDG_DATA_HOME:-$HOME/.local/share}/rk/shims\"\n" +
+		"case \":${PATH}:\" in \":${_rk_shims}:\"*) ;; *\":${_rk_shims}:\"*) PATH=\"${_rk_shims}:${PATH}\" ;; esac\n" +
+		"export PATH\n" +
+		"unset _shll_bin _rk_shims\n" +
+		"eval \"$(shll shell-init zsh)\"\n" +
+		"# <<< shll <<<\n"
 	// tStaleExportBlockZsh is a block left behind by a former `--trust-tap`
 	// install: it carries the now-unmanaged export line above the eval line. The
 	// next plain `shll shell-setup` run must rewrite it to the managed block.
@@ -799,23 +811,315 @@ func TestNoProcImports(t *testing.T) {
 	}
 }
 
-func TestFindBlockWith_HasPathInitDistinguishesEvalOnlyFromCanonical(t *testing.T) {
-	preMigration := []byte("# >>> shll >>>\neval \"$(shll shell-init zsh)\"\n# <<< shll <<<\n")
-	m, ok, partial := findBlockWith(preMigration, openSentinel, closeSentinel)
-	if !ok || partial || !m.hasEval || m.hasPathInit {
-		t.Fatalf("pre-migration block = (m=%+v, ok=%v, partial=%v), want ok=true, hasEval=true, hasPathInit=false", m, ok, partial)
-	}
-
+func TestFindBlockWith_ExactEvalAndPathLinePredicates(t *testing.T) {
 	canonical := []byte(tNewBlockZsh)
-	m, ok, partial = findBlockWith(canonical, openSentinel, closeSentinel)
-	if !ok || partial || !m.hasEval || !m.hasPathInit {
-		t.Fatalf("canonical block = (m=%+v, ok=%v, partial=%v), want ok=true, hasEval=true, hasPathInit=true", m, ok, partial)
+	m, ok, partial := findBlockWith(canonical, openSentinel, closeSentinel)
+	if !ok || partial || !m.hasEval || !m.exactEval {
+		t.Fatalf("canonical 1-line eval block = (m=%+v, ok=%v, partial=%v), want ok=true, hasEval=true, exactEval=true", m, ok, partial)
 	}
 
-	reversed := []byte(openSentinel + "\neval \"$(shll shell-init zsh)\"\n" + shllPathInitBlock() + closeSentinel + "\n")
-	m, ok, partial = findBlockWith(reversed, openSentinel, closeSentinel)
-	if !ok || partial || !m.hasEval || m.hasPathInit {
-		t.Fatalf("reversed block = (m=%+v, ok=%v, partial=%v), want hasPathInit=false when eval precedes PATH init", m, ok, partial)
+	verbose := []byte(tVerboseBlockZsh)
+	m, ok, partial = findBlockWith(verbose, openSentinel, closeSentinel)
+	if !ok || partial || !m.hasEval || m.exactEval {
+		t.Fatalf("verbose pre-S2 block = (m=%+v, ok=%v, partial=%v), want ok=true, hasEval=true, exactEval=false", m, ok, partial)
+	}
+
+	pathBlock := []byte(tPathBlock)
+	pm, ok, partial := findBlockWith(pathBlock, pathOpenSentinel, pathCloseSentinel)
+	if !ok || partial || !pm.hasPathLine {
+		t.Fatalf("canonical path block = (m=%+v, ok=%v, partial=%v), want ok=true, hasPathLine=true", pm, ok, partial)
+	}
+}
+
+func TestSplitWiring_ZshFreshIdempotentAndUninstall(t *testing.T) {
+	dir := t.TempDir()
+	zshrc := filepath.Join(dir, ".zshrc")
+	zshenv := filepath.Join(dir, ".zshenv")
+	if err := os.WriteFile(zshrc, []byte("export FOO=bar\n"), 0o644); err != nil {
+		t.Fatalf("write zshrc: %v", err)
+	}
+	t.Setenv("HOME", dir)
+	t.Setenv("ZDOTDIR", "")
+	t.Setenv("SHELL", "/bin/zsh")
+
+	// Fresh install: creates ~/.zshenv with 1-line PATH block and appends
+	// 1-line eval block to ~/.zshrc.
+	stdout, stderr, err := runShellSetupCmd(t, []string{"zsh"})
+	if err != nil {
+		t.Fatalf("first run err = %v, stderr=%q", err, stderr)
+	}
+	if !strings.Contains(stdout, zshenv) || !strings.Contains(stdout, zshrc) {
+		t.Errorf("stdout = %q, want both %s and %s mentioned", stdout, zshenv, zshrc)
+	}
+	if got := string(mustRead(t, zshenv)); got != tPathBlock {
+		t.Fatalf(".zshenv = %q, want %q", got, tPathBlock)
+	}
+	wantZshrc := "export FOO=bar\n" + tNewBlockZsh
+	if got := string(mustRead(t, zshrc)); got != wantZshrc {
+		t.Fatalf(".zshrc = %q, want %q", got, wantZshrc)
+	}
+	if strings.Contains(string(mustRead(t, zshrc)), "_rk_shims") || strings.Contains(string(mustRead(t, zshenv)), "_rk_shims") {
+		t.Fatalf("neither .zshrc nor .zshenv may contain _rk_shims")
+	}
+
+	// Idempotent re-run: byte-identical no-op on both files.
+	_, stderr, err = runShellSetupCmd(t, []string{"zsh"})
+	if err != nil {
+		t.Fatalf("second run err = %v", err)
+	}
+	if !strings.Contains(stderr, "already installed") {
+		t.Errorf("second run stderr = %q, want already installed", stderr)
+	}
+	if string(mustRead(t, zshenv)) != tPathBlock || string(mustRead(t, zshrc)) != wantZshrc {
+		t.Fatalf("second run mutated files")
+	}
+
+	// --print without --rc-file emits both blocks without modifying files.
+	stdout, _, err = runShellSetupCmd(t, []string{"--print", "zsh"})
+	if err != nil {
+		t.Fatalf("--print err = %v", err)
+	}
+	if stdout != tPathBlock+tNewBlockZsh {
+		t.Fatalf("--print stdout = %q, want %q", stdout, tPathBlock+tNewBlockZsh)
+	}
+
+	// --uninstall removes both blocks cleanly.
+	stdout, stderr, err = runShellSetupCmd(t, []string{"--uninstall", "zsh"})
+	if err != nil {
+		t.Fatalf("--uninstall err = %v, stderr=%q", err, stderr)
+	}
+	if !strings.Contains(stdout, zshrc) || !strings.Contains(stdout, zshenv) {
+		t.Errorf("--uninstall stdout = %q, want both files reported", stdout)
+	}
+	if got := string(mustRead(t, zshenv)); got != "" {
+		t.Errorf(".zshenv after uninstall = %q, want empty", got)
+	}
+	if got := string(mustRead(t, zshrc)); got != "export FOO=bar\n" {
+		t.Errorf(".zshrc after uninstall = %q, want surrounding content preserved", got)
+	}
+}
+
+func TestSplitWiring_MigratesVerboseZshrcInPlaceAndUpdatesWiringFact(t *testing.T) {
+	dir := t.TempDir()
+	zshrc := filepath.Join(dir, ".zshrc")
+	zshenv := filepath.Join(dir, ".zshenv")
+	if err := os.WriteFile(zshrc, []byte("export FOO=bar\n"+tVerboseBlockZsh+"export BAZ=qux\n"), 0o644); err != nil {
+		t.Fatalf("write zshrc: %v", err)
+	}
+	env := envFunc(map[string]string{"HOME": dir, "SHELL": "/bin/zsh"})
+
+	// Before migration: resolveWiringFact flags outdatedWiring=true so
+	// `shll update`'s ensureUpdateShellWiring migrates automatically.
+	wBefore := resolveWiringFact(env)
+	if wBefore.wired || !wBefore.outdatedWiring || wBefore.corrupt {
+		t.Fatalf("before migration wiringFact = %+v, want wired=false, outdatedWiring=true, corrupt=false", wBefore)
+	}
+
+	var stdout, stderr bytes.Buffer
+	if err := runShellSetupDefault("zsh", zshrc, false, &stdout, &stderr); err != nil {
+		t.Fatalf("runShellSetupDefault err = %v, stderr=%q", err, stderr.String())
+	}
+	if got := string(mustRead(t, zshenv)); got != tPathBlock {
+		t.Fatalf(".zshenv = %q, want %q", got, tPathBlock)
+	}
+	wantZshrc := "export FOO=bar\n" + tNewBlockZsh + "export BAZ=qux\n"
+	if got := string(mustRead(t, zshrc)); got != wantZshrc {
+		t.Fatalf(".zshrc = %q, want %q", got, wantZshrc)
+	}
+
+	// After migration: resolveWiringFact reports canonical wired=true.
+	wAfter := resolveWiringFact(env)
+	if !wAfter.wired || wAfter.outdatedWiring || wAfter.corrupt {
+		t.Fatalf("after migration wiringFact = %+v, want wired=true, outdatedWiring=false", wAfter)
+	}
+}
+
+func TestSplitWiring_BashProfileSelectionAndUninstall(t *testing.T) {
+	t.Run("linux writes PATH to .profile and eval to .bashrc", func(t *testing.T) {
+		setOsGoos(t, "linux")
+		dir := t.TempDir()
+		bashrc := filepath.Join(dir, ".bashrc")
+		profile := filepath.Join(dir, ".profile")
+		if err := os.WriteFile(bashrc, []byte("# bashrc\n"), 0o644); err != nil {
+			t.Fatalf("write bashrc: %v", err)
+		}
+		t.Setenv("HOME", dir)
+		t.Setenv("SHELL", "/bin/bash")
+
+		if _, stderr, err := runShellSetupCmd(t, []string{"bash"}); err != nil {
+			t.Fatalf("err = %v, stderr=%q", err, stderr)
+		}
+		if got := string(mustRead(t, profile)); got != tPathBlock {
+			t.Fatalf(".profile = %q, want %q", got, tPathBlock)
+		}
+		if got := string(mustRead(t, bashrc)); got != "# bashrc\n"+tNewBlockBash {
+			t.Fatalf(".bashrc = %q, want %q", got, "# bashrc\n"+tNewBlockBash)
+		}
+	})
+
+	t.Run("linux uses .bash_profile when it exists and does not source .profile", func(t *testing.T) {
+		setOsGoos(t, "linux")
+		dir := t.TempDir()
+		bashrc := filepath.Join(dir, ".bashrc")
+		bashProfile := filepath.Join(dir, ".bash_profile")
+		if err := os.WriteFile(bashrc, []byte("# bashrc\n"), 0o644); err != nil {
+			t.Fatalf("write bashrc: %v", err)
+		}
+		if err := os.WriteFile(bashProfile, []byte("export EDITOR=vim\n"), 0o644); err != nil {
+			t.Fatalf("write bash_profile: %v", err)
+		}
+		t.Setenv("HOME", dir)
+		t.Setenv("SHELL", "/bin/bash")
+
+		if _, stderr, err := runShellSetupCmd(t, []string{"bash"}); err != nil {
+			t.Fatalf("err = %v, stderr=%q", err, stderr)
+		}
+		if _, err := os.Stat(filepath.Join(dir, ".profile")); !os.IsNotExist(err) {
+			t.Fatalf(".profile should not be created when .bash_profile exists without sourcing .profile")
+		}
+		if got := string(mustRead(t, bashProfile)); got != "export EDITOR=vim\n"+tPathBlock {
+			t.Fatalf(".bash_profile = %q, want PATH block appended", got)
+		}
+		if got := string(mustRead(t, bashrc)); got != "# bashrc\n"+tNewBlockBash {
+			t.Fatalf(".bashrc = %q, want 1-line eval block", got)
+		}
+
+		// Uninstall removes both blocks.
+		if _, stderr, err := runShellSetupCmd(t, []string{"--uninstall", "bash"}); err != nil {
+			t.Fatalf("uninstall err = %v, stderr=%q", err, stderr)
+		}
+		if got := string(mustRead(t, bashProfile)); got != "export EDITOR=vim\n" {
+			t.Errorf(".bash_profile after uninstall = %q", got)
+		}
+		if got := string(mustRead(t, bashrc)); got != "# bashrc\n" {
+			t.Errorf(".bashrc after uninstall = %q", got)
+		}
+	})
+
+	t.Run("linux uses .profile when .bash_profile sources .profile", func(t *testing.T) {
+		setOsGoos(t, "linux")
+		dir := t.TempDir()
+		bashrc := filepath.Join(dir, ".bashrc")
+		bashProfile := filepath.Join(dir, ".bash_profile")
+		profile := filepath.Join(dir, ".profile")
+		if err := os.WriteFile(bashrc, []byte("# bashrc\n"), 0o644); err != nil {
+			t.Fatalf("write bashrc: %v", err)
+		}
+		if err := os.WriteFile(bashProfile, []byte("[ -f ~/.profile ] && source ~/.profile\n"), 0o644); err != nil {
+			t.Fatalf("write bash_profile: %v", err)
+		}
+		t.Setenv("HOME", dir)
+		t.Setenv("SHELL", "/bin/bash")
+
+		if _, stderr, err := runShellSetupCmd(t, []string{"bash"}); err != nil {
+			t.Fatalf("err = %v, stderr=%q", err, stderr)
+		}
+		if got := string(mustRead(t, profile)); got != tPathBlock {
+			t.Fatalf(".profile = %q, want %q", got, tPathBlock)
+		}
+		if got := string(mustRead(t, bashProfile)); strings.Contains(got, pathOpenSentinel) {
+			t.Fatalf(".bash_profile should not be modified when it sources .profile: %q", got)
+		}
+	})
+
+	t.Run("darwin bash coexists PATH and eval blocks in .bash_profile", func(t *testing.T) {
+		setOsGoos(t, "darwin")
+		dir := t.TempDir()
+		bashProfile := filepath.Join(dir, ".bash_profile")
+		if err := os.WriteFile(bashProfile, []byte("# mac\n"), 0o644); err != nil {
+			t.Fatalf("write bash_profile: %v", err)
+		}
+		t.Setenv("HOME", dir)
+		t.Setenv("SHELL", "/bin/bash")
+
+		if _, stderr, err := runShellSetupCmd(t, []string{"bash"}); err != nil {
+			t.Fatalf("err = %v, stderr=%q", err, stderr)
+		}
+		want := "# mac\n" + tPathBlock + tNewBlockBash
+		if got := string(mustRead(t, bashProfile)); got != want {
+			t.Fatalf(".bash_profile = %q, want %q", got, want)
+		}
+		// Re-run is a no-op.
+		_, stderr, err := runShellSetupCmd(t, []string{"bash"})
+		if err != nil || !strings.Contains(stderr, "already installed") {
+			t.Fatalf("re-run = (err=%v, stderr=%q), want no-op", err, stderr)
+		}
+		// Uninstall cleans both blocks.
+		if _, stderr, err := runShellSetupCmd(t, []string{"--uninstall", "bash"}); err != nil {
+			t.Fatalf("uninstall err = %v, stderr=%q", err, stderr)
+		}
+		if got := string(mustRead(t, bashProfile)); got != "# mac\n" {
+			t.Fatalf(".bash_profile after uninstall = %q, want %q", got, "# mac\n")
+		}
+	})
+}
+
+func TestSplitWiring_CorruptPathFileRefusesBeforeMutatingRc(t *testing.T) {
+	dir := t.TempDir()
+	zshrc := filepath.Join(dir, ".zshrc")
+	zshenv := filepath.Join(dir, ".zshenv")
+	if err := os.WriteFile(zshrc, []byte("export FOO=bar\n"), 0o644); err != nil {
+		t.Fatalf("write zshrc: %v", err)
+	}
+	corrupt := pathOpenSentinel + "\n" + shllPathLine + "\n" // missing close sentinel
+	if err := os.WriteFile(zshenv, []byte(corrupt), 0o644); err != nil {
+		t.Fatalf("write zshenv: %v", err)
+	}
+	t.Setenv("HOME", dir)
+	t.Setenv("ZDOTDIR", "")
+	t.Setenv("SHELL", "/bin/zsh")
+
+	_, _, err := runShellSetupCmd(t, []string{"zsh"})
+	var withCode *errExitCode
+	if !errors.As(err, &withCode) || withCode.code != 2 {
+		t.Fatalf("err = %v, want errExitCode{code:2}", err)
+	}
+	if got := string(mustRead(t, zshrc)); got != "export FOO=bar\n" {
+		t.Fatalf(".zshrc was mutated despite corrupt .zshenv: %q", got)
+	}
+	if got := string(mustRead(t, zshenv)); got != corrupt {
+		t.Fatalf(".zshenv was mutated despite corrupt sentinel: %q", got)
+	}
+}
+
+func TestSplitWiring_PreservesSymlinkOnExistingZshenv(t *testing.T) {
+	dir := t.TempDir()
+	zshrc := filepath.Join(dir, ".zshrc")
+	realZshenv := filepath.Join(dir, "zshenv.real")
+	zshenv := filepath.Join(dir, ".zshenv")
+	if err := os.WriteFile(zshrc, []byte("export FOO=bar\n"), 0o644); err != nil {
+		t.Fatalf("write zshrc: %v", err)
+	}
+	if err := os.WriteFile(realZshenv, []byte("export A=1\n"), 0o644); err != nil {
+		t.Fatalf("write real zshenv: %v", err)
+	}
+	if err := os.Symlink(realZshenv, zshenv); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+	t.Setenv("HOME", dir)
+	t.Setenv("ZDOTDIR", "")
+	t.Setenv("SHELL", "/bin/zsh")
+
+	if _, stderr, err := runShellSetupCmd(t, []string{"zsh"}); err != nil {
+		t.Fatalf("install err = %v, stderr=%q", err, stderr)
+	}
+	info, err := os.Lstat(zshenv)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf(".zshenv symlink must be preserved")
+	}
+	if got := string(mustRead(t, realZshenv)); got != "export A=1\n"+tPathBlock {
+		t.Fatalf("real zshenv = %q", got)
+	}
+
+	if _, stderr, err := runShellSetupCmd(t, []string{"--uninstall", "zsh"}); err != nil {
+		t.Fatalf("uninstall err = %v, stderr=%q", err, stderr)
+	}
+	info, err = os.Lstat(zshenv)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf(".zshenv symlink must stay symlink after uninstall")
+	}
+	if got := string(mustRead(t, realZshenv)); got != "export A=1\n" {
+		t.Fatalf("real zshenv after uninstall = %q", got)
 	}
 }
 

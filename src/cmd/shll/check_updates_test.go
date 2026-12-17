@@ -55,7 +55,11 @@ func checkUpdatesRedirectServer(t *testing.T, tags map[string]string) {
 
 // checkUpdatesManifestServer starts an httptest.Server answering every request
 // with the given status/body and points the internal/versions manifest seams at
-// it for the test (mirroring changelogServer for the GitHub seam).
+// it for the test (mirroring changelogServer for the GitHub seam). It also
+// installs a hermetic 404 redirect server and empty tmux PATH fake so tests
+// whose mock manifest omits "tmux" never hit the real network or host PATH;
+// tests exercising the tmux redirect fallback call checkUpdatesRedirectServer
+// after checkUpdatesManifestServer to override it.
 func checkUpdatesManifestServer(t *testing.T, status int, body string) {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -67,6 +71,8 @@ func checkUpdatesManifestServer(t *testing.T, status int, body string) {
 		srv.Close()
 		restore()
 	})
+	checkUpdatesRedirectServer(t, nil)
+	installTmuxPathFake(t, "")
 }
 
 // checkUpdatesManifestGuard points the manifest seam at a server that FAILS the
@@ -143,9 +149,9 @@ func TestCheckUpdates_ReleasedHappyPathTable(t *testing.T) {
 	}
 	out := stdout.String()
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
-	// One row per tool: shll first, then the roster — 9 rows total.
-	if len(lines) != len(Roster)+1 {
-		t.Fatalf("line count = %d, want %d. output:\n%s", len(lines), len(Roster)+1, out)
+	// One row per tool: shll first, then the roster, then managed tmux.
+	if len(lines) != len(Roster)+2 {
+		t.Fatalf("line count = %d, want %d. output:\n%s", len(lines), len(Roster)+2, out)
 	}
 	// shll first: notable patch bump under notify:patch. Non-TTY buffer → the
 	// arrow ASCII-degrades to `->` and no ANSI is emitted.
@@ -577,4 +583,168 @@ func TestCheckUpdates_BrewWithoutTapRunsSingleTapProbe(t *testing.T) {
 		t.Fatalf("brew calls = %+v, want exactly 1 brew tap call across all concurrent targets", brewCalls)
 	}
 	assertBrewQuietEnv(t, brewCalls[0])
+}
+
+// --- managed tmux row --------------------------------------------------------
+
+func TestCheckUpdates_ManagedTmux_ReleasedAndGithub(t *testing.T) {
+	const tmuxManifest = `{
+		"schema": 1,
+		"generated_at": "2026-12-17T00:00:00Z",
+		"tools": {
+			"tmux": {"latest": "3.8a-hk3", "notify": "minor", "formula": "tmux"}
+		}
+	}`
+
+	findTmuxItem := func(t *testing.T, raw []byte) checkUpdateItem {
+		t.Helper()
+		var report checkUpdatesReport
+		if err := json.Unmarshal(raw, &report); err != nil {
+			t.Fatalf("invalid JSON: %v\n%s", err, string(raw))
+		}
+		for _, item := range report.Tools {
+			if item.Name == releases.TmuxBinaryName {
+				return item
+			}
+		}
+		t.Fatalf("tmux row missing from tools[]:\n%s", string(raw))
+		return checkUpdateItem{}
+	}
+
+	t.Run("managed absent with system 3.8a reports update_available and notable", func(t *testing.T) {
+		t.Setenv(releases.EnvShllHome, t.TempDir())
+		checkUpdatesManifestServer(t, http.StatusOK, tmuxManifest)
+		installTmuxPathFake(t, "/usr/bin/tmux")
+		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
+			if req.Name == "/usr/bin/tmux" && len(req.Args) == 1 && req.Args[0] == "-V" {
+				return proc.Result{Stdout: []byte("tmux 3.8a\n")}
+			}
+			return proc.Result{Err: proc.ErrNotFound}
+		}})
+
+		var stdout, stderr bytes.Buffer
+		if err := runCheckUpdates(context.Background(), &stdout, &stderr, sourceReleased, true); err != nil {
+			t.Fatalf("runCheckUpdates json err = %v, stderr=%q", err, stderr.String())
+		}
+		item := findTmuxItem(t, stdout.Bytes())
+		if item.Formula != "tmux" || item.Installed != "3.8a" || item.Latest != "3.8a-hk3" || item.Notify != versions.NotifyMinor {
+			t.Fatalf("tmux json = %+v", item)
+		}
+		if !item.UpdateAvailable || item.Notable == nil || !*item.Notable {
+			t.Fatalf("tmux verdicts = update_available:%v notable:%v, want true/true", item.UpdateAvailable, item.Notable)
+		}
+
+		stdout.Reset()
+		if err := runCheckUpdates(context.Background(), &stdout, &stderr, sourceReleased, false); err != nil {
+			t.Fatalf("runCheckUpdates table err = %v", err)
+		}
+		if !strings.Contains(stdout.String(), "tmux") || !strings.Contains(stdout.String(), "3.8a -> 3.8a-hk3") || !strings.Contains(stdout.String(), checkStatusUpdate+checkStatusNotableSuffix) {
+			t.Fatalf("expected tmux transition in table:\n%s", stdout.String())
+		}
+	})
+
+	t.Run("managed absent with no system tmux reports installed=none and update_available", func(t *testing.T) {
+		t.Setenv(releases.EnvShllHome, t.TempDir())
+		checkUpdatesManifestServer(t, http.StatusOK, tmuxManifest)
+		installFakeRunner(t, &fakeRunner{respond: func(proc.Request) proc.Result {
+			return proc.Result{Err: proc.ErrNotFound}
+		}})
+
+		var stdout, stderr bytes.Buffer
+		if err := runCheckUpdates(context.Background(), &stdout, &stderr, sourceReleased, true); err != nil {
+			t.Fatalf("runCheckUpdates err = %v", err)
+		}
+		item := findTmuxItem(t, stdout.Bytes())
+		if item.Installed != tmuxNoneInstalled || item.Latest != "3.8a-hk3" || !item.UpdateAvailable || item.Notable == nil || !*item.Notable {
+			t.Fatalf("tmux json = %+v, want installed=none, update_available=true, notable=true", item)
+		}
+	})
+
+	t.Run("managed behind (3.8a-hk1 -> 3.8a-hk3) reports update_available and notable", func(t *testing.T) {
+		home := filepath.Join(t.TempDir(), "shll-home")
+		t.Setenv(releases.EnvShllHome, home)
+		seedDirectInstall(t, home, "tmux", "3.8a-hk1", map[string]string{"tmux": "tmux"}, releases.TmuxSpec().Symlinks)
+		checkUpdatesManifestServer(t, http.StatusOK, tmuxManifest)
+		installFakeRunner(t, &fakeRunner{respond: func(proc.Request) proc.Result {
+			return proc.Result{Err: proc.ErrNotFound}
+		}})
+
+		var stdout, stderr bytes.Buffer
+		if err := runCheckUpdates(context.Background(), &stdout, &stderr, sourceReleased, true); err != nil {
+			t.Fatalf("runCheckUpdates err = %v", err)
+		}
+		item := findTmuxItem(t, stdout.Bytes())
+		if item.Installed != "3.8a-hk1" || item.Latest != "3.8a-hk3" || !item.UpdateAvailable || item.Notable == nil || !*item.Notable {
+			t.Fatalf("tmux json = %+v, want 3.8a-hk1 -> 3.8a-hk3 notable", item)
+		}
+	})
+
+	t.Run("managed current (3.8a-hk3) reports up to date", func(t *testing.T) {
+		home := filepath.Join(t.TempDir(), "shll-home")
+		t.Setenv(releases.EnvShllHome, home)
+		seedDirectInstall(t, home, "tmux", "3.8a-hk3", map[string]string{"tmux": "tmux"}, releases.TmuxSpec().Symlinks)
+		checkUpdatesManifestServer(t, http.StatusOK, tmuxManifest)
+		installFakeRunner(t, &fakeRunner{respond: func(proc.Request) proc.Result {
+			return proc.Result{Err: proc.ErrNotFound}
+		}})
+
+		var stdout, stderr bytes.Buffer
+		if err := runCheckUpdates(context.Background(), &stdout, &stderr, sourceReleased, true); err != nil {
+			t.Fatalf("runCheckUpdates err = %v", err)
+		}
+		item := findTmuxItem(t, stdout.Bytes())
+		if item.Installed != "3.8a-hk3" || item.Latest != "3.8a-hk3" || item.UpdateAvailable || item.Notable == nil || *item.Notable {
+			t.Fatalf("tmux json = %+v, want up to date with notable=false", item)
+		}
+
+		stdout.Reset()
+		if err := runCheckUpdates(context.Background(), &stdout, &stderr, sourceReleased, false); err != nil {
+			t.Fatalf("runCheckUpdates table err = %v", err)
+		}
+		if !strings.Contains(stdout.String(), "3.8a-hk3") || !strings.Contains(stdout.String(), checkStatusUpToDate) {
+			t.Fatalf("expected up to date tmux row:\n%s", stdout.String())
+		}
+	})
+
+	t.Run("released backend falls back to GitHub redirect when manifest omits tmux", func(t *testing.T) {
+		t.Setenv(releases.EnvShllHome, t.TempDir())
+		checkUpdatesManifestServer(t, http.StatusOK, happyManifest)
+		checkUpdatesRedirectServer(t, map[string]string{releases.TmuxRepo: "v3.8a-hk3"})
+		installTmuxPathFake(t, "/usr/bin/tmux")
+		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
+			if req.Name == "/usr/bin/tmux" && len(req.Args) == 1 && req.Args[0] == "-V" {
+				return proc.Result{Stdout: []byte("tmux 3.8a\n")}
+			}
+			return proc.Result{Err: proc.ErrNotFound}
+		}})
+
+		var stdout, stderr bytes.Buffer
+		if err := runCheckUpdates(context.Background(), &stdout, &stderr, sourceReleased, true); err != nil {
+			t.Fatalf("runCheckUpdates err = %v", err)
+		}
+		item := findTmuxItem(t, stdout.Bytes())
+		if item.Installed != "3.8a" || item.Latest != "3.8a-hk3" || item.Notify != versions.NotifyMinor || !item.UpdateAvailable || item.Notable == nil || !*item.Notable {
+			t.Fatalf("tmux fallback json = %+v", item)
+		}
+	})
+
+	t.Run("github backend resolves managed tmux without notify or notable", func(t *testing.T) {
+		home := filepath.Join(t.TempDir(), "shll-home")
+		t.Setenv(releases.EnvShllHome, home)
+		seedDirectInstall(t, home, "tmux", "3.8a-hk1", map[string]string{"tmux": "tmux"}, releases.TmuxSpec().Symlinks)
+		checkUpdatesRedirectServer(t, map[string]string{releases.TmuxRepo: "v3.8a-hk3"})
+		checkUpdatesManifestGuard(t)
+		installFakeRunner(t, &fakeRunner{respond: func(proc.Request) proc.Result {
+			return proc.Result{Err: proc.ErrNotFound}
+		}})
+
+		var stdout, stderr bytes.Buffer
+		if err := runCheckUpdates(context.Background(), &stdout, &stderr, sourceGithub, true); err != nil {
+			t.Fatalf("runCheckUpdates github err = %v", err)
+		}
+		item := findTmuxItem(t, stdout.Bytes())
+		if item.Installed != "3.8a-hk1" || item.Latest != "3.8a-hk3" || !item.UpdateAvailable || item.Notify != "" || item.Notable != nil {
+			t.Fatalf("tmux github json = %+v, want notify/notable omitted", item)
+		}
+	})
 }
