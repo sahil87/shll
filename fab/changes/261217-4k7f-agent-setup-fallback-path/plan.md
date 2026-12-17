@@ -91,36 +91,40 @@ Unit tests in `src/cmd/shll/agent_setup_test.go` and `src/internal/proc/proc_tes
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `src/internal/proc/proc.go` exports `RunEnv` and `RunForegroundEnv` passing `env` through `Request.Env` on `TransportCapture` and `TransportForeground`, and `Run`/`RunForeground` delegate to them with `nil` env
-- [ ] A-002 R2: `buildAgentSetupPath` appends existing missing fallback dirs in exact order (`$HOME/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `/home/linuxbrew/.linuxbrew/bin`) while omitting non-existent directories
-- [ ] A-003 R2: `buildAgentSetupPath` keeps existing `rk/shims` ahead of `shll/bin` and both ahead of user `PATH` entries when missing, without reordering any existing `PATH` entries
-- [ ] A-004 R3: `runAgentSetup` applies the augmented `PATH` before `resolveInstallTargets` (`proc.LookPath("claude")`) and passes `PATH=<augmented>` via `proc.RunEnv` / `proc.RunForegroundEnv` to `hexokit agent --help`, `hexokit agent teardown`, and `hexokit agent setup`, restoring process `PATH` before return
-- [ ] A-005 R3: `refreshPlacedAgentSkills` applies the augmented `PATH` and passes `PATH=<augmented>` via `proc.RunForegroundEnv` to the spawned `shll setup agent --yes` subprocess, restoring process `PATH` before return
+- [x] A-001 R1: `src/internal/proc/proc.go` exports `RunEnv` and `RunForegroundEnv` passing `env` through `Request.Env` on `TransportCapture` and `TransportForeground`, and `Run`/`RunForeground` delegate to them with `nil` env
+- [x] A-002 R2: `buildAgentSetupPath` appends existing missing fallback dirs in exact order (`$HOME/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `/home/linuxbrew/.linuxbrew/bin`) while omitting non-existent directories
+- [x] A-003 R2: `buildAgentSetupPath` keeps existing `rk/shims` ahead of `shll/bin` and both ahead of user `PATH` entries when missing, without reordering any existing `PATH` entries
+- [x] A-004 R3: `runAgentSetup` applies the augmented `PATH` before `resolveInstallTargets` (`proc.LookPath("claude")`) and passes `PATH=<augmented>` via `proc.RunEnv` / `proc.RunForegroundEnv` to `hexokit agent --help`, `hexokit agent teardown`, and `hexokit agent setup`, restoring process `PATH` before return
+- [x] A-005 R3: `refreshPlacedAgentSkills` applies the augmented `PATH` and passes `PATH=<augmented>` via `proc.RunForegroundEnv` to the spawned `shll setup agent --yes` subprocess, restoring process `PATH` before return
 
 ### Behavioral Correctness
 
-- [ ] A-006 R2: Fallback dirs already present in `PATH` (including trailing-slash variants) are deduplicated via `filepath.Clean` and retain their original position without reordering existing user `PATH` entries
-- [ ] A-007 R3: Existing `forceClaudeGate`-based tests and `--print` / `--uninstall` / install behaviors continue to pass without regression, and `--print` under minimal `PATH` reflects the augmented `PATH` gate
+- [x] A-006 R2: Fallback dirs already present in `PATH` (including trailing-slash variants) are deduplicated via `filepath.Clean` and retain their original position without reordering existing user `PATH` entries
+- [x] A-007 R3: Existing `forceClaudeGate`-based tests and `--print` / `--uninstall` / install behaviors continue to pass without regression, and `--print` under minimal `PATH` reflects the augmented `PATH` gate
 
 ### Scenario Coverage
 
-- [ ] A-008 R4: Unit tests verify real `proc.LookPath` discovers an executable `claude` in `$HOME/.local/bin` and in a simulated system fallback dir when `PATH` is minimal, placing `~/.claude/skills/shll-toolkit/SKILL.md` and forwarding augmented `PATH` to all `hexokit` calls
-- [ ] A-009 R4: Unit tests verify `refreshPlacedAgentSkills` under minimal `PATH` forwards augmented `PATH` with `rk/shims`/`shll/bin` ahead, existing entries preserved in order, and existing fallback dirs appended
+- [x] A-008 R4: Unit tests verify real `proc.LookPath` discovers an executable `claude` in `$HOME/.local/bin` and in a simulated system fallback dir when `PATH` is minimal, placing `~/.claude/skills/shll-toolkit/SKILL.md` and forwarding augmented `PATH` to all `hexokit` calls
+- [x] A-009 R4: Unit tests verify `refreshPlacedAgentSkills` under minimal `PATH` forwards augmented `PATH` with `rk/shims`/`shll/bin` ahead, existing entries preserved in order, and existing fallback dirs appended
 
 ### Edge Cases & Error Handling
 
-- [ ] A-010 R2: Empty `$HOME`, empty `PATH`, trailing-slash duplicates, and non-existent fallback/managed directories are handled cleanly without empty `PATH` segments or panics
-- [ ] A-011 R3: Process `PATH` is restored (including unsetting `PATH` when it was originally unset) even when `runAgentSetup` or `refreshPlacedAgentSkills` exits early or errors
+- [x] A-010 R2: Empty `$HOME`, empty `PATH`, trailing-slash duplicates, and non-existent fallback/managed directories are handled cleanly without empty `PATH` segments or panics
+- [x] A-011 R3: Process `PATH` is restored (including unsetting `PATH` when it was originally unset) even when `runAgentSetup` or `refreshPlacedAgentSkills` exits early or errors
 
 ### Code Quality
 
-- [ ] A-012 Pattern consistency & Constitution I: All subprocess calls route through `internal/proc` (zero `os/exec` imports outside `src/internal/proc`), fallback dir constants are named (no magic strings), and functions stay focused and idiomatic
+- [x] A-012 Pattern consistency & Constitution I: All subprocess calls route through `internal/proc` (zero `os/exec` imports outside `src/internal/proc`), fallback dir constants are named (no magic strings), and functions stay focused and idiomatic
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+None — this change adds new functionality without making existing code redundant
 
 ## Assumptions
 
