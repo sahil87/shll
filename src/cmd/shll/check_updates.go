@@ -11,10 +11,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/sahil87/shll/internal/changelog"
-	"github.com/sahil87/shll/internal/proc"
-	"github.com/sahil87/shll/internal/releases"
-	"github.com/sahil87/shll/internal/versions"
+	"github.com/shllai/shll-cli/internal/changelog"
+	"github.com/shllai/shll-cli/internal/proc"
+	"github.com/shllai/shll-cli/internal/releases"
+	"github.com/shllai/shll-cli/internal/versions"
 )
 
 // The backend selector flag for `shll check-updates`. One enum-valued flag —

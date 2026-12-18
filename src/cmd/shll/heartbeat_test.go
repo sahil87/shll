@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sahil87/shll/internal/proc"
+	"github.com/shllai/shll-cli/internal/proc"
 )
 
 // TestSilenceWatch_DueDoublesThenResetsOnOutput pins the back-off contract:

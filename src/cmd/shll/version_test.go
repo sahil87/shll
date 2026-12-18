@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sahil87/shll/internal/proc"
+	"github.com/shllai/shll-cli/internal/proc"
 )
 
 // installKey is the key a fake builder's installed-map uses for a tool: its

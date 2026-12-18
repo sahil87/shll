@@ -11,7 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/sahil87/shll/internal/proc"
+	"github.com/shllai/shll-cli/internal/proc"
 )
 
 //go:generate ../../../scripts/sync-standards.sh

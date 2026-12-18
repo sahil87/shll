@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sahil87/shll/src/telemetry"
-	"github.com/sahil87/shll/src/telemetry/internal/hook"
-	"github.com/sahil87/shll/src/telemetry/telemetrytest"
+	"github.com/shllai/shll-cli/src/telemetry"
+	"github.com/shllai/shll-cli/src/telemetry/internal/hook"
+	"github.com/shllai/shll-cli/src/telemetry/telemetrytest"
 )
 
 // A tool's own test looks like this: a local server, Isolate, then the two

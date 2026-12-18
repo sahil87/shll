@@ -1,3 +1,3 @@
-module github.com/sahil87/shll/src/telemetry
+module github.com/shllai/shll-cli/src/telemetry
 
 go 1.21

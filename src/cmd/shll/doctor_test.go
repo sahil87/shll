@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sahil87/shll/internal/proc"
-	"github.com/sahil87/shll/internal/releases"
+	"github.com/shllai/shll-cli/internal/proc"
+	"github.com/shllai/shll-cli/internal/releases"
 )
 
 // doctorVersionState is how a single tool's `--version` probe should behave in a

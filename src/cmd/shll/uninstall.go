@@ -13,7 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/sahil87/shll/internal/releases"
+	"github.com/shllai/shll-cli/internal/releases"
 )
 
 const yesFlag = "yes"

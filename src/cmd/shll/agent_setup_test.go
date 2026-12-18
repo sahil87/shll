@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sahil87/shll/internal/proc"
+	"github.com/shllai/shll-cli/internal/proc"
 )
 
 // agentHomeEnv returns an env func whose $HOME points at a fresh t.TempDir(), so the

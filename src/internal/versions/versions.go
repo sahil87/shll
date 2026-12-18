@@ -25,8 +25,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/sahil87/shll/internal/changelog"
-	"github.com/sahil87/shll/internal/releases"
+	"github.com/shllai/shll-cli/internal/changelog"
+	"github.com/shllai/shll-cli/internal/releases"
 )
 
 // manifestURLDefault is the production shll.ai versions manifest — the

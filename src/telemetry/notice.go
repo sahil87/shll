@@ -6,7 +6,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/sahil87/shll/src/telemetry/internal/hook"
+	"github.com/shllai/shll-cli/src/telemetry/internal/hook"
 )
 
 // Notice is the text shown once per machine before any tool sends. HexoKit

@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"sync"
 
-	"github.com/sahil87/shll/src/telemetry/internal/hook"
+	"github.com/shllai/shll-cli/src/telemetry/internal/hook"
 )
 
 // The tests in this package drive the engine with a poster of their own,

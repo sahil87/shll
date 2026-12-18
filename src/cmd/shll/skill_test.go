@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sahil87/shll/internal/proc"
+	"github.com/shllai/shll-cli/internal/proc"
 )
 
 // skillGlossaryFake builds a fake where the named formulas report installed via the

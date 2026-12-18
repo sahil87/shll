@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sahil87/shll/internal/proc"
-	"github.com/sahil87/shll/src/telemetry"
-	"github.com/sahil87/shll/src/telemetry/telemetrytest"
+	"github.com/shllai/shll-cli/internal/proc"
+	"github.com/shllai/shll-cli/src/telemetry"
+	"github.com/shllai/shll-cli/src/telemetry/telemetrytest"
 )
 
 // telemetryRig isolates the shared telemetry files, counts pings at a local

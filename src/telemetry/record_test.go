@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sahil87/shll/src/telemetry/internal/hook"
+	"github.com/shllai/shll-cli/src/telemetry/internal/hook"
 )
 
 // countKicks replaces the uploader with a counter, so a test can see what a

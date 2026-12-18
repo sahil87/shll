@@ -11,7 +11,7 @@ dependencies outside the standard library, in two halves:
   its own ping.
 
 ```go
-import "github.com/sahil87/shll/src/telemetry"
+import "github.com/shllai/shll-cli/src/telemetry"
 
 func main() {
 	ping := telemetry.Start("wt", version, os.Args[1:])

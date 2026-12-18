@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sahil87/shll/internal/changelog"
-	"github.com/sahil87/shll/internal/releases"
+	"github.com/shllai/shll-cli/internal/changelog"
+	"github.com/shllai/shll-cli/internal/releases"
 )
 
 // manifestServer starts an httptest.Server answering every request with the

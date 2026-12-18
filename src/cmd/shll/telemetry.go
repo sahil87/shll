@@ -12,9 +12,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/sahil87/shll/internal/proc"
-	"github.com/sahil87/shll/src/telemetry"
-	"github.com/sahil87/shll/src/telemetry/upload"
+	"github.com/shllai/shll-cli/internal/proc"
+	"github.com/shllai/shll-cli/src/telemetry"
+	"github.com/shllai/shll-cli/src/telemetry/upload"
 )
 
 // telemetryTool is the name shll reports itself under.
