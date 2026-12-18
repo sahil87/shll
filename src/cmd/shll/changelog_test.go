@@ -20,15 +20,15 @@ import (
 
 // changelogServer starts an httptest.Server serving the given per-repo release
 // JSON and points the internal/changelog seams at it for the test. The handler
-// keys on the repo slug from the request path (/repos/sahil87/<repo>/releases).
+// keys on the repo slug from the request path (/repos/shllai/<repo>/releases).
 // jsonByRepo maps a repo slug to its releases-array JSON; a repo absent from the
 // map is served 404 (→ unavailable).
 func changelogServer(t *testing.T, jsonByRepo map[string]string) {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Path is /repos/sahil87/<repo>/releases.
+		// Path is /repos/shllai/<repo>/releases.
 		parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
-		if len(parts) < 4 {
+		if len(parts) < 4 || parts[0] != "repos" || parts[1] != "shllai" {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
@@ -178,6 +178,7 @@ func TestChangelog_RosterOrderRegardlessOfArgOrder(t *testing.T) {
 }
 
 func TestChangelog_NoRangeInstalledToLatest(t *testing.T) {
+	t.Setenv(releases.EnvShllHome, t.TempDir())
 	changelogServer(t, map[string]string{
 		"tu": relJSON(
 			[3]string{"v0.6.4", "tu4", "body4"},
@@ -279,6 +280,7 @@ func TestChangelog_VPrefixedSpecNormalizes(t *testing.T) {
 }
 
 func TestChangelog_UpToDateNotice(t *testing.T) {
+	t.Setenv(releases.EnvShllHome, t.TempDir())
 	changelogServer(t, map[string]string{
 		"tu": relJSON([3]string{"v0.6.4", "tu4", "body4"}),
 	})
@@ -308,12 +310,13 @@ func TestChangelog_UpToDateNotice(t *testing.T) {
 }
 
 func TestChangelog_BareSweepIncludesShllSelf(t *testing.T) {
+	t.Setenv(releases.EnvShllHome, t.TempDir())
 	// Bare `shll changelog` includes shll itself FIRST (symmetry with bare `shll
 	// update`), anchored on shll's BREW formula version — not ldflags. Here shll is
 	// brew-installed at 0.0.4 with a newer 0.0.5 release; every roster tool is
 	// not installed (skipped). shll must render first.
 	changelogServer(t, map[string]string{
-		"shll": relJSON([3]string{"v0.0.5", "shll5", "b"}, [3]string{"v0.0.4", "old", "b"}),
+		"shll-cli": relJSON([3]string{"v0.0.5", "shll5", "b"}, [3]string{"v0.0.4", "old", "b"}),
 	})
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
 		if req.Name == brewBinary && len(req.Args) == 1 && req.Args[0] == "tap" {
@@ -340,6 +343,7 @@ func TestChangelog_BareSweepIncludesShllSelf(t *testing.T) {
 }
 
 func TestChangelog_BareSweepZeroInstalledPrintsMessage(t *testing.T) {
+	t.Setenv(releases.EnvShllHome, t.TempDir())
 	// Bare `shll changelog` with nothing installed (incl. shll) prints the same
 	// nothing-to-do line as `shll update`, not silent empty output.
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
@@ -446,6 +450,7 @@ func TestChangelog_ExplicitRangeSkipsBrewCheck(t *testing.T) {
 }
 
 func TestChangelog_NamedNotInstalledErrorsNoRangeOnly(t *testing.T) {
+	t.Setenv(releases.EnvShllHome, t.TempDir())
 	// run-kit NOT installed. No-range `shll changelog run-kit` → error.
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
 		return proc.Result{Err: errors.New("not installed")}
@@ -463,6 +468,7 @@ func TestChangelog_NamedNotInstalledErrorsNoRangeOnly(t *testing.T) {
 }
 
 func TestChangelog_LegacyAliasResolvesToHexokit(t *testing.T) {
+	t.Setenv(releases.EnvShllHome, t.TempDir())
 	// `shll changelog rk` resolves the alias to hexokit (canonicalized in
 	// parseChangelogSpecs), so the not-installed error names the canonical hexokit.
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
@@ -573,6 +579,36 @@ func TestChangelog_RegisteredOnRoot(t *testing.T) {
 	}
 	if !strings.Contains(rootLong, "shll changelog") {
 		t.Error("rootLong does not document shll changelog")
+	}
+}
+
+func TestChangelog_ShllSelfTargetsShllCLIRepo(t *testing.T) {
+	changelogServer(t, map[string]string{
+		"shll-cli": relJSON(
+			[3]string{"v0.3.19", "fix: org migration", "- follow redirects"},
+			[3]string{"v0.3.18", "old", "old body"},
+		),
+	})
+	installFakeRunner(t, &fakeRunner{})
+
+	var stdout, stderr bytes.Buffer
+	if err := runChangelog(context.Background(), &stdout, &stderr, []string{"shll@0.3.18..0.3.19"}); err != nil {
+		t.Fatalf("runChangelog err = %v, stderr: %s", err, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "0.3.18 -> 0.3.19 (1 release)") {
+		t.Fatalf("expected shll-cli release in output, got:\n%s", stdout.String())
+	}
+
+	// On fetch degradation, fallback compare URL must point to shllai/shll-cli.
+	changelogServer(t, map[string]string{})
+	stdout.Reset()
+	stderr.Reset()
+	if err := runChangelog(context.Background(), &stdout, &stderr, []string{"shll@0.3.18..0.3.19"}); err != nil {
+		t.Fatalf("runChangelog degraded err = %v", err)
+	}
+	wantURL := "https://github.com/shllai/shll-cli/compare/v0.3.18...v0.3.19"
+	if !strings.Contains(stdout.String(), wantURL) {
+		t.Fatalf("degraded output missing %q, got:\n%s", wantURL, stdout.String())
 	}
 }
 

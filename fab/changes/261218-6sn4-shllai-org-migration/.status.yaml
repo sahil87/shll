@@ -1,0 +1,57 @@
+id: 6sn4
+name: 261218-6sn4-shllai-org-migration
+created: 2026-12-18T06:16:52Z
+created_by: sahil-noon
+change_type: fix
+issues: []
+progress:
+    intake: done
+    apply: done
+    review: done
+    hydrate: done
+    ship: done
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 5
+    acceptance_count: 17
+    acceptance_completed: 17
+confidence:
+    certain: 6
+    confident: 2
+    tentative: 0
+    unresolved: 0
+    score: 4.9
+    fuzzy: true
+    dimensions:
+        signal: 88.1
+        reversibility: 88.1
+        competence: 94.4
+        disambiguation: 92.5
+stage_metrics:
+    intake: {started_at: "2026-12-18T06:16:52Z", driver: fab-new, iterations: 1, completed_at: "2026-12-18T06:21:08Z", first_started_at: "2026-12-18T06:16:52Z", active_s: 105}
+    apply: {started_at: "2026-12-18T06:21:08Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-18T06:29:20Z", first_started_at: "2026-12-18T06:21:08Z", active_s: 492}
+    review: {started_at: "2026-12-18T06:29:20Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-18T06:34:12Z", first_started_at: "2026-12-18T06:29:20Z", active_s: 292}
+    hydrate: {started_at: "2026-12-18T06:34:12Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-18T06:37:08Z", first_started_at: "2026-12-18T06:34:12Z", active_s: 176}
+    ship: {started_at: "2026-12-18T06:37:08Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-18T06:38:30Z", first_started_at: "2026-12-18T06:37:08Z", active_s: 82}
+prs:
+    - https://github.com/shllai/shll-cli/pull/153
+base_branch: main
+true_impact:
+    added: 999
+    deleted: 248
+    net: 751
+    excluding:
+        added: 435
+        deleted: 157
+        net: 278
+    tests:
+        added: 285
+        deleted: 55
+        net: 230
+    computed_at: "2026-12-18T06:38:30Z"
+    computed_at_stage: ship
+summary: Migrate shll-cli to shllai org (shllai/shll-cli) and add bounded same-host redirect following in releases.LatestTag
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2026-12-18T06:38:30Z

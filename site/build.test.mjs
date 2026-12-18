@@ -68,7 +68,7 @@ const SAMPLE_MAP = {
 const SAMPLE_RELEASES = {
   hexokit: 'v4.0.1',
   'fab-kit': 'v2.34.0',
-  shll: 'v0.3.12',
+  'shll-cli': 'v0.3.12',
   tu: 'v1.4.2',
   wt: 'v0.9.0',
   idea: 'v0.5.1',
@@ -85,7 +85,7 @@ test('validatePolicy accepts repo versions-policy.json and rejects malformed ent
   const policy = validatePolicy(REPO_POLICY);
   assert.equal(Object.keys(policy).length, 10);
   assert.deepEqual(policy['run-kit'], { notify: 'minor', envelope: 'hexokit', formula: 'hexokit' });
-  assert.deepEqual(policy.shll, { notify: 'patch' });
+  assert.deepEqual(policy.shll, { notify: 'patch', envelope: 'shll-cli', formula: 'shll' });
   assert.deepEqual(policy.tmux, { notify: 'minor' });
 
   assert.throws(() => validatePolicy({}), /non-empty/);
@@ -100,8 +100,10 @@ test('uniqueReposFromPolicy deduplicates run-kit and hexokit to 9 unique repos',
   const repos = uniqueReposFromPolicy(validatePolicy(REPO_POLICY));
   assert.equal(repos.length, 9);
   assert.ok(repos.includes('hexokit'));
+  assert.ok(repos.includes('shll-cli'));
   assert.ok(repos.includes('tmux'));
   assert.ok(!repos.includes('run-kit'));
+  assert.ok(!repos.includes('shll'));
 });
 
 test('stripVersionPrefix, isValidSemver, and isValidTmuxVersion handle tags and malformed strings', () => {
@@ -264,7 +266,9 @@ test('render404 resolves sample paths via inline script', () => {
 
 test('renderSecurityTxt emits shll.ai canonical with 6-month expiry', () => {
   const text = renderSecurityTxt(new Date('2026-12-17T00:00:00.000Z'));
+  assert.match(text, /Contact: https:\/\/github\.com\/shllai\/\.github\/security\/advisories\/new/);
   assert.match(text, /Canonical: https:\/\/shll\.ai\/\.well-known\/security\.txt/);
+  assert.match(text, /Policy: https:\/\/github\.com\/shllai\/\.github\/blob\/main\/SECURITY\.md/);
   assert.match(text, /Expires: 2027-06-17T00:00:00\.000Z/);
 });
 
@@ -284,7 +288,7 @@ async function startMockGitHubApi(releases = SAMPLE_RELEASES, overrides = {}) {
       overrides[req.url](req, res);
       return;
     }
-    const match = req.url?.match(/^\/repos\/sahil87\/([^/]+)\/releases\/latest$/);
+    const match = req.url?.match(/^\/repos\/shllai\/([^/]+)\/releases\/latest$/);
     if (match && releases[match[1]] !== undefined) {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ tag_name: releases[match[1]] }));
@@ -384,7 +388,7 @@ test('integration: happy path emits full site, deduplicates GitHub API, forwards
 
 test('integration: GitHub API 500 or malformed semver fails closed before writing dist/', async (t) => {
   const ghError = await startMockGitHubApi(SAMPLE_RELEASES, {
-    '/repos/sahil87/gig/releases/latest': (_req, res) => res.writeHead(500).end('boom'),
+    '/repos/shllai/gig/releases/latest': (_req, res) => res.writeHead(500).end('boom'),
   });
   const ghBadVer = await startMockGitHubApi({ ...SAMPLE_RELEASES, hexokit: 'nightly' });
   const hexokit = await startMockHexokit({ '/shll-ai-redirects.json': JSON.stringify(SAMPLE_MAP) });

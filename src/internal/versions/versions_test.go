@@ -160,8 +160,8 @@ func TestLatestGitHub_DelegatesSingleFetch(t *testing.T) {
 func TestLatestGitHubTag_DelegatesToReleasesRedirect(t *testing.T) {
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/sahil87/tu/releases/latest" {
-			w.Header().Set("Location", srv.URL+"/sahil87/tu/releases/tag/v0.6.4")
+		if r.URL.Path == "/shllai/tu/releases/latest" {
+			w.Header().Set("Location", srv.URL+"/shllai/tu/releases/tag/v0.6.4")
 			w.WriteHeader(http.StatusFound)
 			return
 		}

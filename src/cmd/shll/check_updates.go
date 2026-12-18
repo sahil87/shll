@@ -122,7 +122,7 @@ type checkTarget struct {
 	brewFormula string
 	repo        string
 	tool        Tool // the roster entry (zero for shll-self and managed tmux)
-	isTmux      bool // true for the managed sahil87/tmux target
+	isTmux      bool // true for the managed shllai/tmux target
 }
 
 // checkUpdateRow is one target's resolution outcome. installed/latest are
@@ -136,7 +136,7 @@ type checkUpdateRow struct {
 	notify      string // released backend only: the manifest's raw notify value
 	inManifest  bool   // released backend: name present in the manifest
 	fetchFailed bool   // per-tool releases fetch failed
-	isTmux      bool   // true for the managed sahil87/tmux row
+	isTmux      bool   // true for the managed shllai/tmux row
 	tmuxManaged bool   // true when shll-managed tmux is installed under home
 }
 
@@ -308,7 +308,7 @@ func resolveOneTarget(ctx context.Context, home string, tgt checkTarget, source 
 	return row
 }
 
-// resolveTmuxTarget resolves the managed sahil87/tmux check-updates row without
+// resolveTmuxTarget resolves the managed shllai/tmux check-updates row without
 // spawning an ephemeral tmux server (unlike doctor's #{hexokit_features} probe).
 // Managed tmux version takes precedence; when absent, reports the system
 // `tmux -V` version or "none" with tmuxManaged=false so update_available is true.

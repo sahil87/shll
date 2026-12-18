@@ -104,7 +104,7 @@ ensure_path() {
 
 main() {
     preflight
-    base_url=${SHLL_RELEASE_BASE_URL:-https://github.com/sahil87/shll/releases/latest/download}
+    base_url=${SHLL_RELEASE_BASE_URL:-https://github.com/shllai/shll-cli/releases/latest/download}
     shll_home=${SHLL_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/shll}
     asset="shll-${os}-${arch}.tar.gz"
 

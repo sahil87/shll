@@ -15,9 +15,9 @@ curl -fsSL https://shll.ai/link | sh -s -- <peer-url-or-fqdn> [flags...]
 
 ## Overview
 
-`scripts/install.sh` is a POSIX `sh` bootstrap with zero Homebrew, `sudo`, `git`, `build-essential`, or CLT prerequisites. It verifies `curl`, `tar`, and a SHA256 tool (`sha256sum` or `shasum`), downloads `shll-{os}-{arch}.tar.gz` and `checksums.txt` from GitHub Releases (`SHLL_RELEASE_BASE_URL` override for tests), verifies the archive SHA256 fail closed, installs `shll` atomically into `${SHLL_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/shll}`, ensures `shll/bin` is on `PATH` (preserving `rk/shims` ahead when present and appending existing standard user/Homebrew bin directories behind it), and converges the whole suite in one `exec "$shll_home/bin/shll" update --setup "$@"` pass.
+`scripts/install.sh` is a POSIX `sh` bootstrap with zero Homebrew, `sudo`, `git`, `build-essential`, or CLT prerequisites. It verifies `curl`, `tar`, and a SHA256 tool (`sha256sum` or `shasum`), downloads `shll-{os}-{arch}.tar.gz` and `checksums.txt` from `shllai/shll-cli` GitHub Releases (`SHLL_RELEASE_BASE_URL` override for tests), verifies the archive SHA256 fail closed, installs `shll` atomically into `${SHLL_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/shll}`, ensures `shll/bin` is on `PATH` (preserving `rk/shims` ahead when present and appending existing standard user/Homebrew bin directories behind it), and converges the whole suite in one `exec "$shll_home/bin/shll" update --setup "$@"` pass. (6sn4)
 
-`scripts/link.sh` is the canonical POSIX `sh` host-link bootstrapper served at `https://shll.ai/link`. If `xk` is on `PATH` (including `$HOME/.local/share/shll/bin`, `$HOME/.local/bin`, and `HEXOKIT_EXTRA_PATH` defaulting to `/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin`), it hands off directly to `exec xk hosts link "$@"`. Otherwise it downloads and SHA256-verifies `hexokit-{os}-{arch}.tar.gz` from `sahil87/hexokit` GitHub Releases into a temporary directory and runs `exec "${BOOTSTRAP_TMP}/hexokit" hosts link --bootstrap "$@"`.
+`scripts/link.sh` is the canonical POSIX `sh` host-link bootstrapper served at `https://shll.ai/link`. If `xk` is on `PATH` (including `$HOME/.local/share/shll/bin`, `$HOME/.local/bin`, and `HEXOKIT_EXTRA_PATH` defaulting to `/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin`), it hands off directly to `exec xk hosts link "$@"`. Otherwise it downloads and SHA256-verifies `hexokit-{os}-{arch}.tar.gz` from `shllai/hexokit` GitHub Releases into a temporary directory and runs `exec "${BOOTSTRAP_TMP}/hexokit" hosts link --bootstrap "$@"`. (6sn4)
 
 ## Behavior contract
 
@@ -47,7 +47,7 @@ Gated by `.github/workflows/installer.yml` (runs on changes to `scripts/install.
 ### Single-pass `shll update --setup` hand-off without Homebrew
 
 **Decision**: `scripts/install.sh` installs `shll` directly from GitHub Releases (SHA256-verified against `checksums.txt`) and finishes with `exec "$shll_home/bin/shll" update --setup "$@"`.
-**Why**: Eliminates `sudo`, Linuxbrew/CLT bootstraps, and two-command redundant probing while keeping `main "$@"` intact for `hexokit-site`'s deploy guard (`scripts/check-install.mjs`).
+**Why**: Eliminates `sudo`, Linuxbrew/CLT bootstraps, and two-command redundant probing while keeping `main "$@"` intact for `site/build.mjs` and `hexokit-website`'s deploy guards.
 **Rejected**: Bootstrapping Homebrew + sequential `shll install` and `shll update` (multi-minute fresh-host stalls and `sudo` failures on headless Linux).
 *Introduced by*: 261216-tc6j-direct-github-release-installer
 

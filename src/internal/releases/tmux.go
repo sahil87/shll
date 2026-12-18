@@ -10,7 +10,7 @@ const (
 	TmuxMinMajor = 3
 	TmuxMinMinor = 8
 
-	// TmuxRepo is the GitHub repository under sahil87 hosting custom tmux builds.
+	// TmuxRepo is the GitHub repository under shllai hosting custom tmux builds.
 	TmuxRepo = "tmux"
 
 	TmuxTarballPattern = "tmux-{version}-{os}-{arch}.tar.gz"

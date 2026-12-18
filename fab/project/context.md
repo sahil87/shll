@@ -4,7 +4,7 @@
 
 `shll` is a meta-CLI for the HexoKit toolkit. It composes operations across the tool roster so users have one entry point for managing the suite.
 
-The name predates the HexoKit rebrand: it came from the toolkit's original landing domain, shll.ai, which is now a permanent redirect host for [hexokit.com](https://hexokit.com). The site's repo is `sahil87/hexokit-site` (`/home/sahil/code/sahil87/hexokit-site`); `sahil87/shll.ai` holds only the redirect stub.
+The name predates the HexoKit rebrand: it came from the toolkit's original landing domain, shll.ai, which is published directly from `shllai/shll-cli` (owning canonical `/install`, `/link`, `/versions.json`, and permanent redirect stubs to [hexokit.com](https://hexokit.com)). The docs site's repo is `shllai/hexokit-website` (`/home/sahil/code/shllai/hexokit-website`).
 
 ## Tech stack
 
@@ -28,7 +28,7 @@ shll/
 │   └── internal/
 │       └── proc/         # subprocess wrapper (Run, RunForeground, ErrNotFound)
 ├── scripts/              # build.sh, install-local.sh (dev build+copy), release.sh, demo.sh (PR evidence)
-│                         # install.sh is the curl|sh bootstrap at hexokit.com/install (shll.ai/install is a byte copy)
+│                         # install.sh is the canonical curl|sh bootstrap at https://shll.ai/install
 ├── justfile              # one-line recipes delegating to scripts/
 ├── README.md
 ├── LICENSE

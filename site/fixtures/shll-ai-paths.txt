@@ -89,7 +89,7 @@
 # still served as in-site redirect stubs): /tools/<slug>{,/overview,/readme,/commands}
 # for the seven old slugs, plus /tools/<slug>/<page> for every sitemap page under
 # those slugs (page != readme/commands). Generated from the Section-1 lines, not
-# typed by hand (same content as X1's fixture in sahil87/hexokit-site).
+# typed by hand (same content as X1's fixture in shllai/hexokit-website).
 
 /tools/idea
 /tools/idea/overview

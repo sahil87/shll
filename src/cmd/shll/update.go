@@ -86,7 +86,7 @@ checksums.txt (fail closed), and atomically swaps binaries under
 ` + "`${XDG_DATA_HOME:-$HOME/.local/share}/shll/`" + ` with zero Homebrew or sudo required.
 
 With no arguments the command processes shll itself, the whole roster, and
-installs or upgrades custom ` + "`sahil87/tmux`" + ` alongside the roster. Pass one or more targets
+installs or upgrades custom ` + "`shllai/tmux`" + ` alongside the roster. Pass one or more targets
 to scope the run. Valid targets are ` + validTargets() + `.
 The legacy names rk and run-kit resolve to hexokit. Unknown targets fail before
 any work.
@@ -283,7 +283,7 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 	}
 
 	// Targeted `shll update hexokit` crossing a major boundary also ensures
-	// managed sahil87/tmux is installed and up to date.
+	// managed shllai/tmux is installed and up to date.
 	if hexokitMajorCrossing && !hasTmuxCandidate {
 		tmuxSt := probeTmuxStatus(ctx, home)
 		tmuxCand := updateDirectTarget{

@@ -21,7 +21,7 @@ import (
 
 const (
 	downloadBaseDefault   = "https://github.com"
-	githubOwner           = "sahil87"
+	githubOwner           = "shllai"
 	releasesLatestPathFmt = "%s/%s/%s/releases/latest"
 	releaseTagPathSegment = "/releases/tag/"
 	userAgent             = "shll"
@@ -31,6 +31,7 @@ const (
 	resolveRequestTimeout = 30 * time.Second
 	downloadBodyTimeout   = 5 * time.Minute
 	maxRetries            = 3
+	maxRedirectHops       = 3
 	baseBackoff           = 500 * time.Millisecond
 	maxDiscardBodyBytes   = 4096
 
@@ -191,11 +192,16 @@ func PlatformVersionTarball(pattern, version string) string {
 	return r.Replace(pattern)
 }
 
-// LatestTag resolves the latest release tag for sahil87/<repo> by requesting
-// GET <downloadBaseURL>/sahil87/<repo>/releases/latest with redirect following
-// disabled and extracting <tag> from the Location header's /releases/tag/<tag>
-// path. It uses zero GitHub REST API quota and fails closed with an error
-// wrapping ErrReleaseUnavailable on any non-redirect or malformed Location.
+// LatestTag resolves the latest release tag for shllai/<repo> by requesting
+// GET <downloadBaseURL>/shllai/<repo>/releases/latest with automatic redirect
+// following disabled. When a 3xx Location points directly to /releases/tag/<tag>
+// on the same host, it extracts <tag> without fetching the HTML tag page. When
+// a 3xx Location points elsewhere on the same host (e.g., a GitHub repository
+// transfer or rename 301/308 to another /releases/latest URL), it follows up to
+// maxRedirectHops same-host HTTP(S) redirects before failing closed. It uses
+// zero GitHub REST API quota and fails closed with an error wrapping
+// ErrReleaseUnavailable on any non-redirect, cross-host redirect, hop-limit
+// exhaustion, or malformed Location.
 func LatestTag(ctx context.Context, repo string) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -205,18 +211,49 @@ func LatestTag(ctx context.Context, repo string) (string, error) {
 		return "", fmt.Errorf("%w: empty repo name", ErrReleaseUnavailable)
 	}
 
-	endpoint := fmt.Sprintf(releasesLatestPathFmt, downloadBaseURL, githubOwner, repo)
 	noRedirectClient := *httpClient
 	noRedirectClient.CheckRedirect = func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
 
+	currentURL := fmt.Sprintf(releasesLatestPathFmt, downloadBaseURL, githubOwner, repo)
+	for hop := 0; hop <= maxRedirectHops; hop++ {
+		status, location, reqURL, err := fetchRedirectHop(ctx, &noRedirectClient, currentURL)
+		if err != nil {
+			return "", fmt.Errorf("%w: %s: %v", ErrReleaseUnavailable, repo, err)
+		}
+		if !isRedirectStatus(status) {
+			return "", fmt.Errorf("%w: unexpected status %d for %s", ErrReleaseUnavailable, status, repo)
+		}
+
+		nextURL, err := resolveSameHostRedirect(reqURL, location)
+		if err != nil {
+			return "", fmt.Errorf("%w: %s: %v", ErrReleaseUnavailable, repo, err)
+		}
+		if strings.Contains(nextURL.Path, releaseTagPathSegment) {
+			tag, parseErr := parseReleaseTagFromPath(nextURL.Path, location)
+			if parseErr != nil {
+				return "", fmt.Errorf("%w: %s: %v", ErrReleaseUnavailable, repo, parseErr)
+			}
+			return tag, nil
+		}
+		if hop == maxRedirectHops {
+			return "", fmt.Errorf("%w: %s: exceeded %d redirects without reaching a release tag (last Location %q)",
+				ErrReleaseUnavailable, repo, maxRedirectHops, location)
+		}
+		currentURL = nextURL.String()
+	}
+
+	return "", fmt.Errorf("%w: %s: redirect resolution exhausted", ErrReleaseUnavailable, repo)
+}
+
+func fetchRedirectHop(ctx context.Context, client *http.Client, endpoint string) (status int, location string, reqURL *url.URL, err error) {
 	var lastErr error
 	for attempt := 0; attempt <= maxRetries; attempt++ {
 		if attempt > 0 {
 			delay := baseBackoff << (attempt - 1)
 			if sleepErr := sleepFunc(ctx, delay); sleepErr != nil {
-				return "", fmt.Errorf("%w: %v", ErrReleaseUnavailable, sleepErr)
+				return 0, "", nil, sleepErr
 			}
 		}
 
@@ -224,16 +261,16 @@ func LatestTag(ctx context.Context, repo string) (string, error) {
 		req, reqErr := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
 		if reqErr != nil {
 			cancel()
-			return "", fmt.Errorf("%w: build request: %v", ErrReleaseUnavailable, reqErr)
+			return 0, "", nil, fmt.Errorf("build request: %w", reqErr)
 		}
 		req.Header.Set("User-Agent", userAgent)
 
-		resp, doErr := noRedirectClient.Do(req)
+		resp, doErr := client.Do(req)
 		if doErr != nil {
 			cancel()
 			lastErr = doErr
 			if ctx.Err() != nil {
-				return "", fmt.Errorf("%w: %v", ErrReleaseUnavailable, lastErr)
+				return 0, "", nil, lastErr
 			}
 			continue
 		}
@@ -246,18 +283,9 @@ func LatestTag(ctx context.Context, repo string) (string, error) {
 			lastErr = fmt.Errorf("http status %d", resp.StatusCode)
 			continue
 		}
-		if !isRedirectStatus(resp.StatusCode) {
-			return "", fmt.Errorf("%w: unexpected status %d for %s", ErrReleaseUnavailable, resp.StatusCode, repo)
-		}
-
-		tag, parseErr := parseReleaseTagFromLocation(resp.Header.Get("Location"))
-		if parseErr != nil {
-			return "", fmt.Errorf("%w: %s: %v", ErrReleaseUnavailable, repo, parseErr)
-		}
-		return tag, nil
+		return resp.StatusCode, resp.Header.Get("Location"), req.URL, nil
 	}
-
-	return "", fmt.Errorf("%w: %s: %v", ErrReleaseUnavailable, repo, lastErr)
+	return 0, "", nil, lastErr
 }
 
 func isRedirectStatus(code int) bool {
@@ -273,22 +301,33 @@ func isRedirectStatus(code int) bool {
 	}
 }
 
-func parseReleaseTagFromLocation(location string) (string, error) {
+func resolveSameHostRedirect(reqURL *url.URL, location string) (*url.URL, error) {
 	loc := strings.TrimSpace(location)
 	if loc == "" {
-		return "", errors.New("missing Location header")
+		return nil, errors.New("missing Location header")
 	}
-	u, err := url.Parse(loc)
+	ref, err := url.Parse(loc)
 	if err != nil {
-		return "", fmt.Errorf("invalid Location header %q: %w", loc, err)
+		return nil, fmt.Errorf("invalid Location header %q: %w", loc, err)
 	}
-	idx := strings.LastIndex(u.Path, releaseTagPathSegment)
+	nextURL := reqURL.ResolveReference(ref)
+	if nextURL.Scheme != "http" && nextURL.Scheme != "https" {
+		return nil, fmt.Errorf("unsupported redirect scheme %q in Location %q", nextURL.Scheme, loc)
+	}
+	if !strings.EqualFold(nextURL.Host, reqURL.Host) {
+		return nil, fmt.Errorf("cross-host redirect from %q to %q", reqURL.Host, nextURL.Host)
+	}
+	return nextURL, nil
+}
+
+func parseReleaseTagFromPath(urlPath, rawLocation string) (string, error) {
+	idx := strings.LastIndex(urlPath, releaseTagPathSegment)
 	if idx < 0 {
-		return "", fmt.Errorf("redirect Location %q does not point to a release tag", loc)
+		return "", fmt.Errorf("redirect Location %q does not point to a release tag", rawLocation)
 	}
-	tag := u.Path[idx+len(releaseTagPathSegment):]
+	tag := urlPath[idx+len(releaseTagPathSegment):]
 	if tag == "" || strings.TrimSpace(tag) != tag || strings.Contains(tag, "/") {
-		return "", fmt.Errorf("invalid release tag %q in Location %q", tag, loc)
+		return "", fmt.Errorf("invalid release tag %q in Location %q", tag, rawLocation)
 	}
 	return tag, nil
 }

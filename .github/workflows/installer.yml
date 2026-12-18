@@ -128,7 +128,7 @@ jobs:
             SHLL_RELEASE_BASE_URL="file:///tmp/shll-pr-release" \
             sh scripts/install.sh --no-agent-setup
 
-      - name: A new terminal resolves shll, rk, and managed sahil87/tmux
+      - name: A new terminal resolves shll, rk, and managed shllai/tmux
         run: |
           if [ "$RUNNER_OS" = macOS ]; then flags=-il; else flags=-i; fi
           out=$(env -i HOME="$HOME" USER="$USER" TERM=dumb SHELL=/bin/zsh \
@@ -141,7 +141,7 @@ jobs:
           echo "$out" | grep -q '/shll/bin/shll$' || { echo "::error::shll not in shll/bin"; exit 1; }
           echo "$out" | grep -q '/shll/bin/rk$'   || { echo "::error::rk not in shll/bin"; exit 1; }
           echo "$out" | grep -q '/shll/bin/tmux'  || { echo "::error::managed tmux not in shll/bin"; exit 1; }
-          echo "$out" | grep -q 'tmux 3.8a-hk'    || { echo "::error::expected custom sahil87/tmux (3.8a-hk*)"; exit 1; }
+          echo "$out" | grep -q 'tmux 3.8a-hk'    || { echo "::error::expected custom shllai/tmux (3.8a-hk*)"; exit 1; }
           echo "$out" | grep -q 'shll-managed'    || { echo "::error::expected shll doctor to report tmux as shll-managed"; exit 1; }
           echo "$out" | grep -q 'hexokit_features: option-notify,no-target,no-pty' || { echo "::error::expected hexokit_features in shll doctor"; exit 1; }
 
@@ -180,7 +180,7 @@ jobs:
               sh /tmp/install.sh --no-agent-setup
           '
 
-      - name: A new terminal resolves shll, rk, and managed sahil87/tmux
+      - name: A new terminal resolves shll, rk, and managed shllai/tmux
         run: |
           out=$(su -s /bin/sh tester -c '
             env -i HOME=/home/tester USER=tester SHELL=/bin/zsh TERM=dumb \
@@ -194,7 +194,7 @@ jobs:
           echo "$out" | grep -q '/home/tester/.local/share/shll/bin/shll' || { echo "::error::shll missing"; exit 1; }
           echo "$out" | grep -q '/home/tester/.local/share/shll/bin/rk'   || { echo "::error::rk missing"; exit 1; }
           echo "$out" | grep -q '/home/tester/.local/share/shll/bin/tmux' || { echo "::error::managed tmux missing"; exit 1; }
-          echo "$out" | grep -q 'tmux 3.8a-hk' || { echo "::error::expected custom sahil87/tmux (3.8a-hk*)"; exit 1; }
+          echo "$out" | grep -q 'tmux 3.8a-hk' || { echo "::error::expected custom shllai/tmux (3.8a-hk*)"; exit 1; }
           echo "$out" | grep -q 'shll-managed' || { echo "::error::expected shll doctor to report tmux as shll-managed"; exit 1; }
           echo "$out" | grep -q 'hexokit_features: option-notify,no-target,no-pty' || { echo "::error::expected hexokit_features in shll doctor"; exit 1; }
           if echo "$out" | grep -qx 'tmux 3.3a'; then echo "::error::apt tmux 3.3a"; exit 1; fi

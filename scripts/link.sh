@@ -14,7 +14,7 @@
 # partial commands.
 set -eu
 
-RELEASE_BASE="https://github.com/sahil87/hexokit/releases/latest/download"
+RELEASE_BASE="https://github.com/shllai/hexokit/releases/latest/download"
 BOOTSTRAP_TMP=""
 
 cleanup_tmp() {

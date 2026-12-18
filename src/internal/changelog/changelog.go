@@ -31,21 +31,21 @@ import (
 // httptest.Server. Named constant per code-quality.md (no magic strings).
 const apiBaseDefault = "https://api.github.com"
 
-// owner is the single source of truth for the sahil87 GitHub owner segment
+// owner is the single source of truth for the shllai GitHub owner segment
 // inside this package. Every repo path — the API path (repos/{owner}/{repo})
 // and the browser-facing compare/releases URLs (github.com/{owner}/{repo}) —
 // derives its owner from this one constant so the owner is never re-encoded
 // (code-quality.md — no magic strings, no drift). It deliberately mirrors the
 // value of cmd/shll's githubOrgBase rather than importing across the package
 // boundary (this package must not depend on cmd/shll).
-const owner = "sahil87"
+const owner = "shllai"
 
 // githubOrgBase is the GitHub org base URL for the HexoKit toolkit, used to
 // build the human-facing compare / releases-page URLs (NOT the API host —
 // that is baseURL). Derived from owner so the org prefix has one source.
 const githubOrgBase = "https://github.com/" + owner + "/"
 
-// orgRepoPrefix is the owner segment of every sahil87 API repo path
+// orgRepoPrefix is the owner segment of every shllai API repo path
 // (repos/{owner}/{repo}). Derived from owner so the API path and the browser
 // URLs share one source of truth for the owner.
 const orgRepoPrefix = owner + "/"
@@ -233,7 +233,7 @@ func ReleasesInRange(rels []Release, old, new string) []Release {
 }
 
 // CompareURL is the browser-facing "Full Changelog" compare link between two
-// versions, e.g. https://github.com/sahil87/tu/compare/v0.6.2...v0.6.4. Tags are
+// versions, e.g. https://github.com/shllai/tu/compare/v0.6.2...v0.6.4. Tags are
 // v-prefixed for the URL (GitHub compare refs use the tag form). Single source of
 // truth so neither the command nor the update digest open-codes it.
 func CompareURL(repo, old, new string) string {

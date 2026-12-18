@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "`shll check-updates` — Brew-free read-only update-check surface for shll-self, every roster tool, and managed `sahil87/tmux`: `--source released|github` (default `released`), legacy-name manifest fallback, direct/PATH/optional-brew probes, `--json` contract (schema 1), `notable` threshold semantics, human table, and 0/1/2 exit codes."
+description: "`shll check-updates` — Brew-free read-only update-check surface for shll-self, every roster tool, and managed `shllai/tmux`: `--source released|github` (default `released`), legacy-name manifest fallback, direct/PATH/optional-brew probes, `--json` contract (schema 1), `notable` threshold semantics, human table, and 0/1/2 exit codes."
 ---
 # cli/check-updates
 
@@ -32,7 +32,7 @@ The flag name, usage string, source names (`sourceReleased`/`sourceGithub`, reus
 
 ## The sweep target set — shll-first, roster order, then managed `tmux`
 
-`checkUpdateTargets()` builds the sweep: **shll itself first** (the unified [shll-first ordering principle](/cli/commands.md#unified-shll-first-ordering--the-principle)), then every `Roster` tool in roster order, then managed `sahil87/tmux` (`name: "tmux"`, `formula: "tmux"`, `repo: releases.TmuxRepo`, `isTmux: true`). Neither `shll` nor `tmux` is added to `Roster` (Constitution III — `TestShllSelf_NotInRoster` / `TestRosterOrder`).
+`checkUpdateTargets()` builds the sweep: **shll itself first** (`repo: shllSelf.Repo` = `"shll-cli"`, the unified [shll-first ordering principle](/cli/commands.md#unified-shll-first-ordering--the-principle)), then every `Roster` tool in roster order, then managed `shllai/tmux` (`name: "tmux"`, `formula: "tmux"`, `repo: releases.TmuxRepo`, `isTmux: true`). Neither `shll` nor `tmux` is added to `Roster` (Constitution III — `TestShllSelf_NotInRoster` / `TestRosterOrder`). (6sn4)
 
 shll-self's installed anchor is its direct-managed version (falling back to brew when `sahil87/tap` is tapped or non-`dev` `shllSelfVersion()`). Each `checkTarget` carries the tap-relative `formulaLeaf` (`strings.TrimPrefix(Formula, formulaPrefix)` → `hexokit`, `shll`) emitted as the JSON `formula` field, the fully-qualified `brewFormula`, the `repo` slug, and the roster `tool` itself (zero for shll-self and `tmux`). A **delegated (non-brew) roster tool carries no `brewFormula`** (t26g): its `formulaLeaf` falls back to its `Name` and its installed anchor resolves through its `Probe` spec (`probeToolInstalledVersion` → `rk desktop status`), never a brew read — see [cli/version §the shared install probe](/cli/version.md#the-shared-install-probe).
 

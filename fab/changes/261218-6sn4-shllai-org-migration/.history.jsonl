@@ -1,0 +1,21 @@
+{"action":"enter","driver":"fab-new","event":"stage-transition","stage":"intake","ts":"2026-12-18T06:16:52Z"}
+{"args":"Execute step S1 (Fix LatestTag redirect handling + migrate owner/repo (shllai/shll-cli), scripts, shll.ai site builder, standards \u0026 docs (P0)) of plan 26-12-18-shllai-org-migration.md","cmd":"fab-new","event":"command","ts":"2026-12-18T06:16:52Z"}
+{"delta":"+4.9","event":"confidence","score":4.9,"trigger":"calc-score","ts":"2026-12-18T06:18:30Z"}
+{"action":"exit","duration_s":105,"event":"stage-transition","stage":"intake","state":"ready","ts":"2026-12-18T06:18:37Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-18T06:21:08Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-18T06:21:08Z"}
+{"action":"done","event":"task","task":"T001","ts":"2026-12-18T06:23:36Z"}
+{"action":"done","event":"task","task":"T002","ts":"2026-12-18T06:24:05Z"}
+{"action":"done","event":"task","task":"T003","ts":"2026-12-18T06:27:06Z"}
+{"action":"done","event":"task","task":"T004","ts":"2026-12-18T06:27:59Z"}
+{"action":"done","event":"task","task":"T005","ts":"2026-12-18T06:29:20Z"}
+{"action":"exit","driver":"fab-fff","duration_s":492,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-18T06:29:20Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-18T06:29:20Z"}
+{"action":"start","cli":"pi","effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-neon","run":"809e5825","rung":"pane","stage":"review","ts":"2026-12-18T06:30:47Z"}
+{"action":"end","cli":"pi","duration_s":187,"effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-neon","run":"809e5825","rung":"pane","stage":"review","state":"done","ts":"2026-12-18T06:33:54Z"}
+{"action":"exit","driver":"fab-fff","duration_s":292,"event":"stage-transition","stage":"review","state":"done","ts":"2026-12-18T06:34:12Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"hydrate","ts":"2026-12-18T06:34:12Z"}
+{"event":"review","result":"passed","ts":"2026-12-18T06:34:12Z"}
+{"action":"exit","driver":"fab-fff","duration_s":176,"event":"stage-transition","stage":"hydrate","state":"done","ts":"2026-12-18T06:37:08Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"ship","ts":"2026-12-18T06:37:08Z"}
+{"action":"exit","driver":"git-pr","duration_s":82,"event":"stage-transition","stage":"ship","state":"done","ts":"2026-12-18T06:38:30Z"}

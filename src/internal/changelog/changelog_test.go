@@ -55,7 +55,7 @@ func TestFetchReleases_HappyPath(t *testing.T) {
 		t.Fatalf("fetchReleases err = %v, want nil", err)
 	}
 	// Request goes to the org/repo path with per_page=100, unauthenticated.
-	wantPath := "/repos/sahil87/tu/releases?per_page=100"
+	wantPath := "/repos/shllai/tu/releases?per_page=100"
 	if gotPath != wantPath {
 		t.Fatalf("request path = %q, want %q", gotPath, wantPath)
 	}
@@ -191,9 +191,9 @@ func TestFetchAll_PreservesRequestOrder(t *testing.T) {
 	// order regardless of concurrent completion.
 	withServer(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/repos/sahil87/tu/releases":
+		case "/repos/shllai/tu/releases":
 			fmt.Fprint(w, releasesJSON([3]string{"v0.6.4", "tu4", "b"}))
-		case "/repos/sahil87/hop/releases":
+		case "/repos/shllai/hop/releases":
 			fmt.Fprint(w, releasesJSON([3]string{"v0.1.18", "hop18", "b"}))
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -231,15 +231,15 @@ func TestLatestTag(t *testing.T) {
 }
 
 func TestURLHelpers(t *testing.T) {
-	if got := CompareURL("tu", "0.6.2", "0.6.4"); got != "https://github.com/sahil87/tu/compare/v0.6.2...v0.6.4" {
+	if got := CompareURL("tu", "0.6.2", "0.6.4"); got != "https://github.com/shllai/tu/compare/v0.6.2...v0.6.4" {
 		t.Errorf("CompareURL = %q", got)
 	}
 	// v-prefix already present is not doubled.
-	if got := CompareURL("hop", "v0.1.16", "v0.1.18"); got != "https://github.com/sahil87/hop/compare/v0.1.16...v0.1.18" {
+	if got := CompareURL("hop", "v0.1.16", "v0.1.18"); got != "https://github.com/shllai/hop/compare/v0.1.16...v0.1.18" {
 		t.Errorf("CompareURL (v-prefixed) = %q", got)
 	}
 	// The helper takes the repo slug, not the tool name (rk-desktop's repo is hexokit).
-	if got := ReleasesURL("hexokit"); got != "https://github.com/sahil87/hexokit/releases" {
+	if got := ReleasesURL("hexokit"); got != "https://github.com/shllai/hexokit/releases" {
 		t.Errorf("ReleasesURL = %q", got)
 	}
 }
