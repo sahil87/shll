@@ -10,8 +10,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/sahil87/shll/internal/changelog"
-	"github.com/sahil87/shll/internal/proc"
+	"github.com/shllai/shll-cli/internal/changelog"
+	"github.com/shllai/shll-cli/internal/proc"
 )
 
 // brewBinary is the Homebrew CLI name. Named constant so callers do not open-code it.

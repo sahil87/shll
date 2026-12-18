@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sahil87/shll/internal/proc"
+	"github.com/shllai/shll-cli/internal/proc"
 )
 
 // listFake constructs a fakeRunner for `shll list`'s install probe. The probe is

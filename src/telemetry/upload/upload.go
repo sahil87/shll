@@ -11,8 +11,8 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/sahil87/shll/src/telemetry"
-	"github.com/sahil87/shll/src/telemetry/internal/hook"
+	"github.com/shllai/shll-cli/src/telemetry"
+	"github.com/shllai/shll-cli/src/telemetry/internal/hook"
 )
 
 // engine is the part of package telemetry that decides what is due and

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sahil87/shll/src/telemetry/internal/hook"
+	"github.com/shllai/shll-cli/src/telemetry/internal/hook"
 )
 
 // These tests read contract-v1.md and fail when the sender and the published

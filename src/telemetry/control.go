@@ -7,7 +7,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/sahil87/shll/src/telemetry/internal/hook"
+	"github.com/shllai/shll-cli/src/telemetry/internal/hook"
 )
 
 // Disable turns sending off for every shll tool on this machine and forgets

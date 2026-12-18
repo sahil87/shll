@@ -16,10 +16,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sahil87/shll/src/telemetry"
-	"github.com/sahil87/shll/src/telemetry/internal/hook"
-	"github.com/sahil87/shll/src/telemetry/telemetrytest"
-	"github.com/sahil87/shll/src/telemetry/upload"
+	"github.com/shllai/shll-cli/src/telemetry"
+	"github.com/shllai/shll-cli/src/telemetry/internal/hook"
+	"github.com/shllai/shll-cli/src/telemetry/telemetrytest"
+	"github.com/shllai/shll-cli/src/telemetry/upload"
 )
 
 // uploaderEnv names the endpoint this test binary uploads to when it stands in

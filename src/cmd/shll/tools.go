@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sahil87/shll/internal/releases"
+	"github.com/shllai/shll-cli/internal/releases"
 )
 
 // formulaPrefix is the brew tap qualifier used for every roster formula. Named

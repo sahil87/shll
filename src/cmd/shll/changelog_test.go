@@ -13,9 +13,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sahil87/shll/internal/changelog"
-	"github.com/sahil87/shll/internal/proc"
-	"github.com/sahil87/shll/internal/releases"
+	"github.com/shllai/shll-cli/internal/changelog"
+	"github.com/shllai/shll-cli/internal/proc"
+	"github.com/shllai/shll-cli/internal/releases"
 )
 
 // changelogServer starts an httptest.Server serving the given per-repo release

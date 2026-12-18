@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sahil87/shll/internal/proc"
+	"github.com/shllai/shll-cli/internal/proc"
 )
 
 // shellInitFakeBuilder constructs a fakeRunner that simulates per-tool installation

@@ -13,8 +13,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/sahil87/shll/internal/proc"
-	"github.com/sahil87/shll/internal/releases"
+	"github.com/shllai/shll-cli/internal/proc"
+	"github.com/shllai/shll-cli/internal/releases"
 )
 
 // Marker labels printed for each tool's worst-applicable check. Plain ASCII so

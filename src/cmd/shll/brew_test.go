@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sahil87/shll/internal/proc"
+	"github.com/shllai/shll-cli/internal/proc"
 )
 
 func TestBrewTrustAvailable_True(t *testing.T) {
