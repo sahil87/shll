@@ -131,44 +131,52 @@
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `src/internal/releases/releases.go` sets `githubOwner = "shllai"` and `LatestTag()` follows up to 3 same-host HTTP(S) redirects before extracting `<tag>` from `/releases/tag/<tag>`
-- [ ] A-002 R2: `src/cmd/shll/tools.go` sets `githubOrgBase = "https://github.com/shllai/"` and `shllSelf.Repo = "shll-cli"` while keeping `shllTargetToken = "shll"` and `tapName = "sahil87/tap"`
-- [ ] A-003 R3: `src/internal/changelog/changelog.go` sets `owner = "shllai"`, `shll changelog` for `shll` hits `/repos/shllai/shll-cli/releases`, and `src/cmd/shll/install.go` sets `tmuxPreviewRepo = "shllai/" + releases.TmuxRepo` with CLI help copy updated to `shllai/tmux`
-- [ ] A-004 R4: `scripts/install.sh`, `scripts/link.sh`, `scripts/refresh-versions.sh`, `.github/workflows/{installer,pages}.yml`, `versions-policy.json`, `site/lib.mjs`, `site/build.mjs`, and `site/build.test.mjs` target `shllai` (with `"shll"` envelope `"shll-cli"` and formula `"shll"` in `versions-policy.json` and `shllai/.github` in `renderSecurityTxt()`)
-- [ ] A-005 R5: `docs/site/standards/*.md`, synced `src/cmd/shll/standards/*.md`, `README.md`, `docs/site/install.md`, `.claude/commands/bulk-shll-{fab-upgrade,op}.md`, and `fab/project/context.md` reflect `shllai/*` (`shllai/shll-cli`, `shllai/hexokit-website`, `shllai/tmux`) and canonical `https://shll.ai/install`
+- [x] A-001 R1: `src/internal/releases/releases.go` sets `githubOwner = "shllai"` and `LatestTag()` follows up to 3 same-host HTTP(S) redirects before extracting `<tag>` from `/releases/tag/<tag>`
+- [x] A-002 R2: `src/cmd/shll/tools.go` sets `githubOrgBase = "https://github.com/shllai/"` and `shllSelf.Repo = "shll-cli"` while keeping `shllTargetToken = "shll"` and `tapName = "sahil87/tap"`
+- [x] A-003 R3: `src/internal/changelog/changelog.go` sets `owner = "shllai"`, `shll changelog` for `shll` hits `/repos/shllai/shll-cli/releases`, and `src/cmd/shll/install.go` sets `tmuxPreviewRepo = "shllai/" + releases.TmuxRepo` with CLI help copy updated to `shllai/tmux`
+- [x] A-004 R4: `scripts/install.sh`, `scripts/link.sh`, `scripts/refresh-versions.sh`, `.github/workflows/{installer,pages}.yml`, `versions-policy.json`, `site/lib.mjs`, `site/build.mjs`, and `site/build.test.mjs` target `shllai` (with `"shll"` envelope `"shll-cli"` and formula `"shll"` in `versions-policy.json` and `shllai/.github` in `renderSecurityTxt()`)
+- [x] A-005 R5: `docs/site/standards/*.md`, synced `src/cmd/shll/standards/*.md`, `README.md`, `docs/site/install.md`, `.claude/commands/bulk-shll-{fab-upgrade,op}.md`, and `fab/project/context.md` reflect `shllai/*` (`shllai/shll-cli`, `shllai/hexokit-website`, `shllai/tmux`) and canonical `https://shll.ai/install`
 
 ### Behavioral Correctness
 
-- [ ] A-006 R1: `LatestTag()` succeeds on both direct `302 → /releases/tag/vX.Y.Z` and multi-hop same-host `301`/`308`/relative repo-rename redirects up to 3 hops
-- [ ] A-007 R2: `shll list --json` emits `"repo": "https://github.com/shllai/shll-cli"` for `shll` and `"https://github.com/shllai/<Repo>"` for all roster entries
-- [ ] A-008 R5: `src/go.mod`, `src/telemetry/go.mod`, Go `github.com/sahil87/shll/...` imports, and legacy `sahil87/tap` Homebrew cleanup/fallback logic and docs are completely untouched
+- [x] A-006 R1: `LatestTag()` succeeds on both direct `302 → /releases/tag/vX.Y.Z` and multi-hop same-host `301`/`308`/relative repo-rename redirects up to 3 hops
+- [x] A-007 R2: `shll list --json` emits `"repo": "https://github.com/shllai/shll-cli"` for `shll` and `"https://github.com/shllai/<Repo>"` for all roster entries
+- [x] A-008 R5: `src/go.mod`, `src/telemetry/go.mod`, Go `github.com/sahil87/shll/...` imports, and legacy `sahil87/tap` Homebrew cleanup/fallback logic and docs are completely untouched
 
 ### Scenario Coverage
 
-- [ ] A-009 R1: `src/internal/releases/releases_test.go` exercises direct `302`, `301` repo-rename hop `→ 302 → /releases/tag/vX.Y.Z`, cross-host redirect rejection, and hop-limit/loop rejection, and `just test` passes
-- [ ] A-010 R4: `node --test site/build.test.mjs` passes with `shll-cli` envelope mapping and `shllai/.github` security.txt assertions, and `shellcheck scripts/install.sh scripts/link.sh` exits `0`
-- [ ] A-011 R5: `TestStandardsEmbedMatchesCanonical` passes confirming `src/cmd/shll/standards/*.md` matches `docs/site/standards/*.md` byte-for-byte
+- [x] A-009 R1: `src/internal/releases/releases_test.go` exercises direct `302`, `301` repo-rename hop `→ 302 → /releases/tag/vX.Y.Z`, cross-host redirect rejection, and hop-limit/loop rejection, and `just test` passes
+- [x] A-010 R4: `node --test site/build.test.mjs` passes with `shll-cli` envelope mapping and `shllai/.github` security.txt assertions, and `shellcheck scripts/install.sh scripts/link.sh` exits `0` _(verified: `node --test site/build.test.mjs` 16/16 pass; `shellcheck` not installed on host, verified via `sh -n scripts/install.sh scripts/link.sh`, `bash -n scripts/refresh-versions.sh`, `bash scripts/test-install-rc.sh`, and `bash scripts/test-install-trust.sh`)_
+- [x] A-011 R5: `TestStandardsEmbedMatchesCanonical` passes confirming `src/cmd/shll/standards/*.md` matches `docs/site/standards/*.md` byte-for-byte
 
 ### Edge Cases & Error Handling
 
-- [ ] A-012 R1: `LatestTag()` fails closed with `ErrReleaseUnavailable` (no retry, no extra hop) on missing/invalid `Location`, non-`3xx` status, malformed `/releases/tag/` (empty, whitespace, or slash in tag), and redirect chains exceeding 3 hops
+- [x] A-012 R1: `LatestTag()` fails closed with `ErrReleaseUnavailable` (no retry, no extra hop) on missing/invalid `Location`, non-`3xx` status, malformed `/releases/tag/` (empty, whitespace, or slash in tag), and redirect chains exceeding 3 hops
 
 ### Code Quality
 
-- [ ] A-013 Pattern consistency: New redirect loop, constants (`maxRedirectHops`, `shllRepoSlug`), and tests follow existing naming, error-wrapping (`ErrReleaseUnavailable`), and table-driven test conventions in `src/internal/releases` and `src/cmd/shll`
-- [ ] A-014 No unnecessary duplication: Existing helpers (`isRedirectStatus`, `isRetryableStatus`, `parseReleaseTagFromLocation`, `repoURL`) are reused or cleanly extended without duplicating retry or URL logic
-- [ ] A-015 Named constants (code-quality.md): Redirect hop limit and `shll-cli` repo slug are declared as named constants rather than magic literals
-- [ ] A-016 Focused functions (code-quality.md): `LatestTag()` delegates per-hop HTTP fetch/retry to a focused helper so no function becomes an oversized god function
+- [x] A-013 Pattern consistency: New redirect loop, constants (`maxRedirectHops`, `shllRepoSlug`), and tests follow existing naming, error-wrapping (`ErrReleaseUnavailable`), and table-driven test conventions in `src/internal/releases` and `src/cmd/shll`
+- [x] A-014 No unnecessary duplication: Existing helpers (`isRedirectStatus`, `isRetryableStatus`, `parseReleaseTagFromLocation`, `repoURL`) are reused or cleanly extended without duplicating retry or URL logic
+- [x] A-015 Named constants (code-quality.md): Redirect hop limit and `shll-cli` repo slug are declared as named constants rather than magic literals
+- [x] A-016 Focused functions (code-quality.md): `LatestTag()` delegates per-hop HTTP fetch/retry to a focused helper so no function becomes an oversized god function
 
 ### Security
 
-- [ ] A-017 R1: `LatestTag()` enforces case-insensitive same-host (`nextURL.Host == req.URL.Host`) and HTTP(S)-only scheme validation before accepting or following any redirect, rejecting cross-host `Location` headers in 1 request with `ErrReleaseUnavailable`
+- [x] A-017 R1: `LatestTag()` enforces case-insensitive same-host (`nextURL.Host == req.URL.Host`) and HTTP(S)-only scheme validation before accepting or following any redirect, rejecting cross-host `Location` headers in 1 request with `ErrReleaseUnavailable`
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+None — this change migrates repository/org references and extends `LatestTag()` redirect handling without making existing code redundant.
+
+## Deferred Findings
+
+- should-fix — `src/internal/releases/releases.go:314` — `resolveSameHostRedirect` accepts any `http`/`https` target scheme without rejecting an `https` → `http` downgrade when `reqURL.Scheme == "https"`; disallowing protocol downgrade is cheap defense-in-depth alongside same-host validation.
 
 ## Assumptions
 
