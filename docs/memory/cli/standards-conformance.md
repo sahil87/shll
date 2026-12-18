@@ -44,7 +44,7 @@ Proven by `src/cmd/shll/main_test.go` (`TestTranslateExit_Contract`, `TestTransl
 
 ### 2. README badge run (readme-extraction head structure)
 
-The readme-extraction standard requires the head order `#` H1 → canonical toolkit blockquote → **badges** → prose. shll's README was missing the contiguous badge run. Fixed by inserting the byte-identical 3-badge run all six sibling repos carry (Latest release / Downloads / Stars, pointed at `sahil87/shll`) immediately after the blockquote in `README.md`.
+The readme-extraction standard requires the head order `#` H1 → canonical toolkit blockquote → **badges** → prose. shll's README was missing the contiguous badge run. Fixed by inserting the byte-identical 3-badge run all six sibling repos carry (Latest release / Downloads / Stars, pointed at `shllai/shll-cli`) immediately after the blockquote in `README.md`.
 
 The canonical toolkit blockquote on README line 3 is `> Part of [HexoKit](https://hexokit.com) — see all projects there.` — the exact line the readme-extraction standard mandates for all seven repos (ttoa), so the publisher stays conformant with its own rule 1.
 
@@ -155,7 +155,7 @@ Registering `gig` (a brew-managed roster tool after `fab-kit`) re-checked the st
 | `shell-init` | PASS (not re-audited — gig ships no shell-init, so it contributes nothing and the eval-safety invariants are untouched) |
 | `install-composition` | PASS — gig is one more `sahil87/tap/<formula>` with per-formula trust before install; no `depends_on` edge is introduced |
 
-The pass opened no new shll deferral. Two gaps sit outside this repo: the hexokit.com `versions.json` manifest has no `gig` key yet (`shll check-updates` reports gig `not in manifest` until the hexokit-site repo adds it), and `gig skill topics` exits non-zero, against the skill standard's reserved-`topics` mandate (the gig repo's fix). The standards documents' producer-scope lists (`update`, `version`) still name the six pre-gig tools; widening them is a standards change, not part of the roster entry.
+The pass opened no new shll deferral. Two gaps sit outside this repo: the hexokit.com `versions.json` manifest has no `gig` key yet (`shll check-updates` reports gig `not in manifest` until the hexokit-website repo adds it), and `gig skill topics` exits non-zero, against the skill standard's reserved-`topics` mandate (the gig repo's fix). The standards documents' producer-scope lists (`update`, `version`) still name the six pre-gig tools; widening them is a standards change, not part of the roster entry.
 
 *Introduced by*: `261202-bs53-register-gig-toolkit-tool`.
 

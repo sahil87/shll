@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "The `.claude/commands/` bulk-orchestration slash commands — `bulk-shll-op` primitive (fresh-worktree agent per roster repo via `fab agent`) plus `bulk-shll-fab-upgrade` (mechanical `fab upgrade-repo`; agent only for migrations) and `bulk-shll-release` (direct loop, no worktree/agent/PR): roster derived from `shll list --json` (fab-upgrade adds an explicit extra-repo list), roots via `hop ls --json`, session/window conventions, non-pausing operator enrollment, and the `.gitignore` carve-out."
+description: "The `.agents/skills/` bulk-orchestration skills (symlinked into `.claude/skills/` for Claude Code) — `bulk-shll-op` primitive (fresh-worktree agent per roster repo via `fab agent`), `bulk-shll-fab-upgrade` (mechanical `fab upgrade-repo`; agent only for migrations), and `bulk-shll-release` (direct loop, no worktree/agent/PR): roster from `shll list --json` (plus extra fab repos for fab-upgrade), roots via `hop ls --json`, session/window conventions, and operator enrollment."
 ---
 # operator/bulk-op-commands
 
@@ -8,13 +8,13 @@ description: "The `.claude/commands/` bulk-orchestration slash commands — `bul
 
 ## Overview
 
-Three repo-tooling slash-command docs under `.claude/commands/` that codify running one operation across the shll toolkit roster: a generic `bulk-shll-op` primitive plus two presets, `bulk-shll-fab-upgrade` and `bulk-shll-release`. These are operator-facing prompt tooling, not Go CLI surface — the first repo-tooling memory in a tree otherwise covering shll's Go binary (`cli`, `internal`, `ci`).
+Three repo-tooling skills authored in the [agentskills.io](https://agentskills.io) standard layout under `.agents/skills/` (with relative symlinks in `.claude/skills/` for Claude Code) that codify running one operation across the shll toolkit roster: a generic `bulk-shll-op` primitive plus two presets, `bulk-shll-fab-upgrade` and `bulk-shll-release`. These are operator-facing prompt tooling, not Go CLI surface — the first repo-tooling memory in a tree otherwise covering shll's Go binary (`cli`, `internal`, `ci`).
 
 Files:
 
-- `.claude/commands/bulk-shll-op.md` — the generic per-repo spawn primitive.
-- `.claude/commands/bulk-shll-fab-upgrade.md` — zero-argument preset over the primitive.
-- `.claude/commands/bulk-shll-release.md` — patch-release preset (a direct loop, *not* the spawn primitive).
+- `.agents/skills/bulk-shll-op/SKILL.md` (symlinked at `.claude/skills/bulk-shll-op`) — the generic per-repo spawn primitive.
+- `.agents/skills/bulk-shll-fab-upgrade/SKILL.md` (symlinked at `.claude/skills/bulk-shll-fab-upgrade`) — zero-argument preset over the primitive.
+- `.agents/skills/bulk-shll-release/SKILL.md` (symlinked at `.claude/skills/bulk-shll-release`) — patch-release preset (a direct loop, *not* the spawn primitive).
 
 Wherever a bulk command needs to start an agent in a worktree, it does so via `fab agent` (a binary call that resolves and launches the repo's own configured session command) — the invoker never reads or composes another repo's session command.
 
@@ -23,7 +23,7 @@ Wherever a bulk command needs to start an agent in a worktree, it does so via `f
 `bulk-shll-op.md` § Roster owns the roster for all three commands; the two presets point to it and never restate it. No command doc lists the tool repos — the roster is **derived** at run time from the installed shll binary. `bulk-shll-fab-upgrade` alone adds a short explicit list of extra non-tool fab repos (see its section).
 
 1. **Repos** — `shll list --json | jq -r '[.[].repo] | unique | .[] | split("/")[-2:] | join("/")'` yields the distinct `<owner>/<repo>` slugs behind the tools shll manages; the repo name is the slug's last segment. Dedup is by repo, not tool (`rk-desktop` and `hexokit` share the `hexokit` repo). `shll list --json` covers the whole roster regardless of install status and carries the `repo` field. The roster is whatever the **installed** shll knows, so a newly added or renamed tool needs `shll update` first.
-2. **Roots** — each slug is matched literally against the `url` of the `hop ls --json` entries (`.git` stripped, slug preceded by `/` or `:`, so SSH and HTTPS URLs both match and `sahil87/shll` never matches `sahil87/shll.ai`); the entry's `path` is the main-worktree root. `hop <repo> where` is not used — it substring-matches names, so `hop shll where` is ambiguous with `shll.ai` and exits non-zero without a TTY.
+2. **Roots** — each slug is matched literally against the `url` of the `hop ls --json` entries (`.git` stripped, slug preceded by `/` or `:`, so SSH and HTTPS URLs both match and `shllai/shll-cli` never matches an unrelated `shll*` repo); the entry's `path` is the main-worktree root. `hop <repo> where` is not used — it substring-matches names, so `hop shll where` can be ambiguous and exits non-zero without a TTY.
 3. **Failure rules** — never guess: no matching `hop ls --json` entry → ask the user for the location or skip the repo; more than one match → ask which path; `shll list --json` fails → ask the user for the repo list, never fall back to a hard-coded list; an explicit subset name absent from the derived roster → report it and leave it out.
 
 ## `bulk-shll-op` — the generic primitive
@@ -71,26 +71,19 @@ The bulk commands are generally invoked from inside a fab operator session, and 
 - **One tmux session per bulk task.** Create a dedicated session (default name `bulk-<task-slug>`) and open every per-repo window in it, so the group stays visible to the operator via `fab pane map --all-sessions`.
 - **Repo-name window suffix.** Each window is named `<wt>-<repo>` (e.g. `swift-fox-hop`), self-identifying at a glance.
 
-## `.gitignore` carve-out
+## Skill placement & `fab sync` coexistence
 
-The command docs live under `.claude/commands/`, which must be tracked, while the rest of `.claude/` (notably `.claude/skills/` and `.claude/settings.local.json`) must stay ignored. The `.gitignore` achieves this with exactly two lines:
+The canonical skills live under `.agents/skills/<name>/SKILL.md` (read natively by Pi, Codex, OpenCode, and Cursor), with relative directory symlinks `.claude/skills/<name>` → `../../.agents/skills/<name>` so Claude Code (which does not scan `.agents/skills/`) discovers the same single source of truth.
 
-```gitignore
-/.claude/*
-!/.claude/commands/
-```
-
-`/.claude/*` matches the **direct children** of `.claude/` (so `skills/` and `settings.local.json` stay ignored) while still letting git descend into the directory; `!/.claude/commands/` re-includes the `commands/` subtree. No `!/.claude/commands/**` third line and no explicit `settings.local.json` re-ignore are needed — `/.claude/*` matches direct children only, and nothing else ignores paths under the negated `commands/` dir. A bare `/.claude` line does **not** work: it excludes the directory itself, so git never descends and any negation beneath it is dead.
-
-This is what keeps `commands/` a hand-authored, tracked home while `skills/` remains fab-sync-regenerated (see Design Decisions).
+`fab sync` writes a per-directory manifest (`.agents/skills/.gitignore` and `.claude/skills/.gitignore`) listing **only** the skills fab-kit itself deploys — everything else in those directories is untracked by fab, not gitignored, and never pruned on sync. No root `.gitignore` carve-out is needed.
 
 ## Design Decisions
 
-### Command docs, not skills or a Go subcommand
-**Decision**: Author the bulk-op recipes as slash-command docs under `.claude/commands/`.
-**Why**: `.claude/skills/` is fully regenerated by fab-kit's embedded templates on every `fab sync` / `wt create`, so anything placed there is silently overwritten; `.claude/commands/` is untouched by fab sync. This also forces the conventions to live in the command docs rather than the fab-kit-owned fab-operator skill file, which this repo cannot durably edit.
-**Rejected**: A `shll` Go subcommand — Constitution VII (Minimal Surface Area) would rightly bounce a new top-level command for operator prompt tooling, and no Go code is involved.
-*Introduced by*: 260719-hh4t-bulk-op-operator-commands
+### Canonical skills under `.agents/skills/` with `.claude/skills/` symlinks (not `.claude/commands/` or a Go subcommand)
+**Decision**: Author the bulk-op recipes as Agent Skills (`SKILL.md` with `name` + `description` frontmatter) under `.agents/skills/`, and check in relative symlinks under `.claude/skills/` for Claude Code.
+**Why**: `.agents/skills/` is the open-standard location read natively by Pi, Codex, OpenCode, and Cursor, while Claude Code still requires `.claude/skills/`. Modern `fab sync` scopes both `.gitignore` and stale-skill pruning strictly to its own deployed manifest, so repo-owned skills and symlinks in both directories survive `fab sync` and `wt create` untouched. Relative symlinks preserve a single source of truth without duplicating files.
+**Rejected**: Keeping them in `.claude/commands/` (Claude-Code-only; invisible to Pi/Codex/OpenCode/Cursor); `.agents/skills/` alone without symlinks (invisible to Claude Code); a `shll` Go subcommand (Constitution VII — Minimal Surface Area — bounces operator prompt tooling from the Go CLI).
+*Introduced by*: 260719-hh4t-bulk-op-operator-commands (originally `.claude/commands/`; migrated to `.agents/skills/` + `.claude/skills/` symlinks)
 
 ### `bulk-shll-release` is a direct loop, not a spawn loop
 **Decision**: Run the release preset as a direct sequential per-repo loop in the invoking agent — no worktree, no spawned agent, no PR.

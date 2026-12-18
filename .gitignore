@@ -37,8 +37,6 @@ bin/
 dist/
 /.demo/
 
-!/.claude/commands/
-
 .status.yaml.lock
 
 !fab/.fab-version

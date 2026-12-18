@@ -1,4 +1,5 @@
 ---
+name: bulk-shll-op
 description: "Run one operation across all (or a subset of) shll toolkit repos — spawn a fresh-worktree agent per repo in a dedicated tmux session via fab agent, dispatching one slash command each. The generic spawn primitive; bulk-shll-fab-upgrade reuses its roster and conventions with a mechanical core (agents only for migrations), and bulk-shll-release is a direct-loop sibling that does NOT spawn at all."
 ---
 

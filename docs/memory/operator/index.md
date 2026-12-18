@@ -1,5 +1,5 @@
 ---
-description: "Repo-tooling for the fab-operator role — `.claude/commands/` bulk-orchestration slash commands that run one operation across the shll toolkit roster."
+description: "Repo-tooling for the fab-operator role — `.agents/skills/` bulk-orchestration skills (symlinked into `.claude/skills/` for Claude Code) that run one operation across the shll toolkit roster."
 ---
 # Operator Documentation
 
@@ -11,4 +11,4 @@ description: "Repo-tooling for the fab-operator role — `.claude/commands/` bul
 
 | File | Description |
 |------|-------------|
-| [bulk-op-commands](bulk-op-commands.md) | The `.claude/commands/` bulk-orchestration slash commands — `bulk-shll-op` primitive (fresh-worktree agent per roster repo via `fab agent`) plus `bulk-shll-fab-upgrade` (mechanical `fab upgrade-repo`; agent only for migrations) and `bulk-shll-release` (direct loop, no worktree/agent/PR): roster derived from `shll list --json` (fab-upgrade adds an explicit extra-repo list), roots via `hop ls --json`, session/window conventions, non-pausing operator enrollment, and the `.gitignore` carve-out. |
+| [bulk-op-commands](bulk-op-commands.md) | The `.agents/skills/` bulk-orchestration skills (symlinked into `.claude/skills/` for Claude Code) — `bulk-shll-op` primitive (fresh-worktree agent per roster repo via `fab agent`), `bulk-shll-fab-upgrade` (mechanical `fab upgrade-repo`; agent only for migrations), and `bulk-shll-release` (direct loop, no worktree/agent/PR): roster from `shll list --json` (plus extra fab repos for fab-upgrade), roots via `hop ls --json`, session/window conventions, and operator enrollment. |

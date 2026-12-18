@@ -1,4 +1,5 @@
 ---
+name: bulk-shll-fab-upgrade
 description: "Run fab upgrade-repo across all shll toolkit repos (the derived roster plus listed extra fab repos such as hexokit-website) — a mechanical per-repo move in a fresh worktree; an agent is started only when the upgrade prints that /fab-setup migrations is required. Ships a PR per repo only if anything changed, then merges the PRs, git-pulls each merged repo's main worktree, and runs fab sync there. Zero-argument preset over bulk-shll-op's roster and conventions."
 ---
 
