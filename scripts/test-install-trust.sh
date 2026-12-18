@@ -141,7 +141,7 @@ if [ "${1:-}" = "--version" ]; then
     printf 'shll v10.2.3\n'
     exit 0
 fi
-printf 'shll %s\n' "$*" >>"$INSTALL_CALL_LOG"
+printf 'shll-10.2.3 %s\n' "$*" >>"$INSTALL_CALL_LOG"
 EOF
 chmod 755 "$work/src/shll"
 tar -czf "$repo/$asset" -C "$work/src" shll
@@ -167,6 +167,73 @@ if [ "$status" -eq 0 ] &&
 else
     fail "multi-digit major version (status=$status, link=$(readlink "$shll_home4/libexec/shll/current" 2>/dev/null || true))"
     cat "$work/err4" >&2
+fi
+
+# 5. Re-bootstrapping over an existing direct install replaces the directory
+#    symlink `libexec/shll/current` (never moves tmp link into the old version dir).
+: >"$work/calls5"
+status=0
+PATH="$stub_bin" HOME="$home1" SHELL=/bin/zsh SHLL_HOME="$shll_home1" \
+    SHLL_RELEASE_BASE_URL="https://example.invalid/releases/latest/download" \
+    MOCK_RELEASE_DIR="$repo" INSTALL_CALL_LOG="$work/calls5" \
+    "$test_sh" "$here/install.sh" --no-agent-setup >"$work/out5" 2>"$work/err5" || status=$?
+leaked5=$(find "$shll_home1/libexec/shll/0.10.0" -name 'current.tmp.*' 2>/dev/null || true)
+if [ "$status" -eq 0 ] &&
+    [ "$(readlink "$shll_home1/libexec/shll/current")" = "10.2.3" ] &&
+    [ "$(readlink "$shll_home1/bin/shll")" = "../libexec/shll/current/shll" ] &&
+    [ "$(cat "$work/calls5")" = "shll-10.2.3 update --setup --no-agent-setup" ] &&
+    [ -z "$leaked5" ]; then
+    pass "re-bootstrap upgrade: replaces current directory symlink and runs new binary"
+else
+    fail "re-bootstrap upgrade (status=$status, link=$(readlink "$shll_home1/libexec/shll/current" 2>/dev/null || true), leaked=$leaked5)"
+    cat "$work/calls5" "$work/err5" >&2
+fi
+
+# 6. BSD/macOS fallback: when `mv` rejects `-T`, `atomic_symlink` falls back to
+#    `ln -sfn` without leaving temp symlinks behind.
+bsd_bin="$work/bsd_bin"
+mkdir -p "$bsd_bin"
+for f in "$stub_bin"/*; do
+    base=$(basename "$f")
+    if [ "$base" != "mv" ]; then
+        ln -s "$f" "$bsd_bin/$base"
+    fi
+done
+real_mv=$(command -v mv)
+cat >"$bsd_bin/mv" <<EOF
+#!/bin/sh
+for arg in "\$@"; do
+    case "\$arg" in
+        -*T*) echo "mv: illegal option -- T" >&2; exit 64 ;;
+    esac
+done
+exec "$real_mv" "\$@"
+EOF
+chmod +x "$bsd_bin/mv"
+
+home6="$work/home6"
+shll_home6="$work/shll6"
+mkdir -p "$home6" "$shll_home6/libexec/shll/0.10.0" "$shll_home6/bin"
+printf '#!/bin/sh\nprintf "old-0.10.0\\n" >>"$INSTALL_CALL_LOG"\n' >"$shll_home6/libexec/shll/0.10.0/shll"
+chmod 755 "$shll_home6/libexec/shll/0.10.0/shll"
+ln -s "0.10.0" "$shll_home6/libexec/shll/current"
+ln -s "../libexec/shll/current/shll" "$shll_home6/bin/shll"
+: >"$work/calls6"
+status=0
+PATH="$bsd_bin" HOME="$home6" SHELL=/bin/bash SHLL_HOME="$shll_home6" \
+    SHLL_RELEASE_BASE_URL="https://example.invalid/releases/latest/download" \
+    MOCK_RELEASE_DIR="$repo" INSTALL_CALL_LOG="$work/calls6" \
+    "$test_sh" "$here/install.sh" >"$work/out6" 2>"$work/err6" || status=$?
+leaked6=$(find "$shll_home6/libexec/shll" -name '*.tmp.*' 2>/dev/null || true)
+if [ "$status" -eq 0 ] &&
+    [ "$(readlink "$shll_home6/libexec/shll/current")" = "10.2.3" ] &&
+    [ "$(readlink "$shll_home6/bin/shll")" = "../libexec/shll/current/shll" ] &&
+    [ "$(cat "$work/calls6")" = "shll-10.2.3 update --setup" ] &&
+    [ -z "$leaked6" ]; then
+    pass "re-bootstrap upgrade (BSD mv fallback): replaces current symlink via ln -sfn"
+else
+    fail "re-bootstrap upgrade BSD fallback (status=$status, link=$(readlink "$shll_home6/libexec/shll/current" 2>/dev/null || true), leaked=$leaked6)"
+    cat "$work/calls6" "$work/err6" >&2
 fi
 
 if [ "$fails" -ne 0 ]; then

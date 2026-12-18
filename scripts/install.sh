@@ -60,8 +60,12 @@ atomic_symlink() {
     target=$1
     link_path=$2
     tmp_link="${link_path}.tmp.$$"
+    rm -f "$tmp_link"
     ln -s "$target" "$tmp_link"
-    mv -f "$tmp_link" "$link_path"
+    if ! mv -fT "$tmp_link" "$link_path" 2>/dev/null; then
+        rm -f "$tmp_link"
+        ln -sfn "$target" "$link_path"
+    fi
 }
 
 ensure_path() {
