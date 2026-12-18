@@ -344,8 +344,8 @@ func resolveOneSpec(ctx context.Context, home string, s changelogSpec, bare bool
 	}}
 }
 
-// repoForSpec returns the GitHub repo slug for a spec (shll-self → shll; roster
-// tool → its explicit Repo, which is not always the name — hexokit's is run-kit).
+// repoForSpec returns the GitHub repo slug for a spec (shll-self → shll-cli;
+// roster tool → its explicit Repo, e.g. rk-desktop → hexokit).
 func repoForSpec(s changelogSpec) string {
 	if s.self {
 		return shllSelf.Repo

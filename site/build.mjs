@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * build.mjs — zero-dependency Node 22 GitHub Pages generator for https://shll.ai
- * (owned by sahil87/shll).
+ * (owned by shllai/shll-cli).
  *
  * Fail-closed on shll-owned plumbing (`versions-policy.json`, `scripts/install.sh`,
  * `scripts/link.sh`, and GitHub Releases API latest tags) BEFORE `dist/` is
@@ -92,7 +92,7 @@ async function fetchStrictBytes(url) {
   return new Uint8Array(await res.arrayBuffer());
 }
 
-/** Fetch the latest GitHub release tag_name for `sahil87/<repo>` (fail-closed). */
+/** Fetch the latest GitHub release tag_name for `shllai/<repo>` (fail-closed). */
 async function fetchLatestReleaseTag(githubApi, repo, token) {
   const url = `${githubApi}/repos/${GITHUB_OWNER}/${repo}/releases/latest`;
   const headers = {

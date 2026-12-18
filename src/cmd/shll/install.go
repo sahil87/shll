@@ -18,7 +18,7 @@ import (
 
 const installToolNamesRejected = "shll install: tool names are no longer accepted — the toolkit installs as a whole; run 'shll install'"
 
-const tmuxPreviewRepo = "sahil87/" + releases.TmuxRepo
+const tmuxPreviewRepo = "shllai/" + releases.TmuxRepo
 
 const tmuxPreviewVersionPlaceholder = "<latest>"
 
@@ -29,7 +29,7 @@ func newInstallCmd() *cobra.Command {
 		Long: `Install every roster tool that isn't already installed.
 
 shll install iterates the roster (` + "`hexokit`, `rk-desktop`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`" + `),
-and installs custom ` + "`sahil87/tmux`" + ` unconditionally into ` + "`libexec/tmux/<ver>/`" + ` + ` + "`bin/tmux`" + `
+and installs custom ` + "`shllai/tmux`" + ` unconditionally into ` + "`libexec/tmux/<ver>/`" + ` + ` + "`bin/tmux`" + `
 (so HexoKit's ` + "`hexokit_features`" + ` extensions are active even when stock system ` + "`tmux >= 3.8`" + ` is
 already on PATH). Direct CLI tools are downloaded in parallel from GitHub Releases,
 SHA256-verified (fail closed), and atomically swapped into ` + "`${XDG_DATA_HOME:-$HOME/.local/share}/shll/`" + `

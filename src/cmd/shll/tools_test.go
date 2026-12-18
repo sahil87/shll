@@ -158,8 +158,11 @@ func TestShllSelf_Descriptor(t *testing.T) {
 	if shllSelf.Description != shllSelfDescription {
 		t.Errorf("shllSelf.Description = %q, want %q", shllSelf.Description, shllSelfDescription)
 	}
-	if shllSelf.Repo != shllTargetToken {
-		t.Errorf("shllSelf.Repo = %q, want %q (→ github.com/sahil87/shll)", shllSelf.Repo, shllTargetToken)
+	if shllSelf.Repo != shllRepoSlug {
+		t.Errorf("shllSelf.Repo = %q, want %q (→ github.com/shllai/shll-cli)", shllSelf.Repo, shllRepoSlug)
+	}
+	if githubOrgBase != "https://github.com/shllai/" {
+		t.Errorf("githubOrgBase = %q, want %q", githubOrgBase, "https://github.com/shllai/")
 	}
 	// shll has no managed Formula/ShellInit/Update — it is not a Roster tool.
 	if shllSelf.Formula != "" || len(shllSelf.ShellInit) != 0 || len(shllSelf.Update) != 0 {

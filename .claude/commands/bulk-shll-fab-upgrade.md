@@ -1,5 +1,5 @@
 ---
-description: "Run fab upgrade-repo across all shll toolkit repos (the derived roster plus listed extra fab repos such as hexokit-site) — a mechanical per-repo move in a fresh worktree; an agent is started only when the upgrade prints that /fab-setup migrations is required. Ships a PR per repo only if anything changed, then merges the PRs, git-pulls each merged repo's main worktree, and runs fab sync there. Zero-argument preset over bulk-shll-op's roster and conventions."
+description: "Run fab upgrade-repo across all shll toolkit repos (the derived roster plus listed extra fab repos such as hexokit-website) — a mechanical per-repo move in a fresh worktree; an agent is started only when the upgrade prints that /fab-setup migrations is required. Ships a PR per repo only if anything changed, then merges the PRs, git-pulls each merged repo's main worktree, and runs fab sync there. Zero-argument preset over bulk-shll-op's roster and conventions."
 ---
 
 # /bulk-shll-fab-upgrade
@@ -14,7 +14,7 @@ This codifies the op improvised ad hoc in change 260718.
 
 Some fab-managed repos in the toolkit are not shll-managed tools, so `shll list --json` cannot derive them. They are listed here explicitly; adding one is a doc edit to this list. Only this command reads it — `/bulk-shll-op` and `/bulk-shll-release` stay tools-only.
 
-- `sahil87/hexokit-site` — the hexokit.com docs site (fab repo, not a shll tool)
+- `shllai/hexokit-website` — the hexokit.com docs site (fab repo, not a shll tool)
 
 The run's targets are formed as:
 
@@ -22,7 +22,7 @@ The run's targets are formed as:
 2. **Add the extras** — append the repos above, deduplicated by slug, so a listed repo that later becomes a tool appears once. If `shll list --json` fails and the user supplies the repo list instead, the extras are still added.
 3. **Resolve every target** — extras included, per `bulk-shll-op` § Roster steps 2–3: the same `hop ls --json` slug match and the same failure rules. Never guess a path.
 
-Everything below — the per-repo recipe, the PR-skip rule, and the after-run tail — applies unchanged to extra repos. The `<repo>` in a `<wt>-<repo>` window name is the slug's last segment (e.g. `<wt>-hexokit-site`).
+Everything below — the per-repo recipe, the PR-skip rule, and the after-run tail — applies unchanged to extra repos. The `<repo>` in a `<wt>-<repo>` window name is the slug's last segment (e.g. `<wt>-hexokit-website`).
 
 ## Per-repo recipe
 

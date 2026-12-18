@@ -20,7 +20,7 @@ const shllPathLine = `case ":$PATH:" in *":${SHLL_HOME:-${XDG_DATA_HOME:-$HOME/.
 // emitted by `shll shell-init` to re-assert <shll-home>/bin at the front of
 // PATH after ~/.zprofile / brew shellenv / dotfiles PATH prepends have run.
 // Keeping shll/bin ahead of Homebrew ensures shll-managed binaries (especially
-// sahil87/tmux with its built-in kill-server guard) are not shadowed by older
+// shllai/tmux with its built-in kill-server guard) are not shadowed by older
 // Homebrew installs.
 const shllPathReassertBlock = `_shll_bin="${SHLL_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/shll}/bin"
 case ":${PATH}:" in

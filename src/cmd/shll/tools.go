@@ -80,11 +80,11 @@ type Tool struct {
 	// (Constitution III) so the description cannot drift from the managed set.
 	// Optional-by-design — unlike SkillHint it is NOT required for every entry.
 	ProactiveHint string
-	// Repo is the github.com/sahil87/<Repo> slug for the tool's source
+	// Repo is the github.com/shllai/<Repo> slug for the tool's source
 	// repository. It defaults to Name for most tools, but is NOT always equal to
-	// Name: rk-desktop ships in the `hexokit` repo and has no repo of its own.
-	// The field stays explicit so `shll list` never emits a dead link when a
-	// tool's binary name and repo slug diverge.
+	// Name: shll lives in `shll-cli`, and rk-desktop ships in the `hexokit` repo
+	// and has no repo of its own. The field stays explicit so `shll list` and
+	// release fetches never emit a dead link when binary name and repo slug diverge.
 	Repo string
 	// LegacyNames are the tool's PRIOR binary names, oldest alias first, retained
 	// as binary-alias/display surfaces: the hexokit formula still installs `rk` as
@@ -216,7 +216,7 @@ func isRkDesktopRefusal(out []byte) bool {
 // githubOrgBase is the GitHub organization base URL for the HexoKit toolkit.
 // A tool's source-repo URL is githubOrgBase + tool.Repo. Named constant per
 // code-quality.md (no magic strings) so `shll list` never open-codes the URL.
-const githubOrgBase = "https://github.com/sahil87/"
+const githubOrgBase = "https://github.com/shllai/"
 
 // shellPlaceholder is the literal substituted with the requested shell at
 // composition time inside ShellInit argv. Named constant so callers do not
@@ -299,6 +299,11 @@ var Roster = []Tool{
 // the running orchestrator). Named per code-quality.md (no magic strings).
 const shllTargetToken = "shll"
 
+// shllRepoSlug is the GitHub repository slug for shll under the shllai org
+// (github.com/shllai/shll-cli). Distinct from shllTargetToken ("shll"), which
+// remains the CLI/target/binary name. Named per code-quality.md.
+const shllRepoSlug = "shll-cli"
+
 // shllSelfDescription is the manager-framing one-liner printed for the shll-self
 // entry by every command that shows the toolkit. Named per code-quality.md (no
 // magic strings).
@@ -326,7 +331,7 @@ const shllSelfDescription = "the manager for the HexoKit toolkit"
 var shllSelf = Tool{
 	Name:        shllTargetToken,
 	Description: shllSelfDescription,
-	Repo:        shllTargetToken,
+	Repo:        shllRepoSlug,
 	Tarball:     "shll-{os}-{arch}.tar.gz",
 	Binaries:    []string{shllTargetToken},
 	Symlinks:    []string{shllTargetToken},

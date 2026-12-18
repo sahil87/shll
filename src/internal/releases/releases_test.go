@@ -38,15 +38,15 @@ func TestResolveAndInstall_RedirectAndChecksums(t *testing.T) {
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/sahil87/wt/releases/latest":
-			w.Header().Set("Location", srv.URL+"/sahil87/wt/releases/tag/v0.3.15")
+		case "/shllai/wt/releases/latest":
+			w.Header().Set("Location", srv.URL+"/shllai/wt/releases/tag/v0.3.15")
 			w.WriteHeader(http.StatusFound)
-		case "/sahil87/wt/releases/tag/v0.3.15":
+		case "/shllai/wt/releases/tag/v0.3.15":
 			followedTagPage.Store(true)
 			w.WriteHeader(http.StatusOK)
-		case "/sahil87/wt/releases/download/v0.3.15/checksums.txt":
+		case "/shllai/wt/releases/download/v0.3.15/checksums.txt":
 			fmt.Fprintf(w, "%s  wt-linux-amd64.tar.gz\n", hexDigest)
-		case "/sahil87/wt/releases/download/v0.3.15/wt-linux-amd64.tar.gz":
+		case "/shllai/wt/releases/download/v0.3.15/wt-linux-amd64.tar.gz":
 			_, _ = w.Write(tarBytes)
 		default:
 			http.NotFound(w, r)
@@ -90,14 +90,14 @@ func TestResolveAndInstall_SHA256SUMSFallback(t *testing.T) {
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/sahil87/fab-kit/releases/latest":
-			w.Header().Set("Location", srv.URL+"/sahil87/fab-kit/releases/tag/v1.2.3")
+		case "/shllai/fab-kit/releases/latest":
+			w.Header().Set("Location", srv.URL+"/shllai/fab-kit/releases/tag/v1.2.3")
 			w.WriteHeader(http.StatusFound)
-		case "/sahil87/fab-kit/releases/download/v1.2.3/checksums.txt":
+		case "/shllai/fab-kit/releases/download/v1.2.3/checksums.txt":
 			http.NotFound(w, r)
-		case "/sahil87/fab-kit/releases/download/v1.2.3/SHA256SUMS":
+		case "/shllai/fab-kit/releases/download/v1.2.3/SHA256SUMS":
 			fmt.Fprintf(w, "%s  brew-darwin-arm64.tar.gz\n", hexDigest)
-		case "/sahil87/fab-kit/releases/download/v1.2.3/brew-darwin-arm64.tar.gz":
+		case "/shllai/fab-kit/releases/download/v1.2.3/brew-darwin-arm64.tar.gz":
 			_, _ = w.Write(tarBytes)
 		default:
 			http.NotFound(w, r)
@@ -143,7 +143,7 @@ func TestLatestTag_RetriesAndRejectsMalformedResponses(t *testing.T) {
 			case 2:
 				http.Error(w, "upstream", http.StatusServiceUnavailable)
 			default:
-				w.Header().Set("Location", srv.URL+"/sahil87/wt/releases/tag/v0.5.0")
+				w.Header().Set("Location", srv.URL+"/shllai/wt/releases/tag/v0.5.0")
 				w.WriteHeader(http.StatusFound)
 			}
 		}))
@@ -167,24 +167,24 @@ func TestLatestTag_RetriesAndRejectsMalformedResponses(t *testing.T) {
 	cases := []struct {
 		name     string
 		status   int
-		location string
+		location func(base string) string
 	}{
-		{"200 captive portal", http.StatusOK, ""},
-		{"404 not found", http.StatusNotFound, ""},
-		{"302 missing location", http.StatusFound, ""},
-		{"302 no releases page", http.StatusFound, "https://github.com/sahil87/wt/releases"},
-		{"302 empty tag", http.StatusFound, "https://github.com/sahil87/wt/releases/tag/"},
-		{"302 slash in tag", http.StatusFound, "https://github.com/sahil87/wt/releases/tag/v1.0.0/extra"},
-		{"302 encoded slash in tag", http.StatusFound, "https://github.com/sahil87/wt/releases/tag/v1%2F2"},
+		{"200 captive portal", http.StatusOK, nil},
+		{"404 not found", http.StatusNotFound, nil},
+		{"302 missing location", http.StatusFound, nil},
+		{"302 empty tag", http.StatusFound, func(base string) string { return base + "/shllai/wt/releases/tag/" }},
+		{"302 slash in tag", http.StatusFound, func(base string) string { return base + "/shllai/wt/releases/tag/v1.0.0/extra" }},
+		{"302 encoded slash in tag", http.StatusFound, func(base string) string { return base + "/shllai/wt/releases/tag/v1%2F2" }},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var hits atomic.Int32
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var srv *httptest.Server
+			srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				hits.Add(1)
-				if tc.location != "" {
-					w.Header().Set("Location", tc.location)
+				if tc.location != nil {
+					w.Header().Set("Location", tc.location(srv.URL))
 				}
 				w.WriteHeader(tc.status)
 			}))
@@ -202,6 +202,197 @@ func TestLatestTag_RetriesAndRejectsMalformedResponses(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLatestTag_Redirects(t *testing.T) {
+	t.Run("direct 302 to release tag", func(t *testing.T) {
+		var hits atomic.Int32
+		var srv *httptest.Server
+		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			if r.URL.Path != "/shllai/wt/releases/latest" {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Location", srv.URL+"/shllai/wt/releases/tag/v1.2.3")
+			w.WriteHeader(http.StatusFound)
+		}))
+		defer srv.Close()
+
+		restore := SetTransportForTest(srv.URL, srv.Client(), noSleep)
+		defer restore()
+
+		tag, err := LatestTag(context.Background(), "wt")
+		if err != nil {
+			t.Fatalf("LatestTag err = %v", err)
+		}
+		if tag != "v1.2.3" {
+			t.Errorf("tag = %q, want v1.2.3", tag)
+		}
+		if hits.Load() != 1 {
+			t.Errorf("hits = %d, want 1", hits.Load())
+		}
+	})
+
+	t.Run("follows 301 repo-rename hop then 302 to release tag", func(t *testing.T) {
+		var hits atomic.Int32
+		var srv *httptest.Server
+		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			switch r.URL.Path {
+			case "/shllai/shll/releases/latest":
+				w.Header().Set("Location", srv.URL+"/shllai/shll-cli/releases/latest")
+				w.WriteHeader(http.StatusMovedPermanently)
+			case "/shllai/shll-cli/releases/latest":
+				w.Header().Set("Location", srv.URL+"/shllai/shll-cli/releases/tag/v0.3.19")
+				w.WriteHeader(http.StatusFound)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer srv.Close()
+
+		restore := SetTransportForTest(srv.URL, srv.Client(), noSleep)
+		defer restore()
+
+		tag, err := LatestTag(context.Background(), "shll")
+		if err != nil {
+			t.Fatalf("LatestTag err = %v", err)
+		}
+		if tag != "v0.3.19" {
+			t.Errorf("tag = %q, want v0.3.19", tag)
+		}
+		if hits.Load() != 2 {
+			t.Errorf("hits = %d, want 2", hits.Load())
+		}
+	})
+
+	t.Run("follows up to 3 same-host redirects including relative path", func(t *testing.T) {
+		var hits atomic.Int32
+		var srv *httptest.Server
+		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			switch r.URL.Path {
+			case "/shllai/old/releases/latest":
+				w.Header().Set("Location", "/shllai/mid1/releases/latest")
+				w.WriteHeader(http.StatusMovedPermanently)
+			case "/shllai/mid1/releases/latest":
+				w.Header().Set("Location", srv.URL+"/shllai/mid2/releases/latest")
+				w.WriteHeader(http.StatusPermanentRedirect)
+			case "/shllai/mid2/releases/latest":
+				w.Header().Set("Location", "/shllai/final/releases/latest")
+				w.WriteHeader(http.StatusMovedPermanently)
+			case "/shllai/final/releases/latest":
+				w.Header().Set("Location", "/shllai/final/releases/tag/v2.0.0")
+				w.WriteHeader(http.StatusFound)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer srv.Close()
+
+		restore := SetTransportForTest(srv.URL, srv.Client(), noSleep)
+		defer restore()
+
+		tag, err := LatestTag(context.Background(), "old")
+		if err != nil {
+			t.Fatalf("LatestTag err = %v", err)
+		}
+		if tag != "v2.0.0" {
+			t.Errorf("tag = %q, want v2.0.0", tag)
+		}
+		if hits.Load() != 4 {
+			t.Errorf("hits = %d, want 4", hits.Load())
+		}
+	})
+
+	t.Run("same-host redirect to non-redirect releases page fails closed", func(t *testing.T) {
+		var hits atomic.Int32
+		var srv *httptest.Server
+		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			switch r.URL.Path {
+			case "/shllai/wt/releases/latest":
+				w.Header().Set("Location", srv.URL+"/shllai/wt/releases")
+				w.WriteHeader(http.StatusFound)
+			case "/shllai/wt/releases":
+				w.WriteHeader(http.StatusOK)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer srv.Close()
+
+		restore := SetTransportForTest(srv.URL, srv.Client(), noSleep)
+		defer restore()
+
+		_, err := LatestTag(context.Background(), "wt")
+		if !errors.Is(err, ErrReleaseUnavailable) {
+			t.Fatalf("err = %v, want ErrReleaseUnavailable", err)
+		}
+		if hits.Load() != 2 {
+			t.Errorf("hits = %d, want 2", hits.Load())
+		}
+	})
+
+	t.Run("rejects cross-host redirect", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			status   int
+			location string
+		}{
+			{"301 rename to foreign host", http.StatusMovedPermanently, "https://evil.example/shllai/wt/releases/latest"},
+			{"302 tag on foreign host", http.StatusFound, "https://evil.example/shllai/wt/releases/tag/v9.9.9"},
+			{"non-http scheme", http.StatusFound, "file:///etc/passwd"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var hits atomic.Int32
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					hits.Add(1)
+					w.Header().Set("Location", tc.location)
+					w.WriteHeader(tc.status)
+				}))
+				defer srv.Close()
+
+				restore := SetTransportForTest(srv.URL, srv.Client(), noSleep)
+				defer restore()
+
+				_, err := LatestTag(context.Background(), "wt")
+				if !errors.Is(err, ErrReleaseUnavailable) {
+					t.Fatalf("err = %v, want ErrReleaseUnavailable", err)
+				}
+				if hits.Load() != 1 {
+					t.Errorf("hits = %d, want 1", hits.Load())
+				}
+			})
+		}
+	})
+
+	t.Run("rejects redirect loop and hop-limit exhaustion", func(t *testing.T) {
+		var hits atomic.Int32
+		var srv *httptest.Server
+		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			if r.URL.Path == "/shllai/loop/releases/latest" {
+				w.Header().Set("Location", srv.URL+"/shllai/loop-b/releases/latest")
+			} else {
+				w.Header().Set("Location", srv.URL+"/shllai/loop/releases/latest")
+			}
+			w.WriteHeader(http.StatusMovedPermanently)
+		}))
+		defer srv.Close()
+
+		restore := SetTransportForTest(srv.URL, srv.Client(), noSleep)
+		defer restore()
+
+		_, err := LatestTag(context.Background(), "loop")
+		if !errors.Is(err, ErrReleaseUnavailable) {
+			t.Fatalf("err = %v, want ErrReleaseUnavailable", err)
+		}
+		if hits.Load() != maxRedirectHops+1 {
+			t.Errorf("hits = %d, want %d", hits.Load(), maxRedirectHops+1)
+		}
+	})
 }
 
 func TestResolveRelease_PinnedTagSkipsNetwork(t *testing.T) {
@@ -222,7 +413,7 @@ func TestResolveRelease_PinnedTagSkipsNetwork(t *testing.T) {
 	if rel.Tag != "v0.9.0" || rel.Version != "0.9.0" {
 		t.Errorf("resolved = %+v, want Tag=v0.9.0 Version=0.9.0", rel)
 	}
-	wantURL := "http://127.0.0.1:1/sahil87/wt/releases/download/v0.9.0/wt-linux-amd64.tar.gz"
+	wantURL := "http://127.0.0.1:1/shllai/wt/releases/download/v0.9.0/wt-linux-amd64.tar.gz"
 	if rel.TarballURL != wantURL {
 		t.Errorf("TarballURL = %q, want %q", rel.TarballURL, wantURL)
 	}
@@ -475,12 +666,12 @@ func TestResolveAndInstall_TmuxLatestDynamicVersion(t *testing.T) {
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/sahil87/tmux/releases/latest":
-			w.Header().Set("Location", srv.URL+"/sahil87/tmux/releases/tag/v3.8a-hk2")
+		case "/shllai/tmux/releases/latest":
+			w.Header().Set("Location", srv.URL+"/shllai/tmux/releases/tag/v3.8a-hk2")
 			w.WriteHeader(http.StatusFound)
-		case "/sahil87/tmux/releases/download/v3.8a-hk2/checksums.txt":
+		case "/shllai/tmux/releases/download/v3.8a-hk2/checksums.txt":
 			fmt.Fprintf(w, "%s  tmux-3.8a-hk2-linux-amd64.tar.gz\n", hexDigest)
-		case "/sahil87/tmux/releases/download/v3.8a-hk2/tmux-3.8a-hk2-linux-amd64.tar.gz":
+		case "/shllai/tmux/releases/download/v3.8a-hk2/tmux-3.8a-hk2-linux-amd64.tar.gz":
 			_, _ = w.Write(tarBytes)
 		default:
 			http.NotFound(w, r)

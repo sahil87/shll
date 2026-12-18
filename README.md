@@ -2,7 +2,7 @@
 
 > Part of [HexoKit](https://hexokit.com) — see all projects there.
 
-[![Latest release](https://img.shields.io/github/v/release/sahil87/shll)](https://github.com/sahil87/shll/releases) [![Downloads](https://img.shields.io/github/downloads/sahil87/shll/total)](https://github.com/sahil87/shll/releases) [![Stars](https://img.shields.io/github/stars/sahil87/shll?style=social)](https://github.com/sahil87/shll/stargazers)
+[![Latest release](https://img.shields.io/github/v/release/shllai/shll-cli)](https://github.com/shllai/shll-cli/releases) [![Downloads](https://img.shields.io/github/downloads/shllai/shll-cli/total)](https://github.com/shllai/shll-cli/releases) [![Stars](https://img.shields.io/github/stars/shllai/shll-cli?style=social)](https://github.com/shllai/shll-cli/stargazers)
 
 One command to install, update, and shell-wire every tool in the [HexoKit toolkit](https://hexokit.com/toolkit/) (`hexokit`, `rk-desktop`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`). `shll` doesn't replace the per-tool CLIs — it composes them.
 
@@ -186,13 +186,13 @@ One row for `shll` itself plus each roster tool, in roster order. Uninstalled to
 
 ```sh
 $ shll list
-ok  shll     the manager for the HexoKit toolkit                                                                                                    https://github.com/sahil87/shll
-ok  wt       Git worktree management — create, list, open, delete worktrees                                                                      https://github.com/sahil87/wt
-ok  idea     Backlog idea management from the terminal                                                                                           https://github.com/sahil87/idea
-ok  tu       Token-usage tracker for AI coding tools (Claude Code, Codex, OpenCode)                                                              https://github.com/sahil87/tu
-ok  hexokit  HexoKit — tmux session manager with a web UI; can display web pages/HTML to the user, push notifications, and run VS Code palette commands in its code editor via `rk code exec` (rk stays as an alias)  https://github.com/sahil87/hexokit
-ok  hop      Fast directory/project jumping across worktrees                                                                                     https://github.com/sahil87/hop
-ok  fab-kit  Spec-driven workspace & workflow toolkit (the `fab` CLI)                                                                            https://github.com/sahil87/fab-kit
+ok  shll     the manager for the HexoKit toolkit                                                                                                    https://github.com/shllai/shll-cli
+ok  wt       Git worktree management — create, list, open, delete worktrees                                                                      https://github.com/shllai/wt
+ok  idea     Backlog idea management from the terminal                                                                                           https://github.com/shllai/idea
+ok  tu       Token-usage tracker for AI coding tools (Claude Code, Codex, OpenCode)                                                              https://github.com/shllai/tu
+ok  hexokit  HexoKit — tmux session manager with a web UI; can display web pages/HTML to the user, push notifications, and run VS Code palette commands in its code editor via `rk code exec` (rk stays as an alias)  https://github.com/shllai/hexokit
+ok  hop      Fast directory/project jumping across worktrees                                                                                     https://github.com/shllai/hop
+ok  fab-kit  Spec-driven workspace & workflow toolkit (the `fab` CLI)                                                                            https://github.com/shllai/fab-kit
 ```
 
 `shll` leads, then one row per managed tool in roster order: an install-status marker (`ok` / `--`, or a green `✓` / red `✗` on a terminal), the name, a one-line description, and the source-repo URL. The leading `shll` row is the manager itself — it's surfaced so the toolkit reads as one family with `shll` as its manager-member (the same shll-first ordering `shll version` and `shll update` already use). Install status reuses the same PATH probe as `shll version` (it's install-mechanism agnostic, not a Homebrew check); a missing tool is shown as missing, never an error, so `shll list` always exits 0.
@@ -326,10 +326,10 @@ Per Constitution Principle IV (Composition, Not Replacement): `hop update`, `wt 
 - `shll --help` — full subcommand listing
 - **Command reference at [hexokit.com/shll/commands](https://hexokit.com/shll/commands/)** — a browsable, always-current command tree. [hexokit.com](https://hexokit.com) pulls shll's CLI help tree daily as a machine-readable `help/shll.json` and renders it at that page. The export is produced by a hidden `help-dump` subcommand (internal build tooling, not a user command).
 - Per-tool repos for the wrapped CLIs:
-  [fab-kit](https://github.com/sahil87/fab-kit) ·
-  [gig](https://github.com/sahil87/gig) ·
-  [hexokit](https://github.com/sahil87/hexokit) ·
-  [tu](https://github.com/sahil87/tu) ·
-  [hop](https://github.com/sahil87/hop) ·
-  [wt](https://github.com/sahil87/wt) ·
-  [idea](https://github.com/sahil87/idea)
+  [fab-kit](https://github.com/shllai/fab-kit) ·
+  [gig](https://github.com/shllai/gig) ·
+  [hexokit](https://github.com/shllai/hexokit) ·
+  [tu](https://github.com/shllai/tu) ·
+  [hop](https://github.com/shllai/hop) ·
+  [wt](https://github.com/shllai/wt) ·
+  [idea](https://github.com/shllai/idea)

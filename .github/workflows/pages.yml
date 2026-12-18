@@ -1,6 +1,6 @@
 name: Pages
 
-# Publishes https://shll.ai directly from sahil87/shll:
+# Publishes https://shll.ai directly from shllai/shll-cli:
 #   /install       — scripts/install.sh
 #   /link          — scripts/link.sh
 #   /versions.json — generated from GitHub Releases API + versions-policy.json

@@ -102,8 +102,8 @@ Requires Homebrew. If `brew` isn't on `PATH`, `shll install` prints `shll instal
 ## From source
 
 ```sh
-git clone https://github.com/sahil87/shll.git
-cd shll
+git clone https://github.com/shllai/shll-cli.git
+cd shll-cli
 just install
 ```
 
@@ -195,4 +195,4 @@ If upgrading shll is refused, rerun the bootstrap so it can refresh the tap and 
 
 - [Workflows](workflows.md) — clean-machine bootstrap, day-to-day `shll update`, version dumps, and the composition model.
 - [hexokit.com/shll/commands](https://hexokit.com/shll/commands/) — the always-current command reference (hexokit.com pulls shll's help tree daily).
-- [github.com/sahil87/shll](https://github.com/sahil87/shll) — the source repository.
+- [github.com/shllai/shll-cli](https://github.com/shllai/shll-cli) — the source repository.

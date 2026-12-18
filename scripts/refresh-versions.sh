@@ -6,7 +6,7 @@ set -euo pipefail
 #
 # Usage: refresh-versions.sh [--no-wait]
 
-REPO="sahil87/shll"
+REPO="shllai/shll-cli"
 WORKFLOW="pages.yml"
 REF="main"
 URL="https://shll.ai/versions.json"

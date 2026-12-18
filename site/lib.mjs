@@ -1,6 +1,6 @@
 /**
  * lib.mjs — pure, zero-dependency Node 22 logic for publishing https://shll.ai
- * from sahil87/shll via GitHub Pages.
+ * from shllai/shll-cli via GitHub Pages.
  *
  * Keeps all validation, manifest assembly, redirect-map normalization, fallback
  * synthesis, and HTML/text rendering free of disk and network I/O so
@@ -14,10 +14,10 @@ export const NOTIFY_VALUES = ['never', 'patch', 'minor'];
 export const SHLL_AI_ORIGIN = 'https://shll.ai';
 export const HEXOKIT_ORIGIN = 'https://hexokit.com';
 export const GITHUB_API_ORIGIN = 'https://api.github.com';
-export const GITHUB_OWNER = 'sahil87';
+export const GITHUB_OWNER = 'shllai';
 
 /**
- * Paths owned and emitted locally by sahil87/shll. These MUST NEVER be fetched
+ * Paths owned and emitted locally by shllai/shll-cli. These MUST NEVER be fetched
  * from hexokit.com (even if upstream lists them in `map.keep`).
  */
 export const LOCAL_OWNED_PATHS = ['/install', '/link', '/versions.json'];
@@ -31,7 +31,7 @@ export const SECURITY_EXPIRY_MONTHS = 6;
 export const ROBOTS_TXT = 'User-agent: *\nAllow: /\n';
 
 /**
- * Canonical fallback rewrite rules ported from hexokit-site's
+ * Canonical fallback rewrite rules ported from hexokit-website's
  * `shll-ai-redirects.ts`. Used when hexokit.com/shll-ai-redirects.json is
  * unreachable or invalid so an upstream hiccup never blocks publishing fresh
  * versions.json, install, or link.
@@ -60,7 +60,7 @@ function isPlainObject(value) {
 
 /**
  * Strict-validate parsed `versions-policy.json` (fail-closed).
- * Mirrors hexokit-site's `VersionsPolicySchema`: unknown keys or invalid
+ * Mirrors hexokit-website's `VersionsPolicySchema`: unknown keys or invalid
  * `notify` thresholds throw immediately.
  */
 export function validatePolicy(raw) {
@@ -427,10 +427,10 @@ export function renderSecurityTxt(now = new Date()) {
   const expires = new Date(now);
   expires.setUTCMonth(expires.getUTCMonth() + SECURITY_EXPIRY_MONTHS);
   return [
-    'Contact: https://github.com/sahil87/.github/security/advisories/new',
+    'Contact: https://github.com/shllai/.github/security/advisories/new',
     `Expires: ${expires.toISOString()}`,
     'Canonical: https://shll.ai/.well-known/security.txt',
-    'Policy: https://github.com/sahil87/.github/blob/main/SECURITY.md',
+    'Policy: https://github.com/shllai/.github/blob/main/SECURITY.md',
     'Preferred-Languages: en',
     '',
   ].join('\n');

@@ -33,18 +33,18 @@ This section owns the roster for every bulk command — `/bulk-shll-fab-upgrade`
    shll list --json | jq -r '[.[].repo] | unique | .[] | split("/")[-2:] | join("/")'
    ```
 
-   The repo name is the slug's last segment. Dedup is by repo, not tool — `rk-desktop` and `hexokit` share the `hexokit` repo, so it appears once. Example output (illustrative only; the command is the source of truth): `sahil87/fab-kit`, `sahil87/gig`, `sahil87/hexokit`, `sahil87/hop`, … Use `shll list --json`, not `shll skill`: it covers the whole roster regardless of install status and carries the `repo` field.
+   The repo name is the slug's last segment. Dedup is by repo, not tool — `rk-desktop` and `hexokit` share the `hexokit` repo, so it appears once. Example output (illustrative only; the command is the source of truth): `shllai/fab-kit`, `shllai/gig`, `shllai/hexokit`, `shllai/hop`, … Use `shll list --json`, not `shll skill`: it covers the whole roster regardless of install status and carries the `repo` field.
 
    The roster is whatever the **installed** shll knows. If a tool was added or renamed in a newer shll release, run `shll update` first.
 
 2. **Resolve each main-worktree root** — match the slug against the `url` of each `hop ls --json` entry and take that entry's `path`:
 
    ```sh
-   hop ls --json | jq -r --arg slug "sahil87/shll" \
+   hop ls --json | jq -r --arg slug "shllai/shll-cli" \
      '.[] | select(.url | sub("\\.git$"; "") | (endswith("/" + $slug) or endswith(":" + $slug))) | .path'
    ```
 
-   Stripping `.git` and matching the slug literally after a `/` or `:` covers both `git@github.com:<owner>/<repo>.git` and `https://github.com/<owner>/<repo>` URLs, so `sahil87/shll` never matches `sahil87/shll.ai`. Do **not** use `hop <repo> where`: it substring-matches repo names, so `hop shll where` is ambiguous with `shll.ai` and exits non-zero without a TTY.
+   Stripping `.git` and matching the slug literally after a `/` or `:` covers both `git@github.com:<owner>/<repo>.git` and `https://github.com/<owner>/<repo>` URLs, so `shllai/shll-cli` never matches an unrelated `shll*` repo. Do **not** use `hop <repo> where`: it substring-matches repo names, so `hop shll where` can be ambiguous and exits non-zero without a TTY.
 
 3. **Failure rules** — never guess:
    - A repo with no matching `hop ls --json` entry: ask the user for the location or skip that repo.

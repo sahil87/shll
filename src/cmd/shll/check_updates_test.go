@@ -20,8 +20,8 @@ import (
 )
 
 // checkUpdatesRedirectServer starts an httptest.Server answering
-// /sahil87/<repo>/releases/latest with a 302 Location redirect to
-// /sahil87/<repo>/releases/tag/<tag> for repos present in tags (404 otherwise),
+// /shllai/<repo>/releases/latest with a 302 Location redirect to
+// /shllai/<repo>/releases/tag/<tag> for repos present in tags (404 otherwise),
 // and guards the changelog API seam so any accidental api.github.com call fails
 // the test.
 func checkUpdatesRedirectServer(t *testing.T, tags map[string]string) {
@@ -29,8 +29,8 @@ func checkUpdatesRedirectServer(t *testing.T, tags map[string]string) {
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		for repo, tag := range tags {
-			if r.URL.Path == "/sahil87/"+repo+"/releases/latest" {
-				w.Header().Set("Location", srv.URL+"/sahil87/"+repo+"/releases/tag/"+tag)
+			if r.URL.Path == "/shllai/"+repo+"/releases/latest" {
+				w.Header().Set("Location", srv.URL+"/shllai/"+repo+"/releases/tag/"+tag)
 				w.WriteHeader(http.StatusFound)
 				return
 			}
@@ -260,8 +260,8 @@ func TestCheckUpdates_GithubJSONOmitsNotifyNotable(t *testing.T) {
 	// omission, not invented defaults.
 	t.Setenv(releases.EnvShllHome, t.TempDir())
 	checkUpdatesRedirectServer(t, map[string]string{
-		"shll": "v0.1.6",
-		"wt":   "v0.1.3",
+		"shll-cli": "v0.1.6",
+		"wt":       "v0.1.3",
 	})
 	checkUpdatesManifestGuard(t) // the github backend must never fetch the manifest
 	installFakeRunner(t, checkUpdatesBrewFake(happyBrew()))

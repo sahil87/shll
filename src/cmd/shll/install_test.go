@@ -129,7 +129,7 @@ func startReleaseServer(t *testing.T, assets map[string]fakeAssetSpec, tmuxAsset
 		}
 	}
 	if spec, ok := assets["shll"]; ok {
-		register("shll", spec.version, "shll-linux-amd64.tar.gz", spec.files)
+		register(shllSelf.Repo, spec.version, "shll-linux-amd64.tar.gz", spec.files)
 	}
 	if tmuxAsset != nil {
 		ver := strings.TrimPrefix(tmuxAsset.version, "v")
@@ -140,20 +140,20 @@ func startReleaseServer(t *testing.T, assets map[string]fakeAssetSpec, tmuxAsset
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
-		// /sahil87/<repo>/releases/latest
-		if len(parts) == 4 && parts[0] == "sahil87" && parts[2] == "releases" && parts[3] == "latest" {
+		// /shllai/<repo>/releases/latest
+		if len(parts) == 4 && parts[0] == "shllai" && parts[2] == "releases" && parts[3] == "latest" {
 			repo := parts[1]
 			tag, ok := repoTag[repo]
 			if !ok {
 				http.NotFound(w, r)
 				return
 			}
-			w.Header().Set("Location", srv.URL+"/sahil87/"+repo+"/releases/tag/"+tag)
+			w.Header().Set("Location", srv.URL+"/shllai/"+repo+"/releases/tag/"+tag)
 			w.WriteHeader(http.StatusFound)
 			return
 		}
-		// /sahil87/<repo>/releases/download/<tag>/<file>
-		if len(parts) == 6 && parts[0] == "sahil87" && parts[2] == "releases" && parts[3] == "download" {
+		// /shllai/<repo>/releases/download/<tag>/<file>
+		if len(parts) == 6 && parts[0] == "shllai" && parts[2] == "releases" && parts[3] == "download" {
 			repo, file := parts[1], parts[5]
 			if file == "checksums.txt" {
 				tarName, ok := repoTar[repo]
@@ -429,7 +429,7 @@ func TestInstall_DryRunPreviewAndNoWrites(t *testing.T) {
 	out := stdout.String()
 	for _, want := range []string{
 		"Would install 9 tools:",
-		"tmux-<latest>-linux-amd64.tar.gz (sahil87/tmux)",
+		"tmux-<latest>-linux-amd64.tar.gz (shllai/tmux)",
 		"hexokit-linux-amd64.tar.gz",
 		"rk desktop install",
 	} {

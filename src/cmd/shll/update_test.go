@@ -135,7 +135,7 @@ func TestUpdate_DirectWholeRosterBrewFreeAndSkipUpToDate(t *testing.T) {
 
 	// Changelog server for digest on hop 0.1.0 -> 0.2.0.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.Contains(r.URL.Path, "/repos/sahil87/hop/releases") {
+		if strings.Contains(r.URL.Path, "/repos/shllai/hop/releases") {
 			_, _ = w.Write([]byte(`[{"tag_name":"v0.2.0","name":"hop 0.2.0","body":"* faster"}]`))
 			return
 		}
