@@ -14,18 +14,18 @@ The package (a) fetches a repo's GitHub Releases (unauthenticated, stdlib `net/h
 
 ## Endpoint, constants, and the test seams
 
-The fetch targets `GET {baseURL}/repos/sahil87/{repo}/releases?per_page=100`, unauthenticated (no `Authorization` header; sets `Accept: application/vnd.github+json`), with a per-request context timeout. Every magic value is a named constant (code-quality.md — no magic strings):
+The fetch targets `GET {baseURL}/repos/shllai/{repo}/releases?per_page=100`, unauthenticated (no `Authorization` header; sets `Accept: application/vnd.github+json`), with a per-request context timeout. Every magic value is a named constant (code-quality.md — no magic strings):
 
 | Constant | Value | Role |
 |----------|-------|------|
 | `apiBaseDefault` | `https://api.github.com` | production API host; assigned to the `baseURL` seam |
 | `requestTimeout` | `10 * time.Second` | per-fetch `context.WithTimeout` bound (generous for one unauthenticated call, keeps a stall from hanging a run) |
 | `perPage` | `100` | max page size in one shot — the toolkit's repos have far fewer than 100 releases, so a single page always covers any real range (no pagination in v1) |
-| `owner` | `sahil87` | **single source of truth** for the GitHub owner segment (see below) |
+| `owner` | `shllai` | **single source of truth** for the GitHub owner segment (see below) |
 | `githubOrgBase` | `https://github.com/` + `owner` + `/` | browser-facing URL base (compare/releases links) — NOT the API host |
 | `orgRepoPrefix` | `owner` + `/` | the owner segment of every API repo path (`repos/{owner}/{repo}`) |
 
-**Owner single-sourcing.** The `owner = "sahil87"` constant is the one place the owner is encoded; both `githubOrgBase` (browser URLs) and `orgRepoPrefix` (API path) derive from it, so the owner is never re-encoded and cannot drift. It deliberately *mirrors* `cmd/shll`'s `githubOrgBase` value rather than importing across the package boundary (this package MUST NOT depend on `cmd/shll`).
+**Owner single-sourcing.** The `owner = "shllai"` constant is the one place the owner is encoded; both `githubOrgBase` (browser URLs) and `orgRepoPrefix` (API path) derive from it, so the owner is never re-encoded and cannot drift. It deliberately *mirrors* `cmd/shll`'s `githubOrgBase` value rather than importing across the package boundary (this package MUST NOT depend on `cmd/shll`). (6sn4)
 
 **Test seams — package-level vars, mirroring `proc.Runner`.** Two package-level vars are the injection points: `var baseURL = apiBaseDefault` (API host) and `var httpClient = &http.Client{}` (the client; requests carry their own context timeout, so the client needs no `Timeout` field). Tests swap them to point at an `httptest.Server`, exercising the **real** `net/http` code paths (status codes, JSON decode, timeout) without network. The exported `SetTransportForTest(base string, client *http.Client) (restore func())` is the one cross-package entry (used by `cmd/shll`'s `changelog_test.go`/`update_test.go`) — it swaps both seams and returns a restore closure; not for production use.
 
@@ -43,8 +43,8 @@ The fetch targets `GET {baseURL}/repos/sahil87/{repo}/releases?per_page=100`, un
 | `CompareVer(a, b) int` | exported numeric version compare (−1/0/+1); lets `cmd` decide "installed ≥ latest" without re-implementing the rules |
 | `NormalizeVer(s) string` | exported normalize (strip `v` + `_N`); lets `cmd` render ONE normalized form on both sides of a transition |
 | `FirstDiffComponent(a, b) int` | index of the first dot-component where the versions differ numerically (0 = major, 1 = minor, ≥2 = patch) after `NormalizeVer`, or −1 when equal; lets [internal/versions](/internal/versions.md)'s notify-threshold policy classify a bump (major/minor/patch) without re-implementing this package's version-component parsing |
-| `CompareURL(repo, old, new) string` | browser "Full Changelog" compare link `github.com/sahil87/{repo}/compare/v{old}...v{new}` (tags always v-prefixed via `vTag`) |
-| `ReleasesURL(repo) string` | browser releases page `github.com/sahil87/{repo}/releases` (up-to-date notice / fallback anchor) |
+| `CompareURL(repo, old, new) string` | browser "Full Changelog" compare link `github.com/shllai/{repo}/compare/v{old}...v{new}` (tags always v-prefixed via `vTag`) |
+| `ReleasesURL(repo) string` | browser releases page `github.com/shllai/{repo}/releases` (up-to-date notice / fallback anchor) |
 
 `CompareURL`/`ReleasesURL` are single-sourced here so neither `shll changelog` nor `shll update`'s digest re-open-codes the repo-slug footgun.
 

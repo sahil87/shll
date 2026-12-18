@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "`shll update` — Brew-free parallel GitHub Release upgrades/installs/migrations into `${XDG_DATA_HOME:-$HOME/.local/share}/shll/`, self-update swap-first `syscall.Exec` handoff (`SHLL_REEXEC=1`), unconditional managed `sahil87/tmux` install and upgrades, `--allow-major` session-cycle guard + detached `shll _cycle-tmux`, `PostUpdate` hooks, legacy Homebrew cleanup, `--setup` mode, release digest, and agent-scoped skill refresh."
+description: "`shll update` — Brew-free parallel GitHub Release upgrades/installs/migrations into `${XDG_DATA_HOME:-$HOME/.local/share}/shll/`, self-update swap-first `syscall.Exec` handoff (`SHLL_REEXEC=1`), unconditional managed `shllai/tmux` install and upgrades, `--allow-major` session-cycle guard + detached `shll _cycle-tmux`, `PostUpdate` hooks, legacy Homebrew cleanup, `--setup` mode, release digest, and agent-scoped skill refresh."
 ---
 # cli/update
 
@@ -10,7 +10,7 @@ Source: `src/cmd/shll/update.go`, `src/cmd/shll/cycle_tmux.go`, `src/cmd/shll/di
 
 ## Flags & targets
 
-- **Positional targets (`[tool...]`)**: zero args selects `shll` self, managed `sahil87/tmux` install/upgrade, and the whole `Roster`. Named args accept any canonical `Roster` tool, `shll`, and legacy aliases `rk`/`run-kit` (mapped to `hexokit` with a `note: <alias> is now hexokit` notice). Unknown targets fail before any network or disk work (`errSilent`, exit 1).
+- **Positional targets (`[tool...]`)**: zero args selects `shll` self (`shllai/shll-cli`), managed `shllai/tmux` install/upgrade, and the whole `Roster`. Named args accept any canonical `Roster` tool, `shll`, and legacy aliases `rk`/`run-kit` (mapped to `hexokit` with a `note: <alias> is now hexokit` notice). Unknown targets fail before any network or disk work (`errSilent`, exit 1). (6sn4)
 - **`--dry-run`**: previews planned downloads, `PostUpdate` hooks, delegated `rk-desktop`, legacy `brew uninstall --ignore-dependencies` cleanups, shell setup, and agent-relevant skill-refresh/setup steps with zero writes and zero self-re-exec.
 - **`--allow-major`**: confirms major HexoKit upgrades (`major(latest) > major(installed)`) and cycling live `< 3.8` tmux servers on the host.
 - **`--setup`**, **`--no-shell-setup`**, **`--no-agent-setup`**: when `--setup` is set (used by `scripts/install.sh` as a single converge pass), runs `runPostInstallSetup` instead of only `refreshPlacedAgentSkills`.

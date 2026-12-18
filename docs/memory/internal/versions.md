@@ -87,7 +87,7 @@ For the `--released` backend there is exactly one manifest fetch (one GET in pro
 
 ### Single production manifest URL (`shll.ai`) while keeping the `manifestURLs` slice seam
 **Decision**: Set `manifestURLDefault = "https://shll.ai/versions.json"` and `manifestURLs = []string{manifestURLDefault}`, while retaining `FetchManifest`'s slice loop and `SetTransportForTest`.
-**Why**: `sahil87/shll` publishes `https://shll.ai/versions.json` directly from GitHub Pages ([`ci/pages-plumbing`](/ci/pages-plumbing.md)), so a single production URL makes 1 HTTPS GET per `check-updates` run while keeping `SetTransportForTest` and the ordered-URL fallback loop seam intact for tests or future host transitions.
+**Why**: `shllai/shll-cli` publishes `https://shll.ai/versions.json` directly from GitHub Pages ([`ci/pages-plumbing`](/ci/pages-plumbing.md)), so a single production URL makes 1 HTTPS GET per `check-updates` run while keeping `SetTransportForTest` and the ordered-URL fallback loop seam intact for tests or future host transitions.
 **Rejected**: Collapsing `manifestURLs` to a scalar string (adds test churn and removes the reusable multi-URL seam); probing `hexokit.com/versions.json` first (incurs a wasted 404 round-trip on every invocation).
 *Introduced by*: `261217-qtdv-shll-ai-primary-drop-tap-ci`.
 

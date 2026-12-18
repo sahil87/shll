@@ -13,7 +13,7 @@ Releases are cut by tagging `v*`; the workflow cross-compiles all four platform 
 - `push: tags: v*` — the canonical release path (tag-driven). `version`/`tag` come from `${GITHUB_REF#refs/tags/}`.
 - `workflow_dispatch` on `main` accepts a `patch`, `minor`, or `major` bump and runs `scripts/release.sh <bump>`. The job takes the first result of `git tag -l 'v*' --sort=-v:refname` as the shll tag. The sender's `src/telemetry/vX.Y.Z` tags use a separate namespace.
 
-`concurrency: group: release, cancel-in-progress: false` serializes releases. Workflow-level `permissions: contents: write` covers the GitHub Release on `sahil87/shll`.
+`concurrency: group: release, cancel-in-progress: false` serializes releases. Workflow-level `permissions: contents: write` covers the GitHub Release on `shllai/shll-cli`.
 
 ## Step order (the `release` job)
 
@@ -41,7 +41,7 @@ The JSON contract `help-dump` produces is documented in [cli/help-dump-contract]
 
 ## Managed custom `tmux` releases
 
-Static 4-platform custom `tmux` builds (`tmux-{version}-{os}-{arch}.tar.gz` + `checksums.txt`, exposing `#{hexokit_features}`) are built and released in `sahil87/tmux` rather than inside `sahil87/shll`. `shll` resolves and verifies them directly from `sahil87/tmux` GitHub Releases via [`internal/releases`](/internal/releases.md).
+Static 4-platform custom `tmux` builds (`tmux-{version}-{os}-{arch}.tar.gz` + `checksums.txt`, exposing `#{hexokit_features}`) are built and released in `shllai/tmux` rather than inside `shllai/shll-cli`. `shll` resolves and verifies them directly from `shllai/tmux` GitHub Releases via [`internal/releases`](/internal/releases.md).
 
 ## Design Decisions
 
