@@ -1,4 +1,5 @@
 ---
+name: bulk-shll-release
 description: "Cut a patch release of every shll toolkit repo via `just release` — a direct sequential per-repo loop (no worktrees, no agents, no PRs) that skips unchanged repos and confirms the repo→version list before the first tag push."
 ---
 

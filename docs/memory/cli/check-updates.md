@@ -150,7 +150,7 @@ There is **no distinct exit code for "notable updates exist"** — verdicts are 
 
 ### Legacy-name manifest-key fallback
 **Decision**: the released backend resolves a tool's manifest row by roster `Name`, then by each `LegacyNames` entry in order (`manifestEntry`), preferring the current name when several keys are present.
-**Why**: `versions.json` is published by the hexokit-site repo on its own deploy schedule, independent of shll releases, so across a rename the manifest can still key a tool under a prior name (hexokit's row is `run-kit`). Tolerating both keys lets shll and the site ship in either order without a window where the tool reads `not in manifest`.
+**Why**: `versions.json` is published by the hexokit-website repo on its own deploy schedule, independent of shll releases, so across a rename the manifest can still key a tool under a prior name (hexokit's row is `run-kit`). Tolerating both keys lets shll and the site ship in either order without a window where the tool reads `not in manifest`.
 **Rejected**: coupling release order (requiring the site to rename its row before or in lockstep with shll — a cross-repo sequencing constraint for a lookup a loop absorbs); a manifest-side alias table (a schema change for a shll-side concern); inlining the loop in `resolveOneTarget` (a named helper keeps the lookup testable and single-sourced).
 *Introduced by*: 260928-guq7-hexokit-roster-rename
 
